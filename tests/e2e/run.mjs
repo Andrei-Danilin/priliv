@@ -560,6 +560,40 @@ const CASES = {
     await one.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await one.waitForTimeout(1500);
     for (const p of [one, two]) { await p.click('.gear'); assert.equal(await p.inputValue('#sheet [name=rate_ARS]'), '1500'); assert.match(await S(p).innerText(), /Задан вручную/); await p.click('[data-close]'); }
   },
+  'разбор документа: инструкция, повторы и противоречия, сравнение по смыслу, текст через Gemini': async () => {
+    for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
+      const p = await fresh(o); await acc(p, 'Один', '1000'); gemini.asked = [];
+      const title = (t) => p.locator('#sheet h2', { hasText: t }).waitFor(); const go = () => p.click('#sheet [type=submit]');
+      const openAgent = async () => { await p.click('[data-act=settings]'); await p.click('#sheet [data-x=agent]'); await title('Правки агента'); };
+      const send = async (changes) => { await openAgent(); await p.fill('#sheet [name=text]', JSON.stringify({ format: 'priliv-changes', v: 1, title: 'Условия', by: 'Claude', changes })); await go(); await title('Проверь правки'); };
+      const rows = p.locator('#sheet .rows > li'); const sum = () => p.locator('[data-sum]').innerText();
+      const doc = (name, date) => [{ type: 'service', id: 's', set: { name: 'Биржа <i>', kind: 'exchange', country: 'AR' } }, { type: 'doc', id: 'd', set: { kind: 'terms', name, date, serviceId: 's' } }];
+      const term = (value, text, more) => ({ type: 'term', set: { kind: 'withdrawal', value, unit: 'pct', text, serviceId: 's', docId: 'd', page: 7, quote: `Fee ${value}%`, ...more } });
+      await send([...doc('Условия 1', '2026-01-01'), term(1, 'Вывод на карту'), term(3, 'Снятие в банкомате')]); assert.equal(await p.locator('[data-rival]').count(), 0); await go(); await p.locator('#sheet [data-log]').waitFor(); await p.click('[data-close]');
+      // новая редакция: сервис уже есть, одна комиссия другая, число одной не из цитаты
+      const second = [...doc('Условия 2', '2026-12-01'), term(1.5, 'Вывод на карту'), { ...term(2, 'Вывод по реквизитам'), set: { ...term(2, 'Вывод по реквизитам').set, quote: 'Fee 5%' } }];
+      await send(second); assert.match(await sum(), /Спорных: 2, без решения: 1/); assert.match(await rows.nth(2).innerText(), /Расходится\. Значение: 1 → 1,5[\s\S]*Прежняя запись/); assert.match(await rows.nth(3).innerText(), /числа 2 нет в цитате/); assert.match(await rows.nth(0).innerText(), /Такая запись уже есть/);
+      await p.setViewportSize({ width: 320, height: 700 }); assert.ok(await p.evaluate(() => { const b = document.querySelector('#sheet .body'); return b.scrollWidth <= b.clientWidth; }), 'спорные@320'); await p.setViewportSize({ width: 390, height: 844 });
+      await go(); await p.locator('#sheet .err:not([hidden])').waitFor(); assert.match(await p.locator('#sheet .err').innerText(), /без решения/); await shot(p, `50-rival-${k}`);
+      await rows.nth(2).locator('span', { hasText: 'Заменить прежнюю новой' }).last().click(); assert.match(await sum(), /все решены/); await go(); await p.locator('#sheet [data-log]').first().waitFor();
+      const given = async () => { const [f] = await Promise.all([p.waitForEvent('download'), p.click('#sheet [data-give=file]')]); return JSON.parse(fs.readFileSync(await f.path(), 'utf8')).items; };
+      let items = await given(); assert.equal(items.filter((i) => i.type === 'service').length, 1); assert.deepEqual(items.filter((i) => i.type === 'term').map((t) => t.value).sort(), [1.5, 2, 3]);
+      // инструкция с названиями, без остатков
+      const [g] = await Promise.all([p.waitForEvent('download'), p.click('#sheet [data-guide=file]')]); const text = fs.readFileSync(await g.path(), 'utf8'); assert.match(text, /Подготовка документа/); assert.match(text, /Биржа <i>/); assert.doesNotMatch(text, /1000,|"opening"/);
+      await shot(p, `51-agent-${k}`); await p.click('[data-close]');
+      // по смыслу: ключ, запрос, найденная пара; уже сделанный выбор не теряется
+      await p.click('[data-act=settings]'); await p.click('#sheet [data-x=gemini]'); await p.fill('#sheet [name=key]', 'g-key'); await save(p);
+      await send([second[0], { ...second[1], set: { ...second[1].set, name: 'Условия 3' } }, term(4, 'Перечисление на пластик'), { type: 'service', id: 'x', set: { name: 'Кошелёк', kind: 'wallet' } }]);
+      await rows.nth(3).locator('input').uncheck(); gemini.answer = { pairs: [{ new: 2, with: 'old', n: 0, verdict: 'conflict', why: 'Обе записи о выводе на карту' }, { new: 2, with: 'old', n: 99, verdict: 'repeat', why: 'x' }] };
+      await p.click('#sheet [data-ai]'); await p.getByText('Gemini сравнил новых').waitFor(); assert.match(await rows.nth(2).innerText(), /Противоречие: Обе записи о выводе на карту/); assert.equal(await rows.nth(3).locator('input').isChecked(), false);
+      const asked = JSON.stringify(gemini.asked); assert.ok(!asked.includes('Один') && !asked.includes('1000')); await shot(p, `52-meaning-${k}`);
+      await rows.nth(2).locator('span', { hasText: 'Оставить обе' }).last().click(); await go(); await p.locator('#sheet [data-log]').first().waitFor(); items = await given(); assert.equal(items.filter((i) => i.type === 'term').length, 4); assert.equal(items.filter((i) => i.type === 'service').length, 1);
+      // текст беседы через Gemini: выдуманная цитата и пропущенное число видны
+      gemini.answer = { name: 'Беседа', date: null, terms: [{ kind: 'deadline', value: 3, unit: 'days', min: null, max: null, currency: null, text: 'Зачисление перевода', from: null, to: null, page: 1, quote: 'зачисляют за 3 дня' }, { kind: 'deadline', value: 9, unit: 'days', min: null, max: null, currency: null, text: 'Возврат', from: null, to: null, page: 1, quote: 'возврат за 9 дней' }], notes: [{ name: 'Как ускорить проверку', text: 'Приложить договор сразу', page: 1, quote: 'лучше сразу приложить договор' }] };
+      await p.click('#sheet [data-read]'); await title('Разобрать документ'); await p.fill('#sheet [name=text]', 'Поддержка сказала, что зачисляют за 3 дня.\nКомиссия 7 USD.\nЛучше сразу приложить договор.'); await shot(p, `53-read-${k}`); await go(); await title('Проверь правки');
+      const all = await S(p).innerText(); assert.match(all, /такой цитаты в документе нет/); assert.match(all, /нет в записях: 1/); assert.match(all, /Как ускорить проверку/); await shot(p, `54-talk-${k}`); await go(); await p.locator('#sheet [data-log]').first().waitFor(); await p.click('[data-close]');
+    }
+  },
   'предложения внешнего агента: принять, отменить, отклонить': async () => {
     for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
       // страницы прошлых сценариев ещё синхронизируются и записали бы сюда свои данные
