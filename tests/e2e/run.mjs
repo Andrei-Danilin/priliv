@@ -130,6 +130,33 @@ const restore = async (p, items) => {
 const savedItems = async (p) => { await p.click('.gear'); const [d] = await Promise.all([p.waitForEvent('download'), p.click('[data-x=backup]')]); await p.click('[data-close]'); const env = JSON.parse(fs.readFileSync(await d.path(), 'utf8')); return (await open(await deriveVault(PW, env.salt, env.iter), env)).items; };
 const narrow = async (d, n) => { await shot(d, n); await d.setViewportSize({ width: 320, height: 700 }); assert.ok(await d.evaluate(() => { const b = document.querySelector('#sheet .body'); return b.scrollWidth <= b.clientWidth; }), `${n}@320`); await d.setViewportSize({ width: 390, height: 844 }); };
 const CASES = {
+  'курс песо в настройках: источник виден сразу, ручной курс и другие правки целы': async () => {
+    for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
+      const p = await fresh(o); const ars = () => p.inputValue('#sheet [name=rate_ARS]'); const says = (from, text) => p.locator(`#sheet [data-from=${from}]`, { hasText: text }).waitFor();
+      const open = async () => { await p.click('.gear'); await p.locator('#sheet [name=arsSource]').waitFor(); };
+      await p.waitForTimeout(300); await open(); assert.equal(await ars(), '1744');
+      // выбор сразу меняет поле, «Отмена» ничего не сохраняет
+      await p.selectOption('#sheet [name=arsSource]', 'blue'); await says('source', 'Курс загружен'); assert.equal(await ars(), '1685');
+      await p.locator('#sheet [name=arsSource]').scrollIntoViewIfNeeded(); await shot(p, `32-ars-source-${k}`);
+      await p.click('[data-close]'); await open(); assert.equal(await ars(), '1744'); assert.equal(await p.inputValue('#sheet [name=arsSource]'), 'cripto');
+      // источник не ответил: прежние выбор и курс, сообщение в форме
+      await p.selectOption('#sheet [name=arsSource]', 'bolsa'); await says('source', 'MEP: источник не ответил'); assert.doesNotMatch(await p.locator('#sheet [data-from=source]').innerText(), /Курс загружен/); assert.equal(await p.inputValue('#sheet [name=arsSource]'), 'cripto'); assert.equal(await ars(), '1744');
+      await shot(p, `33-ars-failed-${k}`);
+      // «Обновить курсы» видит несохранённый выбор и не трогает остальные правки
+      await p.selectOption('#sheet [name=arsSource]', 'blue'); await p.fill('#sheet [name=rate_EUR]', '0,9'); await p.fill('#sheet [name=routes]', 'Мой способ');
+      await p.click('#sheet [data-x=rates]'); await says('button', 'не изменено: EUR'); assert.equal(await ars(), '1685'); assert.equal(await p.inputValue('#sheet [name=rate_EUR]'), '0,9'); assert.equal(await p.inputValue('#sheet [name=routes]'), 'Мой способ');
+      await save(p); await open(); assert.equal(await ars(), '1685'); assert.equal(await p.inputValue('#sheet [name=arsSource]'), 'blue');
+      const hint = (c) => p.locator('#sheet label.f', { has: p.locator(`[name=rate_${c}]`) }).locator('small').count(); assert.equal(await hint('ARS'), 0); assert.equal(await hint('EUR'), 1);
+      // ручной курс при смене источника остаётся, очищенный снова автоматический
+      await p.fill('#sheet [name=rate_ARS]', '1500'); await save(p); await open(); assert.equal(await hint('ARS'), 1);
+      await p.selectOption('#sheet [name=arsSource]', 'cripto'); await says('source', 'не изменено: ARS'); assert.equal(await ars(), '1500');
+      await p.fill('#sheet [name=rate_ARS]', ''); await p.click('#sheet [data-x=rates]'); await says('button', 'Курс загружен'); assert.equal(await ars(), '1744'); await save(p); await open(); assert.equal(await ars(), '1744'); assert.equal(await hint('ARS'), 0); await p.click('[data-close]');
+      // сохранили, не дождавшись ответа
+      let go; const wait = new Promise((r) => { go = r; }); await p.route('https://dolarapi.com/**', async (r) => { await wait; await r.fallback(); });
+      await open(); await p.selectOption('#sheet [name=arsSource]', 'blue'); await save(p); go(); await p.waitForTimeout(500); await open(); assert.equal(await ars(), '1685'); await p.click('[data-close]');
+      await p.context().close();
+    }
+  },
   'свои валюты и способы перевода, правка не теряет поля вне формы': async () => {
     const p = await fresh();
     await p.click('.gear'); await p.fill('#sheet [name=currencies]', 'USD\nреал'); await p.click('#sheet [type=submit]'); assert.match(await p.locator('#sheet .err').first().innerText(), /РЕАЛ/);
