@@ -13,7 +13,7 @@
     "demo": "node tools/build-demo.mjs"
   },
   "devDependencies": {
-    "esbuild": "^0.25.0",
+    "esbuild": "^0.28.2",
     "http-server": "^14.1.1",
     "playwright": "^1.55.0"
   }
