@@ -55,7 +55,7 @@ const accOpts = (state) => D.accountGroups(state).flatMap((g) => g.accounts).map
 const withGone = (state, id) => (id && !D.get(state, id) ? [[id, 'Удалённый счёт']] : []);
 const needAccount = (id) => { if (!id) throw new Error('Выбери счёт'); };
 // Поля, которыми управляет форма. Остальные поля записи правка не трогает.
-const TX_FORM = 'kind date accountId amount note category toAccountId toAmount route routeId loss fee feeCurrency feeAccountId exchangeId origin proof declarationIds ruleId ruleDate'.split(' ');
+const TX_FORM = 'kind date accountId amount note category toAccountId toAmount route routeId loss fee feeCurrency feeAccountId exchangeId origin proof declarationIds withheld taxRates ruleId ruleDate'.split(' ');
 const RULE_FORM = 'kind name amount currency accountId toAccountId freq interval start end from paused category delay loss index url note'.split(' ');
 export const showIf = (form, sel, on) => form.querySelectorAll(sel).forEach((n) => { n.hidden = !on; });
 
@@ -215,6 +215,16 @@ export const txForm = (app, { tx, kind = 'expense', preset, due, sample } = {}) 
     return { inSent: c && own ? D.convert(fee, c, own, rates) : null, fields, bad: !(fee > 0) };
   };
   const laws = D.list(state, 'law').filter((l) => l.kind === 'declaration').sort((a, b) => a.name.localeCompare(b.name));
+  // Курсы для деклараций: поле на каждую валюту, в которой их подают. Число без правки не округляем
+  const exact = (x) => (x ? String(x).replace('.', ',') : '');
+  const fxCurs = [...new Set(laws.map((l) => l.currency).filter(Boolean))];
+  const fxOn = (v, c) => c !== cur(v.accountId) && laws.some((l, i) => l.currency === c && v[`law${i}`]);
+  const readNum = (s, was, what) => {
+    if (s === exact(was)) return was;
+    const x = s.trim() ? D.parseNum(s, { thousands: false }) : 0;
+    if (!(x >= 0)) throw new Error(`${what}: введи число`);
+    return x || undefined;
+  };
   const calc = (v) => {
     const sent = D.parseNum(v.amount);
     const known = cur(v.accountId) && cur(v.toAccountId); // у удалённого счёта валюта неизвестна
@@ -240,7 +250,9 @@ export const txForm = (app, { tx, kind = 'expense', preset, due, sample } = {}) 
       <div data-i><details class="more" ${t.origin || t.proof || t.declarationIds?.length ? 'open' : ''}><summary>Происхождение и декларации</summary>
         ${select('Происхождение', 'origin', [['', 'Не указано'], ...Object.entries(TYPES.tx.fields.origin.options)], t.origin ?? '')}
         ${input('Подтверждение', 'proof', t.proof, 'maxlength="200" autocomplete="off" placeholder="Договор, папка на диске"', 'Где лежит документ.')}
-        ${laws.map((l, i) => check(esc(`Входит в «${l.name}»`), `law${i}`, t.declarationIds?.includes(l.id))).join('') || '<p class="note">Виды деклараций добавляются в настройках, в разделе «Справочники».</p>'}</details></div>
+        ${laws.map((l, i) => check(esc(`Входит в «${l.name}»`), `law${i}`, t.declarationIds?.includes(l.id))).join('') || '<p class="note">Виды деклараций добавляются в настройках, в разделе «Справочники».</p>'}
+        ${fxCurs.map((c) => `<div data-fx="${esc(c)}"><label class="f"><span data-fxname>Курс</span><input name="fx_${esc(c)}" value="${esc(exact(t.taxRates?.[c]))}" inputmode="decimal" autocomplete="off" placeholder="0"><small>Официальный курс на дату дохода, по правилам страны.</small></label></div>`).join('')}
+        ${input('Удержанный налог', 'withheld', exact(t.withheld), 'inputmode="decimal" autocomplete="off" placeholder="0"', 'Если налог вычли до зачисления. В сумму операции он не входит.')}</details></div>
       ${exchange.html}
       <div data-e>${chips('Категория', 'category', cats.map((c) => [c, c]), t.category)}</div>
       ${input('Дата', 'date', t.date, 'type="date" required')}
@@ -273,6 +285,7 @@ export const txForm = (app, { tx, kind = 'expense', preset, due, sample } = {}) 
         const next = v.repeat && v.date ? nextRepeat({ ...schedule(v.repeat), start: v.date }, app.today) : null;
         form.querySelector('[data-next]').textContent = next ? `Следующий раз ${dayYear(next)}. Изменить или остановить можно в «Плане».` : '';
       }
+      for (const box of form.querySelectorAll('[data-fx]')) { box.hidden = !fxOn(v, box.dataset.fx); box.querySelector('[data-fxname]').textContent = `Курс: сколько ${box.dataset.fx} за 1 ${cur(v.accountId)}`; }
       if (v.kind !== 'transfer') return;
       const { sent, fair, got } = calc(v);
       form.querySelector('[name=toAmount]').placeholder = fair ? field(tidy(fair)) : '0';
@@ -310,6 +323,12 @@ export const txForm = (app, { tx, kind = 'expense', preset, due, sample } = {}) 
         if (v.proof.trim()) next.proof = v.proof.trim();
         const ids = [...(t.declarationIds ?? []).filter((id) => !laws.some((l) => l.id === id)), ...laws.filter((_, i) => v[`law${i}`]).map((l) => l.id)];
         if (ids.length) next.declarationIds = ids;
+        const withheld = v.withheld === exact(t.withheld) ? t.withheld : v.withheld.trim() ? D.parseNum(v.withheld) : 0;
+        if (withheld !== undefined && !(withheld >= 0)) throw new Error('Удержанный налог: введи число');
+        if (withheld) next.withheld = withheld;
+        const fx = { ...t.taxRates };
+        for (const c of fxCurs) { const x = readNum(v[`fx_${c}`], t.taxRates?.[c], `Курс ${c}`); if (x) fx[c] = x; else delete fx[c]; }
+        if (Object.keys(fx).length) next.taxRates = fx;
       }
       if (v.kind === 'transfer') {
         if (v.toAccountId === v.accountId) throw new Error('Выбери два разных счёта');

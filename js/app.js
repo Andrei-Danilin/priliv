@@ -14,7 +14,7 @@ import { bankForm } from './banks.js';
 import { papersSheet } from './papers.js';
 import { servicesSheet, tariffsSheet, compareSheet } from './catalog.js';
 import { agentSheet } from './review.js';
-import { modulesSheet } from './modules.js';
+import { modulesSheet, moduleSheet } from './modules.js';
 import { INBOX, settle, waiting } from './inbox.js';
 import { geminiForm } from './reader.js';
 import { demoState } from './demo.js';
@@ -44,6 +44,7 @@ const app = {
   move: (a) => txForm(app, { kind: 'transfer', preset: { accountId: a.id, toAccountId: D.cashTargets(app.state, a)[0].id, route: 'Свой счёт' } }),
   /** Появилась валюта без курса: не ждать завтрашнего обновления. */
   rates: () => { const { values = {} } = D.get(app.state, 'rates') ?? {}; if (D.ratedCurrencies(app.state).some((c) => !values[c])) updateRates(true); },
+  module: (id, preset) => moduleSheet(app, id, preset),
   account: (acc) => accountForm(app, acc),
   money: (what) => moneySheet(app, what),
   toast(text) {
