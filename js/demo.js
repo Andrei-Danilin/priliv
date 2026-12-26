@@ -4,14 +4,20 @@ import { emptyState, put, addDays, addMonths, monthOf } from './domain.js';
 export const demoState = (today) => {
   const next = (dayNo) => { const d = `${monthOf(today)}-${String(dayNo).padStart(2, '0')}`; return d >= today ? d : addMonths(d, 1); };
   const ago = (n) => addDays(today, -n);
-  const acc = (id, name, currency, opening, locked = false) => ({ id, type: 'account', name, currency, opening, locked });
+  const acc = (id, name, currency, opening, locked = false, o = {}) => ({ id, type: 'account', name, currency, opening, locked, ...o });
   const rule = (id, kind, name, amount, currency, accountId, start, o = {}) => ({ id, type: 'rule', kind, name, amount, currency, accountId, start, freq: 'month', interval: 1, ...o });
   const tx = (id, kind, date, accountId, amount, o = {}) => ({ id, type: 'tx', kind, date, accountId, amount, ...o });
   const items = [
     { id: 'settings', type: 'settings', base: 'USD' },
     { id: 'rates', type: 'rates', date: today, arsSource: 'cripto', values: { ARS: { v: 1744 }, EUR: { v: 0.934 }, RUB: { v: 82.4 } } },
-    acc('us', 'Счёт в США', 'USD', 3400), acc('ar', 'Банк в Аргентине', 'ARS', 1950000), acc('eu', 'Счёт в Европе', 'EUR', 1250),
-    acc('ru', 'Банк в России', 'RUB', 212000, true), acc('usdt', 'Кошелёк USDT', 'USDT', 640),
+    { id: 's1', type: 'service', name: 'Банк в США', kind: 'bank', country: 'US', docsUntil: addMonths(today, 9) },
+    { id: 's2', type: 'service', name: 'Банк в Аргентине', kind: 'bank', country: 'AR', docsUntil: addMonths(today, 20) },
+    { id: 's3', type: 'service', name: 'Кошелёк', kind: 'wallet' },
+    acc('us', 'Счёт в США', 'USD', 3400, false, { serviceId: 's1' }), acc('ar', 'Банк в Аргентине', 'ARS', 1950000, false, { serviceId: 's2' }), acc('eu', 'Счёт в Европе', 'EUR', 1250),
+    acc('ru', 'Банк в России', 'RUB', 212000, true, { access: 'limited' }), acc('usdt', 'Кошелёк USDT', 'USDT', 640, false, { serviceId: 's3' }),
+    { id: 'r1', type: 'route', name: 'SWIFT', fromServiceId: 's1', toServiceId: 's2', fromCurrency: 'USD', toCurrency: 'ARS', feePct: 0.5, feeFixed: 25, feeCurrency: 'USD', markupPct: 3.5, min: 100, daysMin: 2, daysMax: 4, source: 'Тарифы банка', checkedOn: ago(20) },
+    { id: 'r2', type: 'route', name: 'Обменник', fromCurrency: 'USD', toCurrency: 'ARS', feePct: 2, max: 500, daysMin: 1, daysMax: 1 },
+    { id: 'r3', type: 'route', name: 'P2P', fromCurrency: 'USDT', toCurrency: 'ARS', feePct: 0, markupPct: 1.2, source: 'Объявления на бирже', checkedOn: ago(400) },
     rule('i1', 'income', 'Основной контракт', 4200, 'USD', 'us', next(5), { delay: 4 }),
     rule('i2', 'income', 'Проект в Европе', 900, 'EUR', 'eu', next(20), { delay: 7, end: addMonths(next(20), 3) }),
     rule('i3', 'income', 'Сдача квартиры', 45000, 'RUB', 'ru', next(12)),

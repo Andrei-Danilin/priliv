@@ -51,7 +51,7 @@ export const remove = (state, id, now = Date.now()) => {
 export const papersOf = (state, accountId) => ['doc', 'term'].flatMap((t) => list(state, t)).filter((i) => i.accountId === accountId);
 export const removeAccount = (state, id, now = Date.now()) => papersOf(state, id).reduce((s, i) => remove(s, i.id, now), remove(state, id, now));
 
-const sumOn = (state, accountId, txs, today) => txs.filter((t) => t.date <= today).reduce((s, t) => s + effects(t).filter(([id]) => id === accountId).reduce((x, [, d]) => x + d, 0), 0);
+const sumOn = (state, accountId, txs, today) => txs.filter((t) => t.date <= today).reduce((s, t) => s + effects(state, t).filter(([id]) => id === accountId).reduce((x, [, d]) => x + d, 0), 0);
 const shift = (state, id, by, now) => { const a = get(state, id); return a && by ? put(state, { ...a, opening: (a.opening || 0) + by }, now) : state; };
 /** Операции выписки. doc.keep: остаток на сегодня уже верный, поэтому начальный сдвигается на их сумму. */
 export const addStatement = (state, doc, txs, today, now = Date.now()) => {
@@ -65,6 +65,13 @@ export const removeStatement = (state, docId, today, now = Date.now()) => {
   const txs = statementTxs(state, docId);
   const next = [doc, ...txs].reduce((s, i) => remove(s, i.id, now), state);
   return doc.keep ? shift(next, doc.accountId, sumOn(state, doc.accountId, txs, today), now) : next;
+};
+
+/** Тарифы, лимиты и документы описывают сам сервис и удаляются с ним, счета остаются без сервиса. */
+export const ofService = (state, id) => ['route', 'law', 'doc', 'term'].flatMap((t) => list(state, t)).filter((i) => [i.serviceId, i.fromServiceId, i.toServiceId].includes(id));
+export const removeService = (state, id, now = Date.now()) => {
+  const next = [{ id }, ...ofService(state, id)].reduce((s, i) => remove(s, i.id, now), state);
+  return list(next, 'account').filter((a) => a.serviceId === id).reduce((s, { serviceId, ...a }) => put(s, a, now), next);
 };
 
 /** Побеждает более поздняя правка записи; при равенстве — удаление. */
@@ -118,23 +125,34 @@ export const convert = (amount, from, to, rates) => {
   if (!rates[from] || !rates[to]) return null;
   return (amount / rates[from]) * rates[to];
 };
-/** Доля, потерянная на переводе относительно рыночного курса, в процентах. */
-export const transferLoss = (sent, fromCur, received, toCur, rates) => {
-  const fair = convert(sent, fromCur, toCur, rates);
+/** Доля, потерянная на переводе относительно рыночного курса, в процентах. fee — отдельная комиссия в валюте отправки, null — её курс неизвестен. */
+export const transferLoss = (sent, fromCur, received, toCur, rates, fee = 0) => {
+  const fair = fee === null ? null : convert(sent + fee, fromCur, toCur, rates);
   return fair ? (1 - received / fair) * 100 : null;
 };
 
 // ---------- остатки ----------
-const effects = (tx) => {
+/** Списание отдельной комиссии: [счёт, сумма]. null — счёт неизвестен, комиссия входит только в цену перевода. */
+export const feeDebit = (state, tx) => {
+  if (tx.kind !== 'transfer' || !(tx.fee > 0)) return null;
+  const own = state.items[tx.accountId]?.currency;
+  const cur = tx.feeCurrency ?? own;
+  const id = tx.feeAccountId ?? (cur === own ? tx.accountId : null);
+  return id && state.items[id]?.currency === cur ? [id, -tx.fee] : null;
+};
+const effects = (state, tx) => {
   if (tx.kind === 'income') return [[tx.accountId, tx.amount]];
   if (tx.kind === 'expense') return [[tx.accountId, -tx.amount]];
-  return [[tx.accountId, -tx.amount], [tx.toAccountId, tx.toAmount]];
+  const fee = feeDebit(state, tx);
+  return [[tx.accountId, -tx.amount], [tx.toAccountId, tx.toAmount], ...(fee ? [fee] : [])];
 };
+/** Входит ли счёт в «доступно». */
+export const isFree = (acc) => !acc.locked && acc.access !== 'blocked';
 export const balances = (state, onDate) => {
   const out = Object.fromEntries(list(state, 'account').map((a) => [a.id, a.opening || 0]));
   for (const tx of list(state, 'tx')) {
     if (onDate && tx.date > onDate) continue;
-    for (const [id, d] of effects(tx)) if (id in out) out[id] += d;
+    for (const [id, d] of effects(state, tx)) if (id in out) out[id] += d;
   }
   return out;
 };
@@ -260,10 +278,12 @@ export const forecast = (state, today, months) => {
   // Уже внесённые операции с будущей датой
   for (const tx of list(state, 'tx')) {
     if (tx.date <= today || tx.date > end || !byId[tx.accountId]) continue;
-    for (const [id, d] of effects(tx)) add(id, tx.date, d);
+    for (const [id, d] of effects(state, tx)) add(id, tx.date, d);
     const v = toBase(tx.amount, byId[tx.accountId].currency);
     const got = tx.kind === 'transfer' && byId[tx.toAccountId] ? toBase(tx.toAmount, byId[tx.toAccountId].currency) : 0;
-    events.push({ date: tx.date, kind: tx.kind, name: tx.note || tx.category || 'Перевод', value: tx.kind === 'transfer' ? v - got : v, amount: tx.amount, currency: byId[tx.accountId].currency });
+    const [payer, paid] = feeDebit(state, tx) ?? [];
+    const fee = byId[payer] ? toBase(-paid, byId[payer].currency) : 0;
+    events.push({ date: tx.date, kind: tx.kind, name: tx.note || tx.category || 'Перевод', value: tx.kind === 'transfer' ? v - got + fee : v, amount: tx.amount, currency: byId[tx.accountId].currency });
   }
 
   for (const p of pending(state, today, end)) {
@@ -310,7 +330,7 @@ export const forecast = (state, today, months) => {
   for (const acc of accounts) {
     const s0 = toBase(start[acc.id], acc.currency);
     startTotal += s0;
-    if (!acc.locked) startFree += s0;
+    if (isFree(acc)) startFree += s0;
     const series = new Array(n);
     let b = start[acc.id];
     for (let i = 0; i < n; i++) {
@@ -318,7 +338,7 @@ export const forecast = (state, today, months) => {
       series[i] = b;
       const v = toBase(b, acc.currency);
       total[i] += v;
-      if (!acc.locked) free[i] += v;
+      if (isFree(acc)) free[i] += v;
     }
     perAccount[acc.id] = { series, topups: topups(series, dates) };
   }
@@ -369,6 +389,43 @@ export const routeStats = (state) => {
   return Object.values(g).map((x) => ({ ...x, avg: x.sum / x.n })).sort((a, b) => a.avg - b.avg);
 };
 
+// ---------- тарифы переводов ----------
+/** Тарифы для пары счетов. Привязанные к сервису точнее общих, поэтому идут первыми. */
+export const routesFor = (state, fromId, toId) => {
+  const a = get(state, fromId); const b = get(state, toId);
+  if (!a || !b) return [];
+  const exact = (r) => !!r.fromServiceId + !!r.toServiceId;
+  return list(state, 'route').filter((r) => r.fromCurrency === a.currency && r.toCurrency === b.currency
+    && (!r.fromServiceId || r.fromServiceId === a.serviceId) && (!r.toServiceId || r.toServiceId === b.serviceId)).sort((x, y) => exact(y) - exact(x));
+};
+export const matchRoute = (state, name, fromId, toId) => routesFor(state, fromId, toId).find((r) => r.name === name) ?? null;
+export const routeNames = (state) => [...new Set([...routes(state), ...list(state, 'route').map((r) => r.name)])];
+/** Цена по тарифу, если со счёта уходит amount. full: false — неизвестна наценка или курс комиссии, настоящая цена выше. */
+export const routeCost = (r, amount, rates) => {
+  const fixed = r.feeFixed ? convert(r.feeFixed, r.feeCurrency, r.fromCurrency, rates) : 0;
+  const kept = Math.max(0, amount - (amount * r.feePct) / 100 - (fixed ?? 0)) * (1 - (r.markupPct ?? 0) / 100);
+  return { lost: amount - kept, pct: (1 - kept / amount) * 100, received: convert(kept, r.fromCurrency, r.toCurrency, rates),
+    full: fixed !== null && (r.markupPct != null || r.fromCurrency === r.toCurrency) };
+};
+/** Способы для пары счетов от дешёвого к дорогому: цена по тарифу и средняя по своим переводам (own). Вне пределов суммы — в конце. */
+export const offers = (state, fromId, toId, amount) => {
+  const a = get(state, fromId); const b = get(state, toId);
+  if (!a || !b) return [];
+  const rates = ratesOf(state);
+  const past = routeStats(state).filter((s) => s.from === a.currency && s.to === b.currency);
+  const found = routesFor(state, fromId, toId).map((r) => ({ name: r.name, route: r, ...routeCost(r, amount, rates), own: past.find((s) => s.route === r.name),
+    fits: !(amount < r.min) && !(amount > r.max) }));
+  const rest = past.filter((s) => !found.some((f) => f.name === s.route)).map((s) => ({ name: s.route, route: null, pct: null, own: s, fits: true }));
+  const price = (o) => o.pct ?? o.own.avg;
+  return [...found, ...rest].sort((x, y) => y.fits - x.fits || price(x) - price(y));
+};
+/** 'unconfirmed' — нет источника или даты проверки, 'stale' — пора проверить снова. */
+export const checkState = (state, item, today) => {
+  if (!item.source || !item.checkedOn) return 'unconfirmed';
+  const again = item.checkAgain ?? addDays(item.checkedOn, get(state, 'settings')?.reviewDays ?? 365);
+  return again <= today ? 'stale' : '';
+};
+
 // ---------- числа ----------
 /** «1 234,56», «1.234,56», «1,234.56». Одиночный разделитель с тремя цифрами после («1.500») — тысячи. */
 export const parseNum = (s, { thousands = true } = {}) => {
@@ -389,9 +446,9 @@ export const toCsv = (state) => {
   const cur = (id) => state.items[id]?.currency ?? '';
   // Ведущие = + - @ экранируются, чтобы таблица не приняла текст за формулу
   const q = (v) => { let s = String(v ?? ''); if (/^[=+@-]/.test(s) && Number.isNaN(Number(s))) s = `'${s}`; return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
-  const rows = [['date', 'kind', 'account', 'amount', 'currency', 'to_account', 'to_amount', 'to_currency', 'category', 'route', 'loss_pct', 'note']];
+  const rows = [['date', 'kind', 'account', 'amount', 'currency', 'to_account', 'to_amount', 'to_currency', 'category', 'route', 'loss_pct', 'note', 'fee', 'fee_currency']];
   for (const t of list(state, 'tx').sort((a, b) => (a.date < b.date ? -1 : 1))) {
-    rows.push([t.date, t.kind, name(t.accountId), t.amount, cur(t.accountId), name(t.toAccountId), t.toAmount, cur(t.toAccountId), t.category, t.route, t.loss?.toFixed(2), t.note]);
+    rows.push([t.date, t.kind, name(t.accountId), t.amount, cur(t.accountId), name(t.toAccountId), t.toAmount, cur(t.toAccountId), t.category, t.route, t.loss?.toFixed(2), t.note, t.fee, t.fee ? t.feeCurrency ?? cur(t.accountId) : '']);
   }
   return rows.map((r) => r.map(q).join(',')).join('\n');
 };
