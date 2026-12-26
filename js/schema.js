@@ -127,6 +127,7 @@ export const TYPES = {
       proof: text('Подтверждение', { kinds: ['income'], private: true, hint: 'Где лежит документ' }),
       declarationIds: list('ref', 'В какие декларации входит', { to: 'law', kinds: ['income'], private: true }),
       ruleId: ref('rule', 'Запись плана'), ruleDate: date('Дата по плану'),
+      docId: ref('doc', 'Выписка', { hint: 'Из какой выписки загружена операция' }),
     },
   },
   rule: {
@@ -154,6 +155,7 @@ export const TYPES = {
       from: date('Начало периода', { kinds: ['statement'], req: true }), to: date('Конец периода', { kinds: ['statement'], req: true }),
       original: text('Где лежит оригинал', { private: true, hint: 'Папка или ссылка. Сам файл в приложении не хранится' }),
       hash: text('Отпечаток файла', { hint: 'Ставит приложение при загрузке, чтобы не принять файл дважды' }),
+      keep: bool('Загрузка не меняла остаток', { kinds: ['statement'], hint: 'Начальный остаток счёта сдвинут на сумму операций из выписки' }),
     },
     check: (i) => (!i.serviceId && !i.accountId ? 'Укажи сервис или счёт' : ''),
   },

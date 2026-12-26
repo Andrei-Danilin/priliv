@@ -51,6 +51,22 @@ export const remove = (state, id, now = Date.now()) => {
 export const papersOf = (state, accountId) => ['doc', 'term'].flatMap((t) => list(state, t)).filter((i) => i.accountId === accountId);
 export const removeAccount = (state, id, now = Date.now()) => papersOf(state, id).reduce((s, i) => remove(s, i.id, now), remove(state, id, now));
 
+const sumOn = (state, accountId, txs, today) => txs.filter((t) => t.date <= today).reduce((s, t) => s + effects(t).filter(([id]) => id === accountId).reduce((x, [, d]) => x + d, 0), 0);
+const shift = (state, id, by, now) => { const a = get(state, id); return a && by ? put(state, { ...a, opening: (a.opening || 0) + by }, now) : state; };
+/** Операции выписки. doc.keep: остаток на сегодня уже верный, поэтому начальный сдвигается на их сумму. */
+export const addStatement = (state, doc, txs, today, now = Date.now()) => {
+  const next = [doc, ...txs].reduce((s, i) => put(s, i, now), state);
+  return doc.keep ? shift(next, doc.accountId, -sumOn(state, doc.accountId, txs, today), now) : next;
+};
+export const statementTxs = (state, docId) => list(state, 'tx').filter((t) => t.docId === docId);
+/** Отмена загрузки: удаляет выписку и её операции, остаток возвращается к тому, каким был без них. */
+export const removeStatement = (state, docId, today, now = Date.now()) => {
+  const doc = get(state, docId);
+  const txs = statementTxs(state, docId);
+  const next = [doc, ...txs].reduce((s, i) => remove(s, i.id, now), state);
+  return doc.keep ? shift(next, doc.accountId, sumOn(state, doc.accountId, txs, today), now) : next;
+};
+
 /** Побеждает более поздняя правка записи; при равенстве — удаление. */
 export const merge = (a, b) => {
   const items = { ...a.items };
