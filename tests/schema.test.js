@@ -106,6 +106,7 @@ test('декларация по расписанию и напоминание: 
   assert.deepEqual(bad({ ...old, due: [], every: 'quarter', start: '2027-01-20', lag: 0, pay: true, payAfter: 5 }), []);
   const note = { type: 'reminder', name: 'Продлить документ', start: '2027-01-20', freq: 'once' };
   assert.deepEqual(bad(note), []); assert.deepEqual(bad({ ...note, freq: 'budget', name: '' }), ['name', 'freq']);
+  assert.deepEqual(bad({ ...old, due: [], every: 'month', start: '2027-01-20', lag: 0.5, payAfter: 1.5 }), ['lag', 'payAfter']); assert.deepEqual(bad({ ...note, interval: 1.5, before: 0.5 }), ['interval', 'before']);
 });
 
 test('помощники форм: пустое не пишется, запись с ошибкой не сохраняется', () => {

@@ -271,6 +271,10 @@ test('налог у декларации: неизвестен, в плане, �
   assert.deepEqual(tax({ pay: true }, plan), ['planned', '2027-01-18']);
   assert.deepEqual(tax({ pay: true }, { ...plan, skips: ['2027-01-18'] }), ['none', '2027-01-18']);
   assert.deepEqual(tax({ pay: true }, plan, paid), ['paid', '2027-01-18']);
+  // дату сдвинули после оплаты: прогноз снова ждёт платёж, и декларация говорит то же
+  assert.deepEqual(tax({ pay: true }, { ...plan, start: '2027-01-25' }, paid), ['planned', '2027-01-25']);
+  assert.deepEqual(tax({ pay: true }, { ...plan, paused: true }), ['paused', '2027-01-18']);
+  assert.deepEqual(D.deadlines(build(usd, law({ due: [{ year: 2026, date: '2027-01-15' }], pay: true }), { ...plan, paused: true }), '2026-12-26', '2027-02-01').map((x) => x.kind), ['filing', 'tax']);
   assert.equal(tax({ pay: true }, paid)[0], 'paid'); // запись плана удалили, оплата осталась
   assert.equal(tax({ pay: true }, { id: 'f', type: 'filing', lawId: 'l1', year: 2026, date: '2026-12-20', noTax: true })[0], 'none');
   assert.notEqual(D.taxRuleId('l1', 2026, 1), D.taxRuleId('l1', 2026, 11));

@@ -7,7 +7,7 @@ import { CHECK } from './catalog.js';
 
 const LAW_FORM = 'name kind country scope currency due every start lag to pay payAfter source checkedOn checkAgain'.split(' ');
 const STATE = { filed: ['', 'подана'], late: ['bad', 'срок прошёл, подача не отмечена'], soon: ['bad', 'срок скоро'], later: ['soft', 'ещё не подана'] };
-const TAX = { paid: '<small>налог оплачен</small>', none: '<small>платить нечего</small>', planned: '<em class="soft">налог в плане</em>', open: '<em class="soft">сумма налога не указана</em>' };
+const TAX = { paid: '<small>налог оплачен</small>', none: '<small>платить нечего</small>', planned: '<em class="soft">налог в плане</em>', paused: '<em class="soft">платёж на паузе</em>', open: '<em class="soft">сумма налога не указана</em>' };
 const GAP = { origin: 'происхождение', proof: 'подтверждение', declarations: 'декларация' };
 const incomeName = (t) => t.note || TYPES.tx.fields.origin.options[t.origin] || 'Доход';
 const sumText = (sums) => Object.entries(sums).map(([c, v]) => `${num(v)} ${c}`).join(', ');
@@ -48,7 +48,7 @@ export const incomesSheet = (app, year) => {
 const TAXES = 'Налоги';
 /** Налог с известной суммой — разовый расход плана: так он входит в прогноз и отмечается оплаченным, как остальные. */
 const taxRule = (d, amount, v) => {
-  const { skips, ...old } = d.tax.rule ?? { type: 'rule', kind: 'expense', name: `Налог: ${d.law.name} за ${periodName(d)}`, freq: 'once', interval: 1, category: TAXES };
+  const { skips, paused, ...old } = d.tax.rule ?? { type: 'rule', kind: 'expense', name: `Налог: ${d.law.name} за ${periodName(d)}`, freq: 'once', interval: 1, category: TAXES };
   return fresh({ ...old, id: D.taxRuleId(d.law.id, d.year, d.month), amount, currency: v.taxCurrency, start: v.taxDate });
 };
 /** Подача и налог за один период. back — куда вернуться после сохранения, без него лист закрывается. */
@@ -127,7 +127,7 @@ const lawForm = (app, law) => {
       ${select('Как часто подаёшь', 'every', [['', 'Раз в год'], ...Object.entries(TYPES.law.fields.every.options)], l.every ?? '')}
       <div data-yearly>${rows.map((r, i) => `<div class="two even">${input('За год', `year${i}`, r.year, 'inputmode="numeric" maxlength="4" autocomplete="off"')}${input('Подать до', `date${i}`, r.date ?? '', 'type="date"')}</div>`).join('')}
       <p class="note">Год без даты не сохранится. Следующий появится после сохранения.</p></div>
-      <div data-period>${input('Срок подачи', 'start', l.start ?? '', 'type="date"', 'Остальные сроки считаются от него. Выходные и праздники приложение не учитывает.')}
+      <div data-period>${input('Срок подачи', 'start', l.start ?? '', 'type="date"', 'Остальные сроки считаются от него. Если это всегда последний день месяца, выбери дату с 31-м числом. Выходные и праздники приложение не учитывает.')}
         ${select('Отчёт за', 'lag', LAGS.some(([n]) => n === (l.lag ?? 1)) ? LAGS : [...LAGS, [l.lag, `На ${l.lag} периодов раньше срока`]], l.lag ?? 1)}
         ${input('Подаёшь по', 'to', l.to ?? '', 'type="date"', 'Оставь пустым, если конца нет.')}
         <p class="note" data-first></p></div>

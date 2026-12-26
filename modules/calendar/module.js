@@ -3,7 +3,7 @@ import { addMonths, addDays, deadlines } from '../../js/domain.js';
 import { stateOf } from '../../js/snapshot.js';
 import { num, dayYear, plural, periodName } from '../../js/format.js';
 
-const text = (s) => String(s).replace(/\\/g, '\\\\').replace(/\r?\n/g, '\\n').replace(/([;,])/g, '\\$1');
+const text = (s) => String(s).replace(/\\/g, '\\\\').replace(/\r\n?|\n/g, '\\n').replace(/([;,])/g, '\\$1');
 /** Строка не длиннее 75 байт, продолжение начинается с пробела (RFC 5545). */
 const fold = (line) => {
   const size = (c) => { const n = c.codePointAt(0); return n < 0x80 ? 1 : n < 0x800 ? 2 : n < 0x10000 ? 3 : 4; };

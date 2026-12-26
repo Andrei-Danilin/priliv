@@ -235,16 +235,16 @@ const lawDates = (law, today, to) => {
 /** Запись плана с налогом за период. id вычисляется: оплату видно, даже если саму запись потом удалили, и два устройства не создадут две. */
 export const taxRuleId = (lawId, year, month) => `tax-${lawId}-${year}${month ? `-${pad(month)}` : ''}`;
 /**
- * Налог за период: { state, date, rule, tx }. paid — оплачен, none — платить нечего, planned — сумма в плане, open — сумма ещё неизвестна.
- * null — декларация без платежа.
+ * Налог за период: { state, date, rule, tx }. paid — оплачен, none — платить нечего, planned — сумма в плане,
+ * paused — в плане, но на паузе, open — сумма ещё неизвестна. Оплата сверяется так же, как в прогнозе: по записи плана и её дате. null — декларация без платежа.
  */
 const taxOf = (state, law, { year, month, date }, filing) => {
   const id = taxRuleId(law.id, year, month);
   const rule = get(state, id);
-  const tx = list(state, 'tx').find((t) => t.ruleId === id);
+  const tx = list(state, 'tx').find((t) => t.ruleId === id && (!rule || t.ruleDate === rule.start));
   if (!law.pay && !rule && !tx) return null;
   const due = rule?.start ?? addDays(date, law.payAfter ?? 0);
-  return { state: tx ? 'paid' : filing?.noTax || rule?.skips?.includes(rule.start) ? 'none' : rule ? 'planned' : 'open', date: due, rule, tx };
+  return { state: tx ? 'paid' : filing?.noTax || rule?.skips?.includes(rule.start) ? 'none' : rule?.paused ? 'paused' : rule ? 'planned' : 'open', date: due, rule, tx };
 };
 /**
  * Все сроки подачи по порядку. Доход относится к периоду по своей дате, суммы не пересчитываются: у каждой страны свой курс.
@@ -431,7 +431,7 @@ export const deadlines = (state, today, to) => {
     const before = d.month ? PERIOD_DAYS : FILING_DAYS;
     const key = `${d.law.id}-${d.year}${d.month ? `-${d.month}` : ''}`;
     return [...(d.filing ? [] : [{ kind: 'filing', key, name: d.law.name, date: d.date, state: d.state, before, source: d }]),
-      ...(d.tax?.state === 'open' ? [{ kind: 'tax', key, name: d.law.name, date: d.tax.date, state: at(d.tax.date, before), before, source: d }] : [])];
+      ...(['open', 'paused'].includes(d.tax?.state) ? [{ kind: 'tax', key, name: d.law.name, date: d.tax.date, state: at(d.tax.date, before), before, source: d }] : [])];
   });
   const own = list(state, 'reminder').flatMap((r) => ownDates(r, today, to).map((date) => ({ kind: 'own', key: r.id, name: r.name, date, state: at(date, r.before ?? 7), before: r.before ?? 7, source: r })));
   return [...rules, ...laws, ...own].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.name.localeCompare(b.name)));

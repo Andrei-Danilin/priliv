@@ -193,7 +193,7 @@ const dueRow = (state, x, today) => {
   if (x.kind === 'rule') return row(state, x.source, today);
   const r = x.source;
   const own = x.kind === 'own';
-  const about = own ? [r.freq === 'once' ? '' : freqText(r), r.note].filter(Boolean).join(', ') : `${x.kind === 'filing' ? 'подать' : 'налог'} за ${periodName(r)}${x.kind === 'tax' ? ', сумма не указана' : ''}`;
+  const about = own ? [r.freq === 'once' ? '' : freqText(r), r.note].filter(Boolean).join(', ') : `${x.kind === 'filing' ? 'подать' : 'налог'} за ${periodName(r)}${x.kind !== 'tax' ? '' : r.tax.state === 'paused' ? ', платёж на паузе' : ', сумма не указана'}`;
   const far = x.date > D.addMonths(today, 11) ? `<small>${x.date.slice(0, 4)}</small>` : '';
   return `<li class="due"><button class="row" ${own ? `data-act="remind" data-id="${esc(r.id)}"` : lawData(r)}>
       <time datetime="${x.date}">${day(x.date)}${far}</time><span class="main">${esc(x.name)}</span>
