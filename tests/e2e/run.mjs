@@ -176,9 +176,12 @@ const CASES = {
       const group = p.locator('main .bank').first(); await p.waitForFunction(() => /207/.test(document.querySelector('.now').innerText)); assert.match(await group.innerText(), /Мой <b>[\s\S]*207 USD[\s\S]*Доллар США[\s\S]*100 USD[\s\S]*Бразильский реал[\s\S]*540 BRL[\s\S]*USDC[\s\S]*7 USDC/);
       assert.equal(await p.locator('.alert', { hasText: 'Нет курса' }).count(), 0); // курс новой валюты загружен сразу
       await p.click('[data-act=add]'); assert.equal(await p.locator('#sheet [name=accountId]').count(), 3); await p.fill('#sheet [name=amount]', '40'); await pick(p, 'accountId', 'Мой <b> BRL'); await shot(p, `41-bank-add-${k}`); await save(p); assert.match(await group.innerText(), /500 BRL/);
+      // подписка списывается со счёта в банке и после переименования остаётся на нём
+      await p.click('nav [data-go=plan]'); await p.locator('main [data-act=rule][data-kind=expense]').first().click(); await p.fill('#sheet [name=name]', 'Облако'); await p.fill('#sheet [name=amount]', '3'); await pick(p, 'accountId', 'Мой <b> BRL'); await p.selectOption('#sheet [name=category]', 'Подписки'); await save(p);
+      assert.match(await p.locator('main [data-act=rule]', { hasText: 'Облако' }).innerText(), /Мой <b> BRL[\s\S]*3 BRL/); await p.click('nav [data-go=home]');
       // банк целиком: название и остатки вместе, операция на месте
       await p.click('main [data-act=bank]'); await p.fill('#sheet [name=name]', 'Другой'); await p.fill('#sheet [name=bal0]', '150'); await shot(p, `42-bank-edit-${k}`); await save(p);
-      assert.match(await group.innerText(), /Другой[\s\S]*150 USD[\s\S]*500 BRL/); await p.click('nav [data-go=ops]'); assert.match(await main(p), /Другой BRL/); await p.click('nav [data-go=home]');
+      assert.match(await group.innerText(), /Другой[\s\S]*150 USD[\s\S]*500 BRL/); await p.click('nav [data-go=ops]'); assert.match(await main(p), /Другой BRL/); await p.click('nav [data-go=plan]'); assert.match(await p.locator('main [data-act=rule]', { hasText: 'Облако' }).innerText(), /Другой BRL/); await shot(p, `49-bank-plan-${k}`, true); await p.click('nav [data-go=home]');
       // уже внесённые отдельные счета становятся одним банком
       await acc(p, 'Старый USD', '1000'); await p.locator('main [data-act=account]').last().click(); await p.fill('#sheet [name=name]', 'Старый EUR'); await p.selectOption('#sheet [name=currency]', 'EUR'); await p.fill('#sheet [name=balance]', '20'); await save(p); await p.click('[data-act=add]'); await p.fill('#sheet [name=amount]', '10'); await pick(p, 'accountId', 'Старый USD'); await save(p);
       await open('Старый USD'); await p.click('#sheet [data-bank]'); assert.equal(await p.inputValue('#sheet [name=name]'), 'Старый'); await p.locator('#sheet .seg span', { hasText: 'Кошелёк' }).click(); assert.ok(await p.locator('#sheet details .check', { hasText: 'Старый EUR' }).locator('input').isChecked());
@@ -288,8 +291,8 @@ const CASES = {
       assert.equal(await p.locator('#sheet [data-later]').isVisible(), false); await pick(p, 'accountId', 'Решу при оплате'); assert.equal(await p.locator('#sheet [data-later]').isVisible(), true); assert.equal(await val('currency'), 'ARS'); await shot(p, `50-later-${k}`); await save(p);
       assert.match(await main(p), /счёт при оплате/); assert.doesNotMatch(await main(p), /удалённый/);
       await p.locator('main [data-act=rule][data-id]').click(); assert.equal(await p.locator('#sheet [name=accountId]:checked').getAttribute('value'), ''); await save(p);
-      await p.click('nav [data-go=forecast]'); assert.match(await main(p), /Счёт выберешь при оплате[\s\S]*5 янв[\s\S]*Школа[\s\S]*1\s240\s000/); assert.match(await main(p), /Свободных денег не хватит/); await fits('прогноз@320'); await shot(p, `51-later-forecast-${k}`, true);
-      await p.click('nav [data-go=home]'); assert.match(await main(p), /Свободных денег не хватит/); assert.equal(await p.locator('.alert', { hasText: 'удалён' }).count(), 0);
+      await p.click('nav [data-go=forecast]'); assert.match(await main(p), /Счёт выберешь при оплате[\s\S]*5 янв[\s\S]*Школа[\s\S]*1\s240\s000/); assert.match(await main(p), /На расходы без счёта не хватит/); await fits('прогноз@320'); await shot(p, `51-later-forecast-${k}`, true);
+      await p.click('nav [data-go=home]'); assert.match(await main(p), /На расходы без счёта не хватит/); assert.equal(await p.locator('.alert', { hasText: 'удалён' }).count(), 0);
       // счёт выбирают при оплате, сумма пересчитывается в его валюту
       const tick = () => p.locator('.tick-btn').first().click();
       await tick(); assert.equal(await val('amount'), '620 000'); assert.equal(await p.locator('#sheet [name=accountId]:checked').count(), 0);
@@ -335,6 +338,30 @@ const CASES = {
       // без повтора план не меняется
       await p.click('[data-act=add]'); await p.locator('#sheet .seg span', { hasText: 'Доход' }).click(); assert.equal(await p.locator('#sheet [name=repeat]').isVisible(), true); await p.fill('#sheet [name=amount]', '10'); await save(p);
       await p.click('nav [data-go=plan]'); assert.equal(await p.locator('main [data-act=rule][data-id]').count(), 1);
+    }
+  },
+  'подписки: период, адрес сервиса, заметка': async () => {
+    for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
+      const p = await fresh(o); await acc(p, 'Один', '1000');
+      await p.click('nav [data-go=plan]'); await p.click('[data-act=subscription]');
+      assert.equal(await p.locator('#sheet [name=every]').isVisible(), false); assert.equal(await p.locator('#sheet [name=freq] option[value=once]').count(), 0);
+      await p.fill('#sheet [name=name]', 'Облако <b>'); await p.fill('#sheet [name=amount]', '40'); await p.fill('#sheet [name=start]', '2027-01-10');
+      await p.selectOption('#sheet [name=freq]', 'custom'); await p.click('#sheet [type=submit]'); assert.match(await p.locator('#sheet .err').innerText(), /Период/);
+      await p.fill('#sheet [name=every]', '4'); await p.fill('#sheet [name=note]', 'Семейный <i>\nвторая строка');
+      await p.fill('#sheet [name=url]', 'javascript:alert(1)'); await p.click('#sheet [type=submit]'); assert.match(await p.locator('#sheet .err').innerText(), /Адрес сервиса/);
+      await p.fill('#sheet [name=url]', 'example.com/me'); await shot(p, `32-subscription-${k}`);
+      await p.setViewportSize({ width: 320, height: 700 }); assert.ok(await p.evaluate(() => { const b = document.querySelector('#sheet .body'); return b.scrollWidth <= b.clientWidth; }), 'подписка@320'); await p.setViewportSize({ width: 390, height: 844 }); await save(p);
+      const subs = p.locator('#subs'); const text = await subs.innerText();
+      assert.match(text, /10 числа, раз в 4 месяца, Один/); assert.match(text, /спишется 10 янв 2027/); assert.match(text, /Облако <b>/); assert.match(text, /Семейный <i>/); assert.match(text, /10\sUSD в месяц, 120\sUSD в год/);
+      const link = subs.locator('a'); assert.equal(await link.getAttribute('href'), 'https://example.com/me'); assert.equal(await link.getAttribute('rel'), 'noopener noreferrer');
+      // правка возвращает те же значения
+      await subs.locator('[data-act=rule]').click(); assert.equal(await p.inputValue('#sheet [name=freq]'), 'custom'); assert.equal(await p.inputValue('#sheet [name=every]'), '4'); assert.equal(await p.inputValue('#sheet [name=note]'), 'Семейный <i>\nвторая строка');
+      await p.fill('#sheet [name=every]', '1'); await p.selectOption('#sheet [name=unit]', 'year'); await save(p); assert.match(await subs.innerText(), /раз в год, 10 янв/);
+      // у обычного расхода адреса нет, пока не выбрана категория «Подписки»
+      await p.click('[data-act=rule][data-kind=expense]'); assert.equal(await p.locator('#sheet [name=url]').isVisible(), false); await p.selectOption('#sheet [name=category]', 'Подписки'); assert.equal(await p.locator('#sheet [name=url]').isVisible(), true); await p.click('[data-close]');
+      await p.click('nav [data-go=home]'); await p.click('[data-act=due]'); assert.equal(await p.locator('#sheet a').getAttribute('href'), 'https://example.com/me'); await p.click('[data-close]');
+      await p.waitForTimeout(400); await p.reload(); await p.locator('.now').waitFor(); await p.click('nav [data-go=plan]'); assert.match(await subs.innerText(), /Облако <b>/);
+      await p.setViewportSize({ width: 320, height: 700 }); assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'план@320'); await p.setViewportSize({ width: 390, height: 844 });
     }
   },
   'выписка CSV: загрузка, повтор, отмена': async () => {
@@ -404,6 +431,13 @@ const CASES = {
       await read('a.jpg', 'image/jpeg', 'Выписка'); await go(); await title('Проверь строки'); assert.match(await S(p).innerText(), /не сходятся с остатками выписки на 99,5/); assert.match(await p.locator('#sheet [data-list]').innerText(), /−1\s500 USD[\s\S]*\+1\s500,5 USD/); await shot(p, `36-photo-${k}`);
       await go(); await p.locator('#sheet [data-doc]').nth(1).waitFor(); await p.click('[data-close]');
       const [pdf, jpg] = gemini.asked; assert.equal(gemini.asked.length, 2); assert.equal(pdf.input[0].type, 'document'); assert.equal(jpg.input[0].type, 'image'); assert.ok(!JSON.stringify(gemini.asked).includes('Один')); // кроме файла ничего не уходит
+      // тариф по ссылке: заполняет форму, сохраняет владелец
+      await p.click('.gear'); await p.click('#sheet [data-x=tariffs]'); await p.click('#sheet [data-new]'); await p.fill('#sheet [name=name]', 'Обмен'); await p.fill('#sheet [name=source]', 'сайт банка'); await p.click('#sheet [data-fill]'); await err(/Вставь в «Источник» ссылку/);
+      gemini.answer = { found: true, feePct: 0.125, feeFixed: 2, feeCurrency: 'USD', markupPct: null, min: 10, max: null, daysMin: null, daysMax: null, quote: 'Fee <i>0.125% + 2 USD</i>' };
+      await p.fill('#sheet [name=source]', 'https://example.com/fees'); await p.click('#sheet [data-fill]'); await p.locator('#sheet [data-hint]', { hasText: 'Заполнено' }).waitFor(); assert.match(await p.locator('#sheet [data-hint]').innerText(), /<i>0\.125% \+ 2 USD<\/i>/);
+      assert.deepEqual([await p.inputValue('#sheet [name=feePct]'), await p.inputValue('#sheet [name=feeFixed]'), await p.inputValue('#sheet [name=min]'), await p.inputValue('#sheet [name=markupPct]')], ['0,125', '2', '10', '']);
+      await p.locator('#sheet [data-hint]').scrollIntoViewIfNeeded(); await shot(p, `41-fill-${k}`); await p.click('#sheet [type=submit]'); assert.match(await p.locator('#sheet [data-id]').innerText(), /0,125% \+ 2 USD/); await p.click('[data-close]');
+      assert.deepEqual(gemini.asked.pop().tools, [{ type: 'url_context' }]);
       const leak = await p.evaluate(() => new Promise((ok) => { const r = indexedDB.open('priliv'); r.onsuccess = () => { const q = r.result.transaction('kv').objectStore('kv').get('ai'); q.onsuccess = () => { r.result.close(); ok(JSON.stringify(q.result)); }; }; })); assert.ok(leak && !leak.includes('g-key'));
     }
   },

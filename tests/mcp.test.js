@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
-import http from 'node:http'; import { spawn } from 'node:child_process'; import { createInterface } from 'node:readline';
+import http from 'node:http'; import { spawn } from 'node:child_process'; import { createInterface } from 'node:readline'; import { pathToFileURL } from 'node:url';
 import * as D from '../js/domain.js'; import { deriveVault, seal, open, toB64, fromB64 } from '../js/crypto.js';
 import { applyChanges, FORMAT, logs } from '../js/changes.js'; import { INBOX, waiting, outcome, settle } from '../js/inbox.js';
 
@@ -13,10 +13,12 @@ const store = async (name, state) => { const all = fs.existsSync(db) ? read() : 
 const start = [{ id: 'a', type: 'account', name: 'Счёт', currency: 'USD', opening: 10, proof: 'СЕКРЕТ' }, { id: 't', type: 'tx', kind: 'expense', date: '2026-12-01', accountId: 'a', amount: 4, category: 'Еда' }].reduce((s, i) => D.put(s, i, 5), D.emptyState());
 
 const run = () => {
-  const p = spawn(process.execPath, ['--import', path.join(root, 'tests/mcp-github.mjs'), path.join(root, 'mcp/server.mjs')], { env: { ...process.env, TEST_GITHUB: db, PRILIV_NO_BROWSER: '1' }, stdio: ['pipe', 'pipe', 'inherit'] });
+  // --import принимает адрес: путь C:\… в Windows Node читает как схему «c:»
+  const p = spawn(process.execPath, ['--import', pathToFileURL(path.join(root, 'tests/mcp-github.mjs')).href, path.join(root, 'mcp/server.mjs')], { env: { ...process.env, TEST_GITHUB: db, PRILIV_NO_BROWSER: '1' }, stdio: ['pipe', 'pipe', 'inherit'] });
   const wait = new Map(); let n = 0; const raw = [];
-  createInterface({ input: p.stdout }).on('line', (l) => { raw.push(l); const m = JSON.parse(l); wait.get(m.id)?.(m); });
-  const ask = (method, params, id = ++n) => new Promise((ok) => { wait.set(id, ok); p.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`); });
+  createInterface({ input: p.stdout }).on('line', (l) => { raw.push(l); const m = JSON.parse(l); wait.get(m.id)?.(m); wait.delete(m.id); });
+  let dead; p.on('exit', (code) => { dead = new Error(`MCP-сервер завершился, код ${code}`); wait.forEach((ok) => ok(Promise.reject(dead))); }); p.stdin.on('error', () => {});
+  const ask = (method, params, id = ++n) => new Promise((ok, fail) => { if (dead) { fail(dead); return; } wait.set(id, ok); p.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`); });
   const call = async (name, args = {}) => { const { result } = await ask('tools/call', { name, arguments: args }); const t = result.content[0].text; return { bad: !!result.isError, text: t, data: /^[{[]/.test(t) ? JSON.parse(t) : null }; };
   return { p, ask, call, raw, write: (s) => p.stdin.write(s) };
 };
@@ -27,7 +29,7 @@ const post = (url, fields, headers = {}) => new Promise((ok, fail) => {
 
 test('MCP: вход, чтение, предложение, откат', async (t) => {
   await store('data.enc.json', start);
-  const m = run(); t.after(() => { m.p.kill(); fs.rmSync(dir, { recursive: true }); });
+  const m = run(); t.after(() => { m.p.kill(); fs.rmSync(dir, { recursive: true, maxRetries: 5 }); });
   assert.equal((await m.ask('initialize', { protocolVersion: '2025-06-18', clientInfo: { name: 'Клиент' } })).result.protocolVersion, '2025-06-18');
   // новая версия протокола: без рукопожатия
   const meta = (v) => ({ _meta: { 'io.modelcontextprotocol/protocolVersion': v } });

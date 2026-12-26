@@ -1,7 +1,7 @@
 // Новый счёт, наличные и банк с несколькими валютами. Каждая валюта — отдельный счёт, банк — сервис, на который они ссылаются.
 import * as D from './domain.js';
 import { TYPES } from './schema.js';
-import { esc, field, countries, currencyName, currencyCodes } from './format.js';
+import { esc, field, countries, currencyName, currencyCodes, inBank } from './format.js';
 import { sheet, input, select, check, seg, showIf, uid, readBalance, movedOpening } from './forms.js';
 import { fresh, filled } from './papers.js';
 
@@ -11,8 +11,6 @@ const PLACES = [['bank', 'Банк, биржа'], ['wallet', 'Кошелёк'], 
 const HINT = { bank: 'Название банка или биржи', wallet: 'Название кошелька', cash: 'Дома, с собой, в сейфе' };
 const KINDS = Object.entries(TYPES.service.fields.kind.options).filter(([k]) => !['wallet', 'cash'].includes(k));
 const bare = (a) => (a.name.endsWith(` ${a.currency}`) ? a.name.slice(0, -a.currency.length - 1).trim() : '') || a.name;
-/** Как назвать счёт внутри банка: своё название или, если его нет, валюта. */
-export const inBank = (service, a) => ([service.name, D.bankAccountName(service.name, a.currency)].includes(a.name) ? currencyName(a.currency) : a.name);
 
 const moneyRow = (state, i, value = '') => {
   const own = D.currencies(state);

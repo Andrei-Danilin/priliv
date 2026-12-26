@@ -308,10 +308,12 @@ export const amountAt = (rule, date) => {
 /**
  * Смена расписания действует с сегодняшнего дня (rule.from): иначе прошлые даты нового
  * расписания не совпали бы с уже подтверждёнными и вернулись как «опоздавшие».
+ * Снятие с паузы — тоже: платежи, пропущенные за время паузы, не возвращаются.
  */
 export const reschedule = (prev, next, today) => {
   const same = prev && prev.start === next.start && prev.freq === next.freq && (prev.interval || 1) === (next.interval || 1);
-  if (prev && !same && next.freq !== 'budget' && next.start < today) return { ...next, from: today };
+  const resumed = !!prev?.paused && !next.paused;
+  if (prev && (!same || resumed) && next.freq !== 'budget' && next.start < today) return { ...next, from: today };
   return same && prev.from ? { ...next, from: prev.from } : next;
 };
 
@@ -357,12 +359,16 @@ export const budgetMonth = (state, rule, month, today) => {
   const planned = amountAt(rule, from) * ((diffDays(from, to) + 1) / (diffDays(first, last) + 1));
   const rates = ratesOf(state);
   let spent = 0;
+  const missing = new Set(); // траты без курса: остаток бюджета завышен, об этом нельзя молчать
   for (const tx of list(state, 'tx')) {
     if (tx.kind !== 'expense' || tx.ruleId || tx.category !== rule.category || tx.date < from || tx.date > to || tx.date > today) continue;
     const acc = state.items[tx.accountId];
-    if (acc) spent += convert(tx.amount, acc.currency, rule.currency, rates) ?? 0;
+    if (!acc) continue;
+    const v = convert(tx.amount, acc.currency, rule.currency, rates);
+    if (v === null) missing.add(rates[acc.currency] ? rule.currency : acc.currency);
+    spent += v ?? 0;
   }
-  return { planned, spent, left: Math.max(0, planned - spent), from, to };
+  return { planned, spent, left: Math.max(0, planned - spent), from, to, missing: [...missing] };
 };
 
 /** Средняя нагрузка правила в месяц, в валюте правила. */
@@ -370,6 +376,30 @@ export const monthlyAmount = (rule) => {
   if (rule.freq === 'once') return 0;
   if (rule.freq === 'week') return (rule.amount * 52) / 12 / (rule.interval || 1);
   return rule.amount / (rule.interval || 1);
+};
+
+/** Подписка — обычный регулярный расход плана с этой категорией, поэтому она сразу входит в прогноз. */
+export const SUBSCRIPTIONS = 'Подписки';
+export const isSubscription = (r) => r.kind === 'expense' && r.category === SUBSCRIPTIONS && (r.freq === 'week' || r.freq === 'month');
+/** Подписки по дате ближайшего неподтверждённого списания. next: null — на паузе или закончилась. */
+export const subscriptions = (state, today) => {
+  const done = doneSet(state);
+  return list(state, 'rule').filter(isSubscription).map((rule) => {
+    const to = addMonths(maxDate(rule.start, today), Math.max(12, (rule.interval || 1) * 2));
+    return { rule, next: rule.paused || (rule.end && rule.end < today) ? null : openDates(rule, done, to)[0] ?? null };
+  }).sort((a, b) => (a.next ?? '9').localeCompare(b.next ?? '9') || a.rule.name.localeCompare(b.rule.name));
+};
+/** Сколько записи плана стоят или приносят в среднем за месяц, в валюте итогов. Валюты без курса — в missing. */
+export const monthlyTotal = (state, rules, today) => {
+  const base = get(state, 'settings')?.base ?? 'USD';
+  const rates = ratesOf(state);
+  const missing = new Set();
+  let month = 0;
+  for (const rule of rules) {
+    const v = convert(monthlyAmount({ ...rule, amount: amountAt(rule, today) }), rule.currency, base, rates);
+    if (v === null) missing.add(rates[rule.currency] ? base : rule.currency); else month += v;
+  }
+  return { month, base, missing: [...missing] };
 };
 
 /**
@@ -443,6 +473,7 @@ export const forecast = (state, today, months) => {
     for (let m = 0; m <= months; m++) {
       const month = monthOf(addMonths(`${monthOf(today)}-01`, m));
       const b = budgetMonth(state, rule, month, today);
+      for (const c of b?.missing ?? []) missing.add(c);
       if (!b || b.left <= 0 || b.to < today) continue;
       const from = maxDate(b.from, today);
       const days = diffDays(from, b.to) + 1;
@@ -483,7 +514,12 @@ export const forecast = (state, today, months) => {
   }
 
   let owed = 0;
-  for (let i = 0; i < n; i++) { owed += later[i]; total[i] -= owed; free[i] -= owed; }
+  const short = new Float64Array(n); // сколько не хватает именно из-за расходов без счёта, сверх нехватки на самих счетах
+  for (let i = 0; i < n; i++) {
+    owed += later[i];
+    short[i] = Math.max(0, owed - free[i]) - Math.max(0, -free[i]);
+    total[i] -= owed; free[i] -= owed;
+  }
 
   const monthRows = [];
   for (let m = 0; m <= months; m++) {
@@ -493,7 +529,7 @@ export const forecast = (state, today, months) => {
     const last = diffDays(today, endOfMonth(`${month}-01`));
     monthRows.push({ month, income: sum('income'), expense: sum('expense'), loss: sum('transfer'), end: total[last], endFree: free[last], events: ev });
   }
-  return { base, dates, total, free, startTotal, startFree, accounts: perAccount, months: monthRows, missing: [...missing], unassigned: byMonth(unassigned), lack: unassigned.length ? firstLack(free, dates) : null };
+  return { base, dates, total, free, startTotal, startFree, accounts: perAccount, months: monthRows, missing: [...missing], unassigned: byMonth(unassigned), lack: firstLack(short, dates) };
 };
 
 /** Расходы без счёта по месяцам и валютам: сколько приготовить и к какому дню. */
@@ -508,9 +544,9 @@ const byMonth = (events) => {
   return Object.values(g).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.currency.localeCompare(b.currency)));
 };
 /** Каждый счёт в плюсе, а на расходы без счёта денег не хватает: видно только по сумме свободных денег. */
-const firstLack = (free, dates) => {
-  const i = free.findIndex((v) => v < -0.005);
-  return i < 0 ? null : { date: dates[i], amount: -Math.min(...free) };
+const firstLack = (short, dates) => {
+  const i = short.findIndex((v) => v > 0.005);
+  return i < 0 ? null : { date: dates[i], amount: Math.max(...short) };
 };
 
 /** Когда и сколько завести на счёт, чтобы он не ушёл в минус (по одному пополнению на месяц). */
@@ -599,17 +635,36 @@ export const removeTx = (state, id, now = Date.now()) => {
 };
 /**
  * Связывает три числа обмена: отдал × курс = получил. changed — что только что ввели, typed — введённое руками раньше.
- * Пока «отдал» и «получил» не введены, обмен ровно на сумму оплаты pay, без сдачи.
+ * Пока «отдал» и «получил» не введены, обмен ровно на сумму оплаты pay, без сдачи. Посчитанное не округлено.
  */
 export const solveExchange = ({ sent, rate, got, pay }, changed, typed = []) => {
   const ok = (v) => v > 0;
   const has = (k, v) => ok(v) && (changed === k || typed.includes(k));
-  const cents = (v) => Math.round(v * 100) / 100;
   const s = has('sent', sent); const g = has('got', got);
   if (s && g && (changed !== 'rate' || !ok(rate))) return { sent, got, rate: got / sent };
-  if (s) return { sent, rate, got: ok(rate) ? cents(sent * rate) : NaN };
+  if (s) return { sent, rate, got: ok(rate) ? sent * rate : NaN };
   const need = g ? got : pay;
-  return { got: need, rate, sent: ok(rate) && ok(need) ? cents(need / rate) : NaN };
+  return { got: need, rate, sent: ok(rate) && ok(need) ? need / rate : NaN };
+};
+
+/**
+ * Перевод, которым записывается обмен перед оплатой. prev — его прежняя запись: незнакомые поля остаются, комиссия — пока счёт отправки тот же.
+ * Потери считаются по курсу на момент записи и заново — только если изменились суммы или счета. toCurrency нужна отдельно: счёта оплаты может ещё не быть.
+ */
+export const exchangeTx = (state, prev, { id, date, accountId, toAccountId, toCurrency, amount, toAmount, route }) => {
+  const { loss, routeId, fee, feeCurrency, feeAccountId, ...rest } = prev ?? {};
+  const sameFrom = prev?.accountId === accountId;
+  const sameWay = sameFrom && prev.toAccountId === toAccountId;
+  const out = { ...rest, id: prev?.id ?? id, type: 'tx', kind: 'transfer', date, accountId, toAccountId, amount, toAmount, route };
+  if (sameFrom && fee) Object.assign(out, { fee, ...(feeCurrency && { feeCurrency }), ...(feeAccountId && { feeAccountId }) });
+  const tariff = sameWay && prev.route === route ? routeId : matchRoute(state, route, accountId, toAccountId)?.id;
+  if (tariff) out.routeId = tariff;
+  const rates = ratesOf(state);
+  const from = get(state, accountId)?.currency;
+  const now = sameWay && prev.amount === amount && prev.toAmount === toAmount ? loss
+    : from && toCurrency ? transferLoss(amount, from, toAmount, toCurrency, rates, out.fee ? convert(out.fee, out.feeCurrency ?? from, from, rates) : 0) : null;
+  if (now != null) out.loss = now;
+  return out;
 };
 
 // ---------- числа ----------
