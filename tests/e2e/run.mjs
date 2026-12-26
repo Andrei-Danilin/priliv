@@ -35,6 +35,8 @@ const mk = async (o = {}) => {
     if (q.method() === 'OPTIONS') return j(r, 204);
     if (q.headers()['x-goog-api-key'] !== 'g-key') return j(r, 400, [{ error: { details: [{ reason: 'API_KEY_INVALID' }] } }]);
     gemini.asked.push(q.postDataJSON());
+    if (gemini.wait) await gemini.wait;
+    if (gemini.steps?.length) return j(r, 200, { status: 'completed', steps: gemini.steps.shift() });
     return j(r, 200, { status: 'completed', steps: [{ type: 'model_output', content: [{ type: 'text', text: JSON.stringify(gemini.answer) }] }] });
   });
   await c.clock.install({ time: START + performance.now() });
@@ -108,6 +110,10 @@ assert.ok(!fs.readFileSync(bak, 'utf8').includes('Dollaria'));
 // модуль «Операции в CSV»: список, лист модуля, файл
 await a.click('.gear'); await a.click('[data-x=modules]'); await a.click('#sheet [data-module=ops-csv]');
 { const [csv] = await Promise.all([a.waitForEvent('download'), a.click('#sheet [data-run]')]); assert.equal(csv.suggestedFilename(), 'priliv-2026-12-26.csv'); assert.match(fs.readFileSync(await csv.path(), 'utf8'), /^\ufeffdate,kind,account/); }
+await a.click('[data-close]');
+// модуль «Файл для анализа»: предупреждение рядом с кнопкой, файл
+await a.click('.gear'); await a.click('[data-x=modules]'); await a.click('#sheet [data-module=analysis]'); await a.locator('#sheet [data-run]').waitFor(); assert.match(await a.locator('#sheet [data-notes]').innerText(), /не зашифрован/);
+{ const [txt] = await Promise.all([a.waitForEvent('download'), a.click('#sheet [data-run]')]); assert.equal(txt.suggestedFilename(), 'priliv-analysis-2026-12-26.txt'); assert.match(fs.readFileSync(await txt.path(), 'utf8'), /^# Личные финансы: данные на 2026-12-26[^]*Dollaria/); }
 await a.click('[data-close]');
 const r2 = await mk(); await r2.goto(U); await r2.fill('[name=password]', 'пароль нового телефона'); await r2.fill('[name=again]', 'пароль нового телефона'); await r2.click('#gate [type=submit]'); await r2.locator('text=Начни со счетов').waitFor();
 await r2.click('.gear'); await r2.click('[data-x=restore]'); await r2.setInputFiles('#sheet [name=file]', bak); await r2.fill('#sheet [name=password]', 'мимо'); await r2.click('#sheet [type=submit]'); await r2.locator('#sheet .err:not([hidden])').waitFor();
@@ -517,6 +523,22 @@ const CASES = {
       const last = Object.values(await savedItems(p)).sort((x, y) => y.updatedAt - x.updatedAt)[0]; assert.equal(last.fee, 5); assert.equal(last.feeCurrency, undefined);
     }
   },
+  'чат с агентом: уходит только нужное, видно что, переписка не сохраняется': async () => {
+    for (const k of ['light', 'dark']) {
+      const p = await fresh({ colorScheme: k }); await acc(p, 'Счёт <b>', '1234'); await acc(p, 'Другой', '50'); gemini.asked = [];
+      assert.equal(await p.locator('[data-act=chat]').count(), 0); await p.click('.gear'); await p.click('#sheet [data-x=chat]'); await p.fill('#sheet [name=key]', 'g-key'); await p.click('#sheet [type=submit]');
+      await p.locator('#sheet [name=question]').waitFor(); await p.click('#sheet [data-examples] button'); assert.match(await p.inputValue('#sheet [name=question]'), /три месяца/); await narrow(p, `52-chat-${k}`); assert.ok(await p.locator('#sheet [data-examples]').evaluate((b) => b.scrollWidth <= b.clientWidth));
+      gemini.steps = [[{ type: 'thought', signature: 's' }, { type: 'function_call', id: 'c', name: 'accounts', arguments: {} }], [{ type: 'model_output', content: [{ type: 'text', text: 'На счёте <i>1234 USD</i>.\nВсего 1284 USD.' }] }]];
+      await p.fill('#sheet [name=question]', 'Сколько <u>денег</u>?'); await p.click('#sheet [type=submit]'); await p.locator('#sheet .talk').waitFor();
+      assert.match(await p.locator('#sheet .talk').innerText(), /Сколько <u>денег<\/u>\?[\s\S]*<i>1234 USD<\/i>[\s\S]*Ушло в Google: Счета и остатки/); await p.click('#sheet .talk summary'); assert.match(await p.locator('#sheet .talk pre').innerText(), /Счёт <b>/); await narrow(p, `53-answer-${k}`);
+      const [one, two] = gemini.asked; assert.ok(!JSON.stringify(one).includes('Счёт <b>')); assert.ok(!JSON.stringify(one).includes('1234')); assert.match(JSON.stringify(two.input.at(-1)), /1234/); assert.ok(!JSON.stringify(gemini.asked).includes('g-key'));
+      await p.click('#sheet [type=submit]'); assert.match(await p.locator('#sheet .err').innerText(), /Напиши вопрос/);
+      await p.click('[data-close]'); await p.click('main [data-act=chat]'); assert.equal(await p.locator('#sheet .talk').count(), 0);
+      const before = gemini.asked.length; let go; gemini.wait = new Promise((r) => { go = r; }); gemini.steps = [[{ type: 'function_call', id: 'c', name: 'accounts', arguments: {} }]];
+      await p.fill('#sheet [name=question]', 'Сколько?'); await p.click('#sheet [type=submit]'); await p.locator('#sheet [data-wait]', { hasText: 'думает' }).waitFor(); await p.click('[data-close]'); go(); gemini.wait = null; // закрыли посреди ответа: остатки не уходят
+      await p.getByText('В Google уже ушло: вопрос').waitFor(); assert.equal(gemini.asked.length, before + 1);
+    }
+  },
   'Gemini: ключ, тарифы из PDF, выписка с фото': async () => {
     for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
       const p = await fresh(o); await acc(p, 'Один', '1000'); gemini.asked = [];
@@ -641,9 +663,11 @@ const CASES = {
     }
   },
 };
+const only = process.argv[2]; // npm run test:e2e -- чат: одни сценарии с этим словом в названии
 const failed = [];
-for (const [name, run] of Object.entries(CASES)) try { await run(); console.log('✓', name); } catch (e) { failed.push(name); console.log('✗', name, '\n ', e.message.split('\n').slice(0, 6).join('\n  ')); }
+for (const [name, run] of Object.entries(CASES).filter(([n]) => !only || n.includes(only))) try { await run(); console.log('✓', name); } catch (e) { failed.push(name); console.log('✗', name, '\n ', e.message.split('\n').slice(0, 6).join('\n  ')); }
 assert.deepEqual(failed, []);
+if (only) { console.log('errors:', errors); process.exit(errors.length ? 1 : 0); }
 // пример, светлая и тёмная
 for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
   const d = await mk(o); await d.goto(U); await d.click('[data-g=demo]'); await d.locator('.now').waitFor(); await shot(d, `10-home-${k}`, true);
@@ -662,6 +686,7 @@ for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
   await d.locator('[data-k=income]').click(); await d.click('[data-act=incomes]'); await narrow(d, `40-incomes-${k}`); await d.click('#sheet [data-decl]'); await narrow(d, `41-filing-${k}`); await d.click('#sheet [data-report]'); await d.locator('#sheet [data-run]').first().waitFor(); await narrow(d, `50-report-${k}`); await d.click('[data-close]');
   await d.locator('main [data-act=tx]').last().click(); await d.locator('#sheet [name=note]').scrollIntoViewIfNeeded(); await narrow(d, `42-income-${k}`); await d.click('[data-close]');
   await d.locator('[data-k=transfer]').click(); await d.locator('main [data-act=tx]').last().click(); await d.click('#sheet [data-money]'); await narrow(d, `43-money-${k}`); await d.click('[data-close]');
+  await d.click('.gear'); await d.click('#sheet [data-x=modules]'); await narrow(d, `51-modules-${k}`); await d.click('#sheet [data-module=analysis]'); await d.locator('#sheet [data-run]').waitFor(); await narrow(d, `52-analysis-${k}`); await d.click('[data-close]');
   await d.click('.gear'); await d.click('#sheet [data-x=laws]'); await d.click('#sheet [data-id]'); await narrow(d, `44-law-${k}`); await d.click('[data-close]');
   for (const [i, x, row] of [[34, 'services', 's1'], [36, 'tariffs', 'r1']]) { await d.click('.gear'); await d.click(`#sheet [data-x=${x}]`); await narrow(d, `${i}-${x}-${k}`); await d.click(`#sheet [data-id=${row}]`); await narrow(d, `${i + 1}-${x}-form-${k}`); await d.click('[data-close]'); }
   await d.click('.gear'); await shot(d, `16-settings-${k}`); await d.locator('#sheet [name=routes]').scrollIntoViewIfNeeded(); await shot(d, `17-lists-${k}`); await d.click('[data-close]');

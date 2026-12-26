@@ -47,6 +47,16 @@ export const plural = (n, one, few, many) => {
   const a = n % 10; const b = n % 100;
   return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many;
 };
+/** Как часто повторяется запись плана. */
+export const freqText = (r) => {
+  if (r.freq === 'once') return `один раз, ${day(r.start)}`;
+  if (r.freq === 'budget') return 'понемногу весь месяц';
+  const n = r.interval || 1;
+  if (r.freq === 'week') return n === 1 ? 'каждую неделю' : `раз в ${n} ${plural(n, 'неделю', 'недели', 'недель')}`;
+  if (n % 12 === 0) return `${n === 12 ? 'раз в год' : `раз в ${n / 12} ${plural(n / 12, 'год', 'года', 'лет')}`}, ${day(r.start)}`;
+  const d = Number(r.start.slice(8));
+  return `${d} числа${n === 1 ? '' : `, раз в ${n} ${plural(n, 'месяц', 'месяца', 'месяцев')}`}`;
+};
 
 // ---------- валюты ----------
 const CRYPTO = ['USDT', 'USDC', 'DAI', 'BTC', 'ETH', 'SOL', 'TON', 'TRX', 'BNB'];

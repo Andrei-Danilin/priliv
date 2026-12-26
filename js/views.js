@@ -1,6 +1,6 @@
 import * as D from './domain.js';
 import { webUrl } from './schema.js';
-import { esc, money, about, num, fine, round, pct, day, dayHuman, dayYear, monthName, periodName, plural, inBank } from './format.js';
+import { esc, money, about, num, fine, round, pct, day, dayHuman, dayYear, monthName, periodName, plural, inBank, freqText } from './format.js';
 import { riskAlert } from './visibility.js';
 
 const sign = { income: '+', expense: '−', transfer: '' };
@@ -59,7 +59,7 @@ const dueAlerts = (state, today) => {
   return items.slice(0, ALERTS).map(alert).join('') + (rest > 0 ? `<button class="btn ghost" data-go="reminders">Ещё ${rest} ${plural(rest, 'напоминание', 'напоминания', 'напоминаний')}</button>` : '');
 };
 
-export const home = ({ state, today, months, offers }) => {
+export const home = ({ state, today, months, offers, ai }) => {
   const accounts = D.list(state, 'account');
   if (!accounts.length) return empty('Начни со счетов', 'Добавь каждый счёт, кошелёк и наличные с текущим остатком. Потом внеси доходы и обязательные расходы в план, и появится прогноз.', '<button class="btn" data-act="account">Добавить счёт</button>');
   const f = D.forecast(state, today, months);
@@ -70,6 +70,7 @@ export const home = ({ state, today, months, offers }) => {
     <section class="now">
       <h1>${about(f.startTotal, f.base)}</h1>
       <p>на всех счетах${locked ? `, свободно доступно ${about(f.startFree, f.base)}` : ''}</p>
+      ${ai ? '<button class="btn ghost" data-act="chat">Спросить агента</button>' : ''}
     </section>
     ${offersNote(offers())}${missingNote(f.missing)}${orphanNote(state, today)}${topupAlerts(state, f, D.addDays(today, 31))}${lackNote(f)}${dueAlerts(state, today)}${riskAlert(state, today)}
     <section>
@@ -139,15 +140,6 @@ export const chartData = ({ state, today, months, focus }) => {
 };
 
 // ---------- План ----------
-const freqText = (r) => {
-  if (r.freq === 'once') return `один раз, ${day(r.start)}`;
-  if (r.freq === 'budget') return 'понемногу весь месяц';
-  const n = r.interval || 1;
-  if (r.freq === 'week') return n === 1 ? 'каждую неделю' : `раз в ${n} ${plural(n, 'неделю', 'недели', 'недель')}`;
-  if (n % 12 === 0) return `${n === 12 ? 'раз в год' : `раз в ${n / 12} ${plural(n / 12, 'год', 'года', 'лет')}`}, ${day(r.start)}`;
-  const d = Number(r.start.slice(8));
-  return `${d} числа${n === 1 ? '' : `, раз в ${n} ${plural(n, 'месяц', 'месяца', 'месяцев')}`}`;
-};
 const siteLink = (r) => {
   const url = webUrl(r.url);
   return url ? `<a class="site" href="${esc(url)}" target="_blank" rel="noopener noreferrer" aria-label="Открыть сайт: ${esc(r.name)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 5H5v14h14v-5M14 4h6v6M20 4l-9 9"/></svg></a>` : '';

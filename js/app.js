@@ -19,6 +19,7 @@ import { agentSheet } from './review.js';
 import { modulesSheet, moduleSheet } from './modules.js';
 import { INBOX, settle, waiting } from './inbox.js';
 import { geminiForm } from './reader.js';
+import { chatSheet } from './chat.js';
 import { demoState } from './demo.js';
 
 const $ = (s) => document.querySelector(s);
@@ -39,7 +40,8 @@ const app = {
   offers: () => waiting(app.state, app.inbox),
   /** Решение по предложению агента: отметка уходит на GitHub вместе с данными. */
   settle(id, result) { app.inbox = settle(app.inbox, id, result); render(); scheduleSync(); },
-  saveAi: async (ai) => { app.ai = ai; await saveOwn('ai', ai); },
+  saveAi: async (ai) => { app.ai = ai; await saveOwn('ai', ai); render(); },
+  gemini: (done) => geminiForm(app, done),
   papers: (id) => papersSheet(app, id),
   bank: (o) => bankForm(app, o),
   /** Переложить наличные: обычный перевод, счета уже выбраны. */
@@ -226,6 +228,7 @@ const settings = () => {
       <section><h3>Данные</h3>${app.unsaved ? `<p class="err">${esc(app.unsaved)}</p>` : ''}<div class="stack">
         <button type="button" class="btn ghost" data-x="agent">Правки агента</button>
         ${app.demo ? '' : `<button type="button" class="btn ghost" data-x="gemini">${app.ai ? 'Ключ Gemini' : 'Подключить Gemini'}</button>`}
+        ${app.demo ? '' : '<button type="button" class="btn ghost" data-x="chat">Спросить агента</button>'}
         <button type="button" class="btn ghost" data-x="modules">Отчёты и выгрузки</button>
         ${app.demo ? '<button type="button" class="btn" data-x="exit">Выйти из примера</button>' : `<button type="button" class="btn ghost" data-x="backup">Сохранить зашифрованную копию</button>
         <button type="button" class="btn ghost" data-x="restore">Восстановить из копии</button>
@@ -315,6 +318,7 @@ const settings = () => {
     if (x === 'rates') { b.disabled = true; await loadRates('button'); b.disabled = false; }
     if (x === 'agent') agentSheet(app);
     if (x === 'gemini') geminiForm(app);
+    if (x === 'chat') chatSheet(app);
     if (x === 'modules') modulesSheet(app);
     if (x === 'backup') download(`priliv-${app.today}.enc.json`, 'application/json', JSON.stringify(await seal(app.vault, app.state)));
     if (x === 'restore') restoreForm();
@@ -425,6 +429,7 @@ const startDemo = () => { app.demo = true; app.state = demoState(app.today); ent
 const ACTIONS = {
   settings,
   offers: () => agentSheet(app),
+  chat: () => chatSheet(app),
   account: (d) => accountForm(app, D.get(app.state, d.id)),
   bank: (d) => bankForm(app, { service: D.get(app.state, d.id) }),
   tx: (d) => txForm(app, { tx: D.get(app.state, d.id) }),

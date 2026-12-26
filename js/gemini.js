@@ -1,4 +1,4 @@
-// Чтение документов через Gemini API владельца: запрос и перевод ответа в правки. Без DOM.
+// Gemini API владельца: чтение документов, перевод ответа в правки и разговор о данных. Без DOM.
 // Ответу не верим: он проверяется по схеме и попадает в данные только после подтверждения.
 import { FORMAT } from './changes.js';
 import { TYPES, filled } from './schema.js';
@@ -83,26 +83,57 @@ const explain = (status, body) => {
   return status >= 500 ? 'Gemini сейчас не отвечает. Попробуй позже' : `Gemini не принял запрос (${status})`;
 };
 
-/** Один запрос с файлом { bytes, mime } или страницей { url }. Возвращает разобранный JSON по схеме задачи. */
-export const askGemini = async ({ key, model }, { prompt, schema }, { bytes, mime, url }) => {
+const send = async ({ key, model }, request, slow) => {
   let res; let body;
   try {
     res = await fetch(API, {
       method: 'POST', cache: 'no-store', referrerPolicy: 'strict-origin', signal: AbortSignal.timeout(180000),
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-      body: JSON.stringify({
-        model: model || MODEL, store: false, // не хранить запрос у Google для продолжения разговора
-        ...(url ? { input: `${prompt}\n\nСсылка: ${url}`, tools: [{ type: 'url_context' }] }
-          : { input: [{ type: mime === 'application/pdf' ? 'document' : 'image', mime_type: mime, data: toB64(bytes) }, { type: 'text', text: prompt }] }),
-        response_format: { type: 'text', mime_type: 'application/json', schema },
-      }),
+      body: JSON.stringify({ model: model || MODEL, store: false, ...request }), // store: false — Google не хранит запрос для продолжения разговора
     });
     body = await res.json().catch(() => null);
-  } catch (e) { throw fail(e.name === 'TimeoutError' ? 'Gemini не ответил за 3 минуты. Попробуй позже или возьми файл поменьше' : 'Нет связи с Gemini'); }
+  } catch (e) { throw fail(e.name === 'TimeoutError' ? `Gemini не ответил за 3 минуты. ${slow}` : 'Нет связи с Gemini'); }
   if (!res.ok) throw fail(explain(res.status, body));
+  return body;
+};
+const said = (body) => (body?.steps ?? []).filter((s) => s.type === 'model_output').flatMap((s) => s.content ?? []).filter((c) => c.type === 'text').map((c) => c.text).join('');
+
+/** Один запрос с файлом { bytes, mime } или страницей { url }. Возвращает разобранный JSON по схеме задачи. */
+export const askGemini = async (ai, { prompt, schema }, { bytes, mime, url }) => {
+  const body = await send(ai, {
+    ...(url ? { input: `${prompt}\n\nСсылка: ${url}`, tools: [{ type: 'url_context' }] }
+      : { input: [{ type: mime === 'application/pdf' ? 'document' : 'image', mime_type: mime, data: toB64(bytes) }, { type: 'text', text: prompt }] }),
+    response_format: { type: 'text', mime_type: 'application/json', schema },
+  }, 'Попробуй позже или возьми файл поменьше');
   if (body?.status === 'incomplete') throw fail('Документ слишком длинный, ответ оборвался. Раздели файл на части');
-  const text = (body?.steps ?? []).filter((s) => s.type === 'model_output').flatMap((s) => s.content ?? []).filter((c) => c.type === 'text').map((c) => c.text).join('');
-  try { return JSON.parse(text); } catch { throw fail('Gemini ответил не по форме. Попробуй ещё раз'); }
+  try { return JSON.parse(said(body)); } catch { throw fail('Gemini ответил не по форме. Попробуй ещё раз'); }
+};
+
+const ROUNDS = 6; // запросов к приложению подряд на один вопрос
+export const TURNS = 5; // вопросов в памяти чата: вместе с ними заново уходят и прежние ответы приложения
+/** Последние вопросы целиком: запрос агента нельзя оторвать от ответа на него. */
+const recent = (steps) => { const from = steps.flatMap((s, i) => (s.type === 'user_input' ? [i] : [])).slice(-TURNS)[0] ?? 0; return steps.slice(from); };
+/**
+ * Вопрос в чате. history — шаги прежнего разговора, run(name, args) — ответ приложения на запрос агента.
+ * Между запросами проверяется alive(): чат закрыли — данные больше не уходят. Возвращает { text, history } или null.
+ */
+export const chatGemini = async (ai, { rules, tools, run, alive = () => true }, history, question) => {
+  const steps = recent([...history, { type: 'user_input', content: [{ type: 'text', text: question }] }]);
+  for (let i = 0; i < ROUNDS; i++) {
+    const body = await send(ai, { system_instruction: rules, tools, input: steps }, 'Попробуй позже');
+    if (!alive()) return null;
+    if (body?.status === 'incomplete') throw fail('Ответ оборвался. Спроси короче');
+    const got = (body?.steps ?? []).filter((s) => s.type !== 'user_input');
+    steps.push(...got); // вместе с мыслями модели: без них она не продолжит
+    const calls = got.filter((s) => s.type === 'function_call');
+    if (!calls.length) {
+      const text = said(body).replaceAll('**', '').trim();
+      if (!text) throw fail('Gemini ничего не ответил. Попробуй спросить иначе');
+      return { text, history: steps };
+    }
+    for (const c of calls) steps.push({ type: 'function_result', call_id: c.id, name: c.name, result: [{ type: 'text', text: JSON.stringify(run(c.name, c.arguments)) }] });
+  }
+  throw fail('Вопрос оказался слишком сложным. Раздели его на части');
 };
 
 const array = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object') : []);
