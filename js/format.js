@@ -1,4 +1,4 @@
-import { localToday, diffDays } from './domain.js';
+import { localToday, diffDays, bankAccountName } from './domain.js';
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
@@ -47,6 +47,8 @@ const CRYPTO = ['USDT', 'USDC', 'DAI', 'BTC', 'ETH', 'SOL', 'TON', 'TRX', 'BNB']
 const curNames = new Intl.DisplayNames('ru', { type: 'currency' });
 /** Название валюты; у криптовалют и незнакомых кодов — сам код. */
 export const currencyName = (c) => { try { const s = curNames.of(c); return s === c ? c : s[0].toUpperCase() + s.slice(1); } catch { return String(c); } };
+/** Как назвать счёт внутри банка: своё название или, если его нет, валюта. */
+export const inBank = (service, a) => ([service.name, bankAccountName(service.name, a.currency)].includes(a.name) ? currencyName(a.currency) : a.name);
 /** Все валюты для выбора: криптовалюты и коды ISO. */
 export const currencyCodes = () => [...CRYPTO, ...(Intl.supportedValuesOf?.('currency') ?? [])];
 

@@ -1,6 +1,5 @@
 import * as D from './domain.js';
-import { esc, money, about, num, fine, round, pct, day, dayHuman, monthName, plural } from './format.js';
-import { inBank } from './banks.js';
+import { esc, money, about, num, fine, round, pct, day, dayHuman, monthName, plural, inBank } from './format.js';
 import { riskAlert } from './visibility.js';
 
 const sign = { income: '+', expense: '−', transfer: '' };
