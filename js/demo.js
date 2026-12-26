@@ -1,0 +1,34 @@
+// Вымышленные данные для знакомства с приложением. Никуда не сохраняются.
+import { emptyState, put, addDays, addMonths, monthOf } from './domain.js';
+
+export const demoState = (today) => {
+  const next = (dayNo) => { const d = `${monthOf(today)}-${String(dayNo).padStart(2, '0')}`; return d >= today ? d : addMonths(d, 1); };
+  const ago = (n) => addDays(today, -n);
+  const acc = (id, name, currency, opening, locked = false) => ({ id, type: 'account', name, currency, opening, locked });
+  const rule = (id, kind, name, amount, currency, accountId, start, o = {}) => ({ id, type: 'rule', kind, name, amount, currency, accountId, start, freq: 'month', interval: 1, ...o });
+  const tx = (id, kind, date, accountId, amount, o = {}) => ({ id, type: 'tx', kind, date, accountId, amount, ...o });
+  const items = [
+    { id: 'settings', type: 'settings', base: 'USD' },
+    { id: 'rates', type: 'rates', date: today, arsSource: 'cripto', values: { ARS: { v: 1744 }, EUR: { v: 0.934 }, RUB: { v: 82.4 } } },
+    acc('us', 'Счёт в США', 'USD', 3400), acc('ar', 'Банк в Аргентине', 'ARS', 1950000), acc('eu', 'Счёт в Европе', 'EUR', 1250),
+    acc('ru', 'Банк в России', 'RUB', 212000, true), acc('usdt', 'Кошелёк USDT', 'USDT', 640),
+    rule('i1', 'income', 'Основной контракт', 4200, 'USD', 'us', next(5), { delay: 4 }),
+    rule('i2', 'income', 'Проект в Европе', 900, 'EUR', 'eu', next(20), { delay: 7, end: addMonths(next(20), 3) }),
+    rule('i3', 'income', 'Сдача квартиры', 45000, 'RUB', 'ru', next(12)),
+    rule('i4', 'income', 'Местная зарплата', 1300000, 'ARS', 'ar', next(3), { delay: 2 }),
+    rule('e1', 'expense', 'Аренда', 1450000, 'ARS', 'ar', next(10), { category: 'Аренда', index: { pct: 8, every: 3, next: addMonths(next(10), 2) } }),
+    rule('e2', 'expense', 'Школа', 620000, 'ARS', 'ar', next(8), { category: 'Школа' }),
+    rule('e3', 'expense', 'Кружки', 180000, 'ARS', 'ar', next(6), { category: 'Кружки' }),
+    rule('e4', 'expense', 'Еда', 800, 'USD', 'ar', `${monthOf(today)}-01`, { category: 'Еда', freq: 'budget' }),
+    rule('e5', 'expense', 'Подписки', 75, 'USD', 'us', next(15), { category: 'Подписки' }),
+    rule('t1', 'transfer', 'Пополнить песо', 1200, 'USD', 'us', next(11), { toAccountId: 'ar', loss: 1.5 }),
+    tx('x1', 'transfer', ago(9), 'us', 700, { toAccountId: 'usdt', toAmount: 693, route: 'USDT', loss: 1 }),
+    tx('x2', 'transfer', ago(8), 'usdt', 500, { toAccountId: 'ar', toAmount: 860000, route: 'P2P', loss: 1.4 }),
+    tx('x3', 'transfer', ago(30), 'us', 1000, { toAccountId: 'ar', toAmount: 1650000, route: 'SWIFT', loss: 5.4 }),
+    tx('x4', 'expense', ago(1), 'ar', 86400, { category: 'Еда', note: 'Супермаркет' }),
+    tx('x5', 'expense', ago(2), 'ar', 23500, { category: 'Транспорт' }),
+    tx('x6', 'expense', ago(4), 'ar', 142000, { category: 'Еда' }),
+    tx('x7', 'expense', ago(5), 'us', 20, { category: 'Подписки', note: 'Облако' }),
+  ];
+  return items.reduce((s, i, n) => put(s, i, n + 1), emptyState());
+};

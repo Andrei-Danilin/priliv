@@ -1,0 +1,321 @@
+import * as D from './domain.js';
+import * as store from './store.js';
+import { deriveVault, seal, open } from './crypto.js';
+import { sync, pull, checkRepo } from './sync.js';
+import { fetchRates, ARS_SOURCES } from './rates.js';
+import { esc, field, day } from './format.js';
+import { home, plan, forecastView, chartData, operations } from './views.js';
+import { drawChart } from './chart.js';
+import { sheet, input, select, check, txForm, accountForm, ruleForm, confirmDue, dueSheet } from './forms.js';
+import { demoState } from './demo.js';
+
+const $ = (s) => document.querySelector(s);
+const main = $('#main');
+const local = { // мелкие настройки интерфейса; без них всё работает
+  get: (k, d) => { try { return localStorage.getItem(`priliv.${k}`) ?? d; } catch { return d; } },
+  set: (k, v) => { try { localStorage.setItem(`priliv.${k}`, v); } catch { /* недоступно */ } },
+};
+
+const app = {
+  state: D.emptyState(), vault: null, cfg: null, demo: false, tab: 'home', today: D.localToday(),
+  months: Number(local.get('months', 6)) || 6, focus: '', filter: '', limit: 100, sync: { status: 'off', text: '' },
+  commit(fn, message) {
+    app.state = fn(app.state);
+    render(); persist(); scheduleSync();
+    if (message) app.toast(message);
+  },
+  toast(text) {
+    const t = $('#toast');
+    t.textContent = text; t.classList.add('on');
+    clearTimeout(app.toastTimer); app.toastTimer = setTimeout(() => t.classList.remove('on'), 2200);
+  },
+};
+
+// ---------- отрисовка ----------
+const VIEWS = { home, plan, ops: operations, forecast: forecastView };
+const render = () => {
+  app.today = D.localToday();
+  main.innerHTML = VIEWS[app.tab](app);
+  document.querySelectorAll('nav [data-go]').forEach((b) => (b.dataset.go === app.tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
+  const s = $('#sync');
+  s.className = `sync ${app.sync.status}`;
+  s.querySelector('span').textContent = app.demo ? 'Пример' : { off: 'Только здесь', busy: 'Синхронизация', ok: 'Сохранено на GitHub', wait: 'Ждёт отправки', error: 'Не синхронизировано' }[app.sync.status];
+  const c = $('#chart');
+  if (c) drawChart(c, chartData(app));
+};
+const go = (tab) => { app.tab = tab; app.limit = 100; render(); window.scrollTo(0, 0); };
+
+// ---------- сохранение ----------
+let queue = Promise.resolve();
+const persist = () => {
+  if (app.demo || !app.vault) return queue;
+  queue = queue.then(async () => store.write('state', await seal(app.vault, app.state)))
+    .catch(() => app.toast('Не удалось сохранить на устройстве. Сделай резервную копию в настройках'));
+  return queue;
+};
+const setSync = (status, text = '') => { app.sync = { status, text }; const s = $('#sync'); if (s) { s.className = `sync ${status}`; } };
+let timer; let running = null; let dirty = false;
+const scheduleSync = () => {
+  if (!app.cfg || app.demo) return;
+  dirty = true;
+  if (!running) { setSync('wait'); render(); }
+  clearTimeout(timer); timer = setTimeout(runSync, 2500);
+};
+const runSync = async () => {
+  if (!app.cfg || app.demo || !app.vault) return;
+  if (running) return running;
+  clearTimeout(timer); dirty = false;
+  running = (async () => {
+    setSync('busy'); updateChrome();
+    try {
+      const merged = await sync(app.cfg, app.vault, app.state);
+      const next = D.merge(app.state, merged); // за время запроса могли добавить операцию
+      const changed = !D.sameState(next, app.state);
+      app.state = next;
+      if (changed) persist();
+      setSync('ok');
+      changed ? render() : updateChrome();
+    } catch (e) {
+      setSync(e.code === 'OFFLINE' ? 'wait' : 'error', e.message);
+      updateChrome();
+      if (e.code === 'SALT' && !$('#sheet').open) askRemotePassword(e.env);
+    }
+  })();
+  await running; running = null;
+  if (dirty) scheduleSync();
+};
+const updateChrome = () => {
+  const s = $('#sync'); s.className = `sync ${app.sync.status}`;
+  s.querySelector('span').textContent = { off: 'Только здесь', busy: 'Синхронизация', ok: 'Сохранено на GitHub', wait: 'Ждёт отправки', error: 'Не синхронизировано' }[app.sync.status];
+};
+const saveCfg = async () => (app.cfg ? store.write('cfg', await seal(app.vault, app.cfg)) : store.drop('cfg'));
+const adoptVault = async (vault) => {
+  app.vault = vault;
+  if (await store.read('key')) await store.write('key', vault);
+  await persist(); await saveCfg();
+};
+const askRemotePassword = (env) => sheet({
+  title: 'Пароль от данных на GitHub', save: 'Открыть',
+  body: `<p class="note">Файл в репозитории зашифрован другим паролем. После ввода данные объединятся, и на этом устройстве будет действовать тот же пароль.</p>${input('Пароль', 'password', '', 'type="password" autocomplete="current-password"')}`,
+  onSave: async (v) => {
+    const vault = await deriveVault(v.password, env.salt, env.iter);
+    app.state = D.merge(app.state, await open(vault, env));
+    await adoptVault(vault); render(); runSync();
+  },
+});
+
+// ---------- курсы ----------
+const updateRates = async (force = false) => {
+  const old = D.get(app.state, 'rates') ?? { id: 'rates', type: 'rates', arsSource: 'cripto', values: {} };
+  if (app.demo || (!force && old.date === app.today)) return true;
+  const got = await fetchRates(old.arsSource).catch(() => ({}));
+  if (!Object.keys(got).length) return false;
+  app.commit((s) => {
+    const cur = D.get(s, 'rates') ?? old;
+    const values = { ...cur.values };
+    for (const [c, v] of Object.entries(got)) if (!values[c]?.manual) values[c] = { v };
+    return D.put(s, { ...cur, values, date: app.today });
+  });
+  return true;
+};
+
+// ---------- настройки ----------
+const download = async (name, type, text) => {
+  const file = new File([text], name, { type });
+  if (navigator.canShare?.({ files: [file] }) && /iPhone|iPad/.test(navigator.userAgent)) return navigator.share({ files: [file] }).catch(() => {});
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(file), download: name });
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+const settings = () => {
+  const st = D.get(app.state, 'settings') ?? {};
+  const r = D.get(app.state, 'rates') ?? { values: {}, arsSource: 'cripto' };
+  const src = r.arsSource ?? 'cripto';
+  const rate = (c) => input(`${c} за 1 USD`, `rate_${c}`, r.values[c]?.v ? String(Math.round(r.values[c].v * 1e4) / 1e4).replace('.', ',') : '', 'inputmode="decimal" autocomplete="off" placeholder="нет курса"', r.values[c]?.manual ? 'Задан вручную. Очисти поле, чтобы снова брать автоматически.' : '');
+  const s = sheet({
+    title: 'Настройки',
+    body: `<section><h3>Синхронизация</h3>
+        ${app.demo ? '<p class="note">В примере выключена.</p>' : app.cfg ? `<p class="note">${esc(app.cfg.owner)}/${esc(app.cfg.repo)}. ${esc(app.sync.text || { ok: 'Всё сохранено.', wait: 'Отправится, когда появится связь.', busy: 'Идёт отправка.' }[app.sync.status] || '')}</p><button type="button" class="btn ghost" data-x="now">Синхронизировать</button><button type="button" class="btn ghost" data-x="github">Изменить подключение</button>` : '<p class="note">Данные только на этом устройстве.</p><button type="button" class="btn ghost" data-x="github">Подключить GitHub</button>'}</section>
+      <section><h3>Валюты</h3>
+        ${select('Итоги показывать в', 'base', D.CURRENCIES.map((c) => [c, c]), st.base ?? 'USD')}
+        ${select('Курс песо', 'arsSource', Object.entries(ARS_SOURCES), src)}
+        ${['ARS', 'EUR', 'RUB'].map(rate).join('')}
+        <p class="note">${r.date ? `Обновлены ${day(r.date)}. ` : ''}USDT считается равным доллару${app.demo ? '' : ', пока не задан курс'}.</p>
+        ${app.demo ? '' : '<button type="button" class="btn ghost" data-x="rates">Обновить курсы</button>'}</section>
+      <section><h3>Категории</h3><label class="f"><span>По одной в строке</span><textarea name="categories" rows="6">${esc((st.categories ?? D.DEFAULT_CATEGORIES).join('\n'))}</textarea></label></section>
+      <section><h3>Данные</h3><div class="stack">
+        <button type="button" class="btn ghost" data-x="csv">Операции в CSV</button>
+        ${app.demo ? '<button type="button" class="btn" data-x="exit">Выйти из примера</button>' : `<button type="button" class="btn ghost" data-x="backup">Сохранить зашифрованную копию</button>
+        <button type="button" class="btn ghost" data-x="restore">Восстановить из копии</button>
+        <button type="button" class="btn ghost" data-x="lock">Заблокировать</button>
+        <button type="button" class="btn danger" data-x="wipe">Стереть с этого устройства</button>`}</div></section>`,
+    onSave: (v) => {
+      const values = { ...r.values };
+      for (const c of ['ARS', 'EUR', 'RUB']) {
+        const inputEl = s.form.elements[`rate_${c}`];
+        if (inputEl.value === inputEl.defaultValue) continue;
+        if (!inputEl.value.trim()) { delete values[c]; continue; }
+        const x = D.parseNum(inputEl.value, { thousands: false });
+        if (!(x > 0)) throw new Error(`Курс ${c}: введи число больше нуля`);
+        values[c] = { v: x, manual: true };
+      }
+      const categories = [...new Set(v.categories.split('\n').map((x) => x.trim()).filter(Boolean))];
+      const refetch = v.arsSource !== src || ['ARS', 'EUR', 'RUB'].some((c) => !values[c]);
+      app.commit((x) => D.put(D.put(x, { ...st, id: 'settings', type: 'settings', base: v.base, categories }), { ...r, id: 'rates', type: 'rates', values, arsSource: v.arsSource }), 'Сохранено');
+      if (refetch) updateRates(true);
+    },
+  });
+  s.form.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-x]');
+    if (!b) return;
+    const x = b.dataset.x;
+    if (x === 'github') githubForm();
+    if (x === 'now') { b.disabled = true; await runSync(); settings(); }
+    if (x === 'rates') { b.disabled = true; if (await updateRates(true)) settings(); else { b.disabled = false; s.complain(new Error('Источники курсов не ответили. Впиши курс вручную')); } }
+    if (x === 'csv') download(`priliv-${app.today}.csv`, 'text/csv', `\ufeff${D.toCsv(app.state)}`);
+    if (x === 'backup') download(`priliv-${app.today}.enc.json`, 'application/json', JSON.stringify(await seal(app.vault, app.state)));
+    if (x === 'restore') restoreForm();
+    if (x === 'exit') location.reload();
+    if (x === 'lock') { await queue; await store.drop('key'); location.reload(); }
+    if (x === 'wipe') {
+      if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = app.cfg && app.sync.status === 'ok' ? 'Точно стереть? Копия останется на GitHub' : 'Точно стереть? Копии на GitHub нет'; return; }
+      await queue; await store.wipe(); location.reload();
+    }
+  });
+};
+const restoreForm = () => sheet({
+  title: 'Восстановление', save: 'Восстановить',
+  body: `<p class="note">Данные из копии добавятся к текущим. Если запись есть и там и там, останется более поздняя правка.</p>
+    ${input('Файл копии', 'file', '', 'type="file" accept=".json,application/json"')}
+    ${input('Пароль, с которым сделана копия', 'password', '', 'type="password" autocomplete="current-password"')}`,
+  onSave: async (v) => {
+    if (!v.file?.size) throw new Error('Выбери файл копии');
+    let env;
+    try { env = JSON.parse(await v.file.text()); } catch { throw new Error('Это не файл копии'); }
+    if (!env?.salt || !env.data) throw new Error('Это не файл копии');
+    const data = await open(await deriveVault(v.password, env.salt, env.iter), env);
+    if (data?.v !== 1 || typeof data.items !== 'object') throw new Error('Неизвестный формат данных');
+    app.commit((s) => D.merge(s, data), 'Восстановлено');
+  },
+});
+const githubFields = (c) => `${input('Владелец', 'owner', c?.owner, 'autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" placeholder="имя на GitHub"')}
+  ${input('Приватный репозиторий', 'repo', c?.repo ?? 'priliv-data', 'autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off"')}
+  ${input('Токен', 'token', '', 'type="password" autocomplete="off"', 'Fine-grained token только на этот репозиторий, право Contents: Read and write.')}`;
+const readCfg = (v, old) => {
+  const cfg = { owner: v.owner.trim(), repo: v.repo.trim(), token: v.token.trim() || old?.token };
+  if (!cfg.owner || !cfg.repo || !cfg.token) throw new Error('Заполни владельца, репозиторий и токен');
+  return cfg;
+};
+const githubForm = () => sheet({
+  title: 'GitHub', save: 'Подключить',
+  body: `${githubFields(app.cfg)}${app.cfg ? '<p class="note">Оставь токен пустым, чтобы не менять его.</p>' : ''}`,
+  onSave: async (v) => {
+    const cfg = readCfg(v, app.cfg);
+    await checkRepo(cfg);
+    app.cfg = cfg; await saveCfg();
+    setTimeout(runSync); // после закрытия листа: может понадобиться пароль
+  },
+});
+
+// ---------- вход ----------
+const enter = () => {
+  document.body.classList.remove('locked');
+  $('#gate').hidden = true; $('#gate').innerHTML = '';
+  render();
+  updateRates(); runSync();
+  if (!app.demo) navigator.storage?.persist?.().catch(() => {});
+};
+const gate = (html, onSubmit) => {
+  document.body.classList.add('locked');
+  const g = $('#gate'); g.hidden = false;
+  g.innerHTML = `<form novalidate><img src="${window.PRILIV_ICON ?? 'icons/icon.svg'}" alt="" width="64" height="64">${html}<p class="err" role="alert" hidden></p></form>`;
+  const form = g.querySelector('form');
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = form.querySelector('[type=submit]'); const err = form.querySelector('.err');
+    if (btn.disabled) return;
+    btn.disabled = true; err.hidden = true;
+    try { await onSubmit(Object.fromEntries(new FormData(form))); } catch (x) { err.textContent = x.message; err.hidden = false; } finally { btn.disabled = false; }
+  };
+  g.onclick = (e) => { const x = e.target.dataset?.g; if (x === 'demo') startDemo(); if (x === 'join') joinGate(); if (x === 'new') newGate(); };
+};
+const REMEMBER = check('Не спрашивать пароль на этом устройстве', 'remember', false, 'Удобно, если телефон закрыт Face ID.');
+const remember = async (v) => { if (v.remember) await store.write('key', app.vault); };
+const newGate = () => gate(`<h1>Прилив</h1><p>Счета в разных странах, ожидаемые доходы и прогноз на полгода. Данные шифруются на этом устройстве твоим паролем.</p>
+  ${input('Придумай пароль', 'password', '', 'type="password" autocomplete="new-password" minlength="12"', 'От 12 символов. Восстановить его нельзя, поэтому запиши в KeePass.')}
+  ${input('Ещё раз', 'again', '', 'type="password" autocomplete="new-password"')}${REMEMBER}
+  <button class="btn" type="submit">Создать</button><button class="btn ghost" type="button" data-g="join">Данные уже есть на GitHub</button><button class="btn ghost" type="button" data-g="demo">Посмотреть на примере</button>`,
+async (v) => {
+  if (v.password.length < 12) throw new Error('Пароль короче 12 символов');
+  if (v.password !== v.again) throw new Error('Пароли не совпадают');
+  app.vault = await deriveVault(v.password);
+  await store.write('state', await seal(app.vault, app.state));
+  await remember(v); enter();
+});
+const joinGate = () => gate(`<h1>Подключить данные</h1>${githubFields()}${input('Пароль от данных', 'password', '', 'type="password" autocomplete="current-password"')}${REMEMBER}
+  <button class="btn" type="submit">Открыть</button><button class="btn ghost" type="button" data-g="new">Назад</button>`,
+async (v) => {
+  const cfg = readCfg(v);
+  await checkRepo(cfg);
+  const remote = await pull(cfg);
+  if (!remote) throw new Error('В этом репозитории ещё нет данных. Вернись и создай новое хранилище');
+  const vault = await deriveVault(v.password, remote.env.salt, remote.env.iter);
+  app.state = await open(vault, remote.env);
+  app.vault = vault; app.cfg = cfg;
+  await persist(); await saveCfg(); await remember(v); enter();
+});
+const unlockGate = (env) => gate(`<h1>Прилив</h1>${input('Пароль', 'password', '', 'type="password" autocomplete="current-password"')}${REMEMBER}<button class="btn" type="submit">Открыть</button>`,
+  async (v) => {
+    const vault = await deriveVault(v.password, env.salt, env.iter);
+    await load(vault, env); await remember(v); enter();
+  });
+const load = async (vault, env) => {
+  app.state = await open(vault, env);
+  app.vault = vault;
+  const c = await store.read('cfg');
+  app.cfg = c ? await open(vault, c).catch(() => null) : null;
+};
+const startDemo = () => { app.demo = true; app.state = demoState(app.today); enter(); };
+
+// ---------- события ----------
+const ACTIONS = {
+  settings,
+  account: (d) => accountForm(app, D.get(app.state, d.id)),
+  tx: (d) => txForm(app, { tx: D.get(app.state, d.id) }),
+  add: () => txForm(app),
+  rule: (d) => ruleForm(app, { rule: D.get(app.state, d.id), kind: d.kind }),
+  confirm: (d) => confirmDue(app, D.get(app.state, d.id), d.date),
+  due: (d) => dueSheet(app, D.get(app.state, d.id), d.date),
+  topup: (d) => {
+    const a = D.get(app.state, d.id);
+    ruleForm(app, { kind: 'transfer', preset: { name: `Пополнить: ${a.name}`, amount: Math.ceil(d.amount), currency: a.currency, toAccountId: a.id, freq: 'once', start: d.date > app.today ? D.addDays(d.date, -1) : app.today } });
+  },
+  months: (d) => { app.months = Number(d.n); local.set('months', d.n); render(); },
+  focus: (d) => { app.focus = d.id; const x = $('.chips.scroll')?.scrollLeft; render(); if ($('.chips.scroll')) $('.chips.scroll').scrollLeft = x; },
+  filter: (d) => { app.filter = d.k; app.limit = 100; render(); },
+  more: () => { app.limit += 100; render(); },
+};
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-act],[data-go]');
+  if (!b || b.closest('#sheet')) return;
+  if (b.dataset.go) go(b.dataset.go); else ACTIONS[b.dataset.act](b.dataset);
+});
+$('#sheet').addEventListener('click', (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); });
+document.addEventListener('visibilitychange', () => {
+  if (!app.vault || document.body.classList.contains('locked')) return;
+  if (document.visibilityState === 'hidden') { if (dirty) runSync(); } else { if (app.today !== D.localToday()) render(); updateRates(); runSync(); }
+});
+window.addEventListener('online', runSync);
+let w = innerWidth;
+window.addEventListener('resize', () => { if (innerWidth !== w) { w = innerWidth; const c = $('#chart'); if (c) drawChart(c, chartData(app)); } });
+
+const boot = async () => {
+  if (window.PRILIV_DEMO) return startDemo();
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  let env;
+  try { env = await store.read('state'); } catch { return gate('<h1>Прилив</h1><p>Браузер не даёт хранить данные. Выйди из приватного режима и открой снова.</p>', () => {}); }
+  if (!env) return newGate();
+  const vault = await store.read('key').catch(() => null);
+  if (vault) try { await load(vault, env); return enter(); } catch { /* ключ устарел — спросим пароль */ }
+  unlockGate(env);
+};
+boot();

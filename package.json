@@ -1,0 +1,20 @@
+{
+  "name": "priliv",
+  "version": "1.0.1",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20.11"
+  },
+  "scripts": {
+    "start": "http-server -c-1 -p 8080 .",
+    "test": "node --test tests/*.test.js",
+    "test:e2e": "node tests/e2e/run.mjs",
+    "demo": "node tools/build-demo.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "http-server": "^14.1.1",
+    "playwright": "^1.55.0"
+  }
+}

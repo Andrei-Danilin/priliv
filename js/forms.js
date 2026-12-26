@@ -1,0 +1,255 @@
+import * as D from './domain.js';
+import { esc, field, num, pct, day } from './format.js';
+
+const dlg = () => document.getElementById('sheet');
+export const uid = () => crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+
+/** Нижний лист с формой. onSave(values) бросает Error с текстом — он показывается в форме. */
+export const sheet = ({ title, body, save = 'Сохранить', onSave, onDelete, onInput, focus }) => {
+  const d = dlg();
+  d.innerHTML = `<form method="dialog" novalidate>
+    <header><button type="button" class="link" data-close>Отмена</button><h2>${esc(title)}</h2>${onSave ? `<button type="submit" class="link strong">${save}</button>` : '<span></span>'}</header>
+    <p class="err" role="alert" hidden></p>
+    <div class="body">${body}${onDelete ? '<button type="button" class="btn danger" data-del>Удалить</button>' : ''}</div></form>`;
+  const form = d.querySelector('form');
+  const err = d.querySelector('.err');
+  const close = () => { if (d.open) d.close(); };
+  const values = () => Object.fromEntries(new FormData(form));
+  const complain = (e) => { err.textContent = e.message; err.hidden = false; err.scrollIntoView({ block: 'nearest' }); };
+  d.querySelector('[data-close]').onclick = close;
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = form.querySelector('[type=submit]');
+    if (!onSave || btn.disabled) return;
+    btn.disabled = true; err.hidden = true;
+    try { if ((await onSave(values(), form)) !== false) close(); } catch (x) { complain(x); } finally { btn.disabled = false; }
+  };
+  const del = d.querySelector('[data-del]');
+  if (del) del.onclick = () => { if (del.dataset.sure) { onDelete(); close(); } else { del.dataset.sure = '1'; del.textContent = 'Точно удалить?'; } };
+  form.oninput = (e) => onInput?.(values(), form, e.target);
+  // После ввода показываем число так, как приложение его поняло
+  form.onchange = (e) => {
+    if (e.target.matches('[data-num]')) { const v = D.parseNum(e.target.value); if (!Number.isNaN(v)) e.target.value = field(v); }
+  };
+  onInput?.(values(), form, null);
+  if (!d.open) d.showModal();
+  d.querySelector('.body').scrollTop = 0;
+  if (focus) form.querySelector(focus)?.focus();
+  return { form, close, complain };
+};
+
+// ---------- элементы ----------
+export const input = (label, name, value = '', attrs = '', hint = '') => `<label class="f"><span>${label}</span><input name="${name}" value="${esc(value)}" ${attrs}>${hint ? `<small>${hint}</small>` : ''}</label>`;
+export const select = (label, name, opts, value) => `<label class="f"><span>${label}</span><select name="${name}">${opts.map(([v, t]) => `<option value="${esc(v)}" ${String(v) === String(value) ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`;
+const chips = (label, name, opts, value) => `<fieldset class="f"><legend>${label}</legend><div class="chips">${opts.map(([v, t]) => `<label><input type="radio" name="${name}" value="${esc(v)}" ${v === value ? 'checked' : ''}><span>${esc(t)}</span></label>`).join('')}</div></fieldset>`;
+export const check = (label, name, on, hint = '') => `<label class="check"><input type="checkbox" name="${name}" ${on ? 'checked' : ''}><span>${label}${hint ? `<small>${hint}</small>` : ''}</span></label>`;
+const seg = (name, opts, value) => `<div class="seg" role="radiogroup">${opts.map(([v, t]) => `<label><input type="radio" name="${name}" value="${v}" ${v === value ? 'checked' : ''}><span>${t}</span></label>`).join('')}</div>`;
+const NUM = 'inputmode="decimal" autocomplete="off" data-num';
+const amountBox = (name, value, cur, label) => `<label class="big"><span>${label}</span><span class="line"><input name="${name}" value="${esc(value)}" ${NUM} placeholder="0"><b data-cur>${esc(cur)}</b></span></label>`;
+
+const positive = (s, what = 'сумму') => { const v = D.parseNum(s); if (!(v > 0)) throw new Error(`Введи ${what} больше нуля`); return v; };
+const accOpts = (state) => D.list(state, 'account').map((a) => [a.id, a.name]);
+const catList = (state) => D.get(state, 'settings')?.categories ?? D.DEFAULT_CATEGORIES;
+const showIf = (form, sel, on) => form.querySelectorAll(sel).forEach((n) => { n.hidden = !on; });
+
+// ---------- операция ----------
+export const txForm = (app, { tx, kind = 'expense', preset } = {}) => {
+  const { state } = app;
+  const accounts = D.list(state, 'account');
+  if (!accounts.length) return accountForm(app);
+  const recent = D.list(state, 'tx').sort((a, b) => b.updatedAt - a.updatedAt);
+  const lastOf = (k) => recent.find((t) => t.kind === k && D.get(state, t.accountId));
+  const t = tx ?? { kind, date: app.today, ...preset };
+  const last = lastOf(t.kind);
+  const from = t.accountId ?? last?.accountId ?? accounts[0].id;
+  const to = t.toAccountId ?? (last?.toAccountId !== from ? last?.toAccountId : null) ?? accounts.find((a) => a.id !== from)?.id;
+  // Частые категории первыми: быстрее попасть пальцем
+  const freq = recent.slice(0, 200).reduce((m, x) => { if (x.category) m[x.category] = (m[x.category] || 0) + 1; return m; }, {});
+  const cats = [...new Set([...catList(state), ...(t.category ? [t.category] : [])])].sort((a, b) => (freq[b] || 0) - (freq[a] || 0));
+  const kinds = [['expense', 'Расход'], ['transfer', 'Перевод'], ['income', 'Доход']].filter(([k]) => k !== 'transfer' || accounts.length > 1);
+  const rates = D.ratesOf(state);
+  const cur = (id) => D.get(state, id)?.currency ?? '';
+  const calc = (v) => {
+    const sent = D.parseNum(v.amount);
+    const fair = sent > 0 ? D.convert(sent, cur(v.accountId), cur(v.toAccountId), rates) : null;
+    return { sent, fair, got: v.toAmount?.trim() ? D.parseNum(v.toAmount) : fair };
+  };
+
+  sheet({
+    title: tx ? 'Операция' : 'Новая операция',
+    focus: tx || t.amount ? null : '[name=amount]',
+    body: `${seg('kind', kinds, t.kind)}
+      ${amountBox('amount', field(t.amount), '', 'Сумма')}
+      ${chips('Счёт', 'accountId', accOpts(state), from)}
+      <div data-t>${chips('На счёт', 'toAccountId', accOpts(state), to)}
+        ${amountBox('toAmount', field(t.toAmount), '', 'Пришло')}
+        <p class="note" data-loss></p>
+        ${chips('Как переводил', 'route', D.ROUTES.map((r) => [r, r]), t.route ?? (last?.kind === 'transfer' ? last.route : undefined))}</div>
+      <div data-e>${chips('Категория', 'category', cats.map((c) => [c, c]), t.category)}</div>
+      ${input('Дата', 'date', t.date, 'type="date" required')}
+      ${input('Заметка', 'note', t.note, 'maxlength="120" autocomplete="off"')}`,
+    onInput: (v, form) => {
+      showIf(form, '[data-t]', v.kind === 'transfer');
+      showIf(form, '[data-e]', v.kind === 'expense');
+      const legend = form.querySelector('[name=accountId]').closest('fieldset').querySelector('legend');
+      legend.textContent = { expense: 'Со счёта', transfer: 'Со счёта', income: 'На счёт' }[v.kind];
+      form.querySelector('[name=amount]').closest('.big').querySelector('span').textContent = v.kind === 'transfer' ? 'Отправлено' : 'Сумма';
+      const [c1, c2] = form.querySelectorAll('[data-cur]');
+      c1.textContent = cur(v.accountId); c2.textContent = cur(v.toAccountId);
+      if (v.kind !== 'transfer') return;
+      const { sent, fair, got } = calc(v);
+      form.querySelector('[name=toAmount]').placeholder = fair ? field(fair) : '0';
+      const out = form.querySelector('[data-loss]');
+      if (!(sent > 0)) out.textContent = '';
+      else if (fair === null) out.textContent = 'Нет курса для этой пары, впиши полученную сумму.';
+      else if (!v.toAmount?.trim()) out.textContent = 'Если оставить пустым, запишется сумма по курсу.';
+      else if (got > 0) {
+        const l = D.transferLoss(sent, cur(v.accountId), got, cur(v.toAccountId), rates);
+        out.textContent = l >= 0 ? `Потери ${pct(l)}, это ${num(fair - got)} ${cur(v.toAccountId)}` : `Выгоднее курса на ${pct(-l)}`;
+      }
+    },
+    onSave: (v) => {
+      if (!v.date) throw new Error('Укажи дату');
+      const amount = positive(v.amount);
+      const next = { id: tx?.id ?? uid(), type: 'tx', kind: v.kind, date: v.date, accountId: v.accountId, amount };
+      if (v.note.trim()) next.note = v.note.trim();
+      if (t.ruleId) { next.ruleId = t.ruleId; next.ruleDate = t.ruleDate; }
+      if (v.kind === 'expense') next.category = v.category || 'Другое';
+      if (v.kind === 'transfer') {
+        if (!v.toAccountId || v.toAccountId === v.accountId) throw new Error('Выбери два разных счёта');
+        const { got } = calc(v);
+        if (!(got > 0)) throw new Error('Введи, сколько пришло');
+        next.toAccountId = v.toAccountId;
+        next.toAmount = Math.round(got * 100) / 100;
+        if (v.route) next.route = v.route;
+        // Потери считаются по курсу на момент записи и потом не пересчитываются
+        const same = tx && tx.amount === amount && tx.toAmount === next.toAmount && tx.accountId === v.accountId && tx.toAccountId === v.toAccountId;
+        const loss = same ? tx.loss : v.toAmount.trim() ? D.transferLoss(amount, cur(v.accountId), next.toAmount, cur(v.toAccountId), rates) : null;
+        if (loss != null) next.loss = loss;
+      }
+      app.commit((s) => D.put(s, next), 'Записано');
+    },
+    onDelete: tx && (() => app.commit((s) => D.remove(s, tx.id), 'Удалено')),
+  });
+};
+
+// ---------- счёт ----------
+export const accountForm = (app, acc) => {
+  const now = acc ? D.balances(app.state, app.today)[acc.id] : null;
+  sheet({
+    title: acc ? 'Счёт' : 'Новый счёт',
+    focus: acc ? null : '[name=name]',
+    body: `${input('Название', 'name', acc?.name, 'required maxlength="40" autocomplete="off" placeholder="Банк, кошелёк или наличные"')}
+      ${acc ? `<p class="note">Валюта счёта: ${acc.currency}</p>` : select('Валюта', 'currency', D.CURRENCIES.map((c) => [c, c]), 'USD')}
+      ${input('Сейчас на счёте', 'balance', acc ? field(now) : '', `inputmode="text" autocomplete="off" data-num placeholder="0"`, acc ? 'Если сумма разошлась с банком, просто впиши верную.' : '')}
+      ${check('Деньги трудно вывести', 'locked', acc?.locked, 'Счёт войдёт в общую сумму, но не в «доступно».')}`,
+    onSave: (v) => {
+      const name = v.name.trim();
+      if (!name) throw new Error('Дай счёту название');
+      const bal = v.balance.trim() ? D.parseNum(v.balance) : 0;
+      if (Number.isNaN(bal)) throw new Error('Остаток должен быть числом');
+      // field() округляет до копеек: без правки пользователя остаток не трогаем
+      const opening = acc ? (v.balance === field(now) ? acc.opening : acc.opening + bal - now) : bal;
+      app.commit((s) => D.put(s, { ...acc, id: acc?.id ?? uid(), type: 'account', name, currency: acc?.currency ?? v.currency, opening, locked: !!v.locked }), 'Счёт сохранён');
+    },
+    onDelete: acc && (() => app.commit((s) => D.remove(s, acc.id), 'Счёт удалён')),
+  });
+};
+
+// ---------- правило плана ----------
+const FREQ = [['month1', 'Каждый месяц'], ['budget', 'Понемногу весь месяц'], ['once', 'Один раз'], ['week1', 'Каждую неделю'], ['week2', 'Раз в 2 недели'], ['month2', 'Раз в 2 месяца'], ['month3', 'Раз в 3 месяца'], ['month6', 'Раз в полгода'], ['month12', 'Раз в год']];
+export const ruleForm = (app, { rule, kind = 'expense', preset } = {}) => {
+  const { state } = app;
+  const accounts = D.list(state, 'account');
+  if (!accounts.length) return accountForm(app);
+  const r = rule ?? { kind, freq: 'month', interval: 1, start: app.today, ...preset };
+  if (r.kind === 'transfer' && accounts.length < 2) return app.toast('Для перевода нужны два счёта');
+  const accountId = r.accountId ?? accounts.find((a) => a.id !== r.toAccountId).id;
+  const toId = r.toAccountId ?? accounts.find((a) => a.id !== accountId)?.id;
+  const currency = r.currency ?? D.get(state, accountId)?.currency ?? 'USD';
+  const names = { income: 'Доход', expense: 'Расход', transfer: 'Перевод' };
+  const freqs = FREQ.filter(([f]) => f !== 'budget' || r.kind === 'expense');
+  const cats = [...new Set([...catList(state), ...(r.category ? [r.category] : [])])];
+  let curTouched = !!r.currency;
+  let catTouched = !!r.category;
+  sheet({
+    title: rule ? names[r.kind] : `${names[r.kind]} в план`,
+    focus: rule || preset ? null : '[name=name]',
+    body: `${input('Название', 'name', r.name, `required maxlength="60" autocomplete="off" placeholder="${{ income: 'Зарплата, контракт', expense: 'Аренда, школа, еда', transfer: 'Пополнение счёта' }[r.kind]}"`)}
+      <div class="two">${input('Сумма', 'amount', field(r.amount), `${NUM} placeholder="0"`)}${select('Валюта', 'currency', D.CURRENCIES.map((c) => [c, c]), currency)}</div>
+      ${chips(r.kind === 'income' ? 'На счёт' : 'Со счёта', 'accountId', accOpts(state), accountId)}
+      ${r.kind === 'transfer' ? chips('На счёт', 'toAccountId', accOpts(state), toId) : ''}
+      ${r.kind === 'expense' ? select('Категория', 'category', cats.map((c) => [c, c]), r.category ?? (cats.includes('Другое') ? 'Другое' : cats[0])) : ''}
+      ${select('Как часто', 'freq', freqs, r.freq === 'month' || r.freq === 'week' ? r.freq + (r.interval || 1) : r.freq)}
+      <p class="note" data-budget>Для трат без точной даты, например еды. Записанные расходы этой категории уменьшают остаток на месяц.</p>
+      ${input('<i data-start></i>', 'start', r.start, 'type="date" required')}
+      ${r.kind === 'income' ? input('Может задержаться, дней', 'delay', r.delay || '', 'inputmode="numeric" autocomplete="off" placeholder="0"', 'Прогноз рассчитывает на самую позднюю дату.') : ''}
+      ${r.kind === 'transfer' ? input('Потери на переводе, %', 'loss', field(r.loss), 'inputmode="decimal" autocomplete="off" placeholder="0"') : ''}
+      <details class="more" ${r.index || r.end || r.paused ? 'open' : ''}><summary>Индексация и срок</summary>
+        ${r.kind === 'transfer' ? '' : `<div class="two">${input('Рост, %', 'ixPct', field(r.index?.pct), 'inputmode="decimal" autocomplete="off" placeholder="0"')}${input('Раз в N мес', 'ixEvery', r.index?.every ?? '', 'inputmode="numeric" autocomplete="off" placeholder="3"')}</div>
+        ${input('Ближайшее повышение', 'ixNext', r.index?.next ?? '', 'type="date"')}`}
+        ${input('Последняя дата', 'end', r.end ?? '', 'type="date"', 'Оставь пустым, если срока нет.')}
+        ${check('На паузе', 'paused', r.paused, 'Не учитывать в прогнозе.')}
+      </details>`,
+    onInput: (v, form, target) => {
+      showIf(form, '[data-budget]', v.freq === 'budget');
+      form.querySelector('[data-start]').textContent = v.freq === 'once' ? 'Дата' : v.freq === 'budget' ? 'Считать с' : 'Ближайшая дата';
+      if (target?.name === 'currency') curTouched = true;
+      if (target?.name === 'category') catTouched = true;
+      if (target?.name === 'name' && r.kind === 'expense' && !catTouched) {
+        // «Школа Марии» → категория «Школа»
+        const hit = cats.find((c) => v.name.toLowerCase().includes(c.toLowerCase()));
+        if (hit) form.elements.category.value = hit;
+      }
+      if (target?.name === 'accountId' && !curTouched) form.elements.currency.value = D.get(state, v.accountId).currency;
+    },
+    onSave: (v) => {
+      const name = v.name.trim();
+      if (!name) throw new Error('Дай название');
+      if (!v.start) throw new Error('Укажи дату');
+      const amount = positive(v.amount);
+      const m = /^(month|week)(\d+)$/.exec(v.freq);
+      const next = { id: rule?.id ?? uid(), type: 'rule', kind: r.kind, name, amount, currency: v.currency, accountId: v.accountId, freq: m ? m[1] : v.freq, interval: m ? Number(m[2]) : 1, start: v.start };
+      if (rule?.skips) next.skips = rule.skips;
+      if (r.kind === 'expense') next.category = v.category;
+      const p = (s, what, max) => { if (!s?.trim()) return 0; const x = D.parseNum(s, { thousands: false }); if (!(x >= 0 && x <= max)) throw new Error(`${what}: число от 0 до ${max}`); return x; };
+      if (r.kind === 'income') next.delay = Math.round(p(v.delay, 'Задержка', 60));
+      if (r.kind === 'transfer') {
+        if (v.toAccountId === v.accountId) throw new Error('Выбери два разных счёта');
+        next.toAccountId = v.toAccountId; next.loss = p(v.loss, 'Потери', 99);
+      }
+      const ix = p(v.ixPct, 'Рост', 500);
+      if (ix) {
+        if (!v.ixNext) throw new Error('Укажи дату ближайшего повышения');
+        next.index = { pct: ix, every: Math.max(1, Math.round(p(v.ixEvery, 'Период повышения', 24) || 3)), next: v.ixNext };
+        // Сумму обновили после прошедшего повышения — значит, оно уже в ней учтено
+        if (rule && rule.amount !== amount) while (next.index.next <= app.today) next.index.next = D.addMonths(next.index.next, next.index.every);
+      }
+      if (v.end) { if (v.end < v.start) throw new Error('Последняя дата раньше первой'); next.end = v.end; }
+      if (v.paused) next.paused = true;
+      app.commit((s) => D.put(s, D.reschedule(rule, next, app.today)), 'План обновлён');
+    },
+    onDelete: rule && (() => app.commit((s) => D.remove(s, rule.id), 'Удалено из плана')),
+  });
+};
+
+/** Подтвердить ожидаемое событие: та же форма операции, уже заполненная. */
+export const confirmDue = (app, rule, date) => {
+  const amount = D.amountAt(rule, date);
+  const rates = D.ratesOf(app.state);
+  const acc = D.get(app.state, rule.accountId);
+  const inAcc = D.convert(amount, rule.currency, acc.currency, rates);
+  const preset = { kind: rule.kind, date: app.today, accountId: acc.id, amount: inAcc === null ? undefined : Math.round(inAcc * 100) / 100, note: rule.name, category: rule.category, ruleId: rule.id, ruleDate: date };
+  if (rule.kind === 'transfer') preset.toAccountId = rule.toAccountId;
+  txForm(app, { kind: rule.kind, preset });
+};
+export const dueSheet = (app, rule, date) => {
+  const verb = { income: 'Пришло', expense: 'Оплачено', transfer: 'Переведено' }[rule.kind];
+  const s = sheet({ title: `${rule.name}, ${day(date)}`, body: `<div class="stack"><button type="button" class="btn" data-x="ok">${verb}</button><button type="button" class="btn ghost" data-x="skip">Пропустить этот раз</button><button type="button" class="btn ghost" data-x="edit">Изменить в плане</button></div>` });
+  s.form.onclick = (e) => {
+    const x = e.target.dataset?.x;
+    if (x === 'ok') confirmDue(app, rule, date);
+    if (x === 'edit') ruleForm(app, { rule });
+    if (x === 'skip') { app.commit((st) => D.put(st, { ...rule, skips: [...(rule.skips ?? []), date] }), 'Пропущено'); s.close(); }
+  };
+};
