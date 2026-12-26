@@ -31,6 +31,8 @@ export const day = (s) => dm.format(utc(s)).replace('.', '');
 /** С годом: для документов и сроков, которые бывают давними. */
 export const dayYear = (s) => `${day(s)} ${s.slice(0, 4)}`;
 export const monthName = (m) => { const s = mon.format(utc(`${m}-01`)); return s[0].toUpperCase() + s.slice(1); };
+/** Отчётный период декларации после слова «за»: «2026 год», «ноябрь 2026», «4 квартал 2026». */
+export const periodName = ({ law, year, month }) => (!month ? `${year} год` : law.every === 'quarter' ? `${Math.ceil(month / 3)} квартал ${year}` : `${mon.format(utc(`${year}-${String(month).padStart(2, '0')}-01`))} ${year}`);
 export const monthShort = (m) => monS.format(utc(`${m}-01`)).replace('.', '').slice(0, 3);
 export const dayHuman = (s) => {
   const d = diffDays(localToday(), s);

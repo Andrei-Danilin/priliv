@@ -1,6 +1,6 @@
 import * as D from './domain.js';
 import { webUrl } from './schema.js';
-import { esc, money, about, num, fine, round, pct, day, dayHuman, dayYear, monthName, plural, inBank } from './format.js';
+import { esc, money, about, num, fine, round, pct, day, dayHuman, dayYear, monthName, periodName, plural, inBank } from './format.js';
 import { riskAlert } from './visibility.js';
 
 const sign = { income: '+', expense: '−', transfer: '' };
@@ -42,11 +42,22 @@ const accountRows = (state, { service, accounts }, bal, base) => {
   return `<li class="bank"><button class="row" data-act="bank" data-id="${esc(service.id)}"><span class="main">${esc(service.name)}${cashNote(service, service.name)}</span><span class="amt">${total}</span></button>${accounts.map((a) => accountRow(a, bal, inBank(service, a))).join('')}</li>`;
 };
 const offersNote = (list) => (list.length ? `<button class="alert warn" data-act="offers"><b>Агент предлагает правки: ${list.length}</b><span>Без твоего решения ничего не изменится. Посмотреть</span></button>` : '');
-const filingAlerts = (state, today) => D.declarations(state, today).filter((d) => ['late', 'soon'].includes(d.state)).map((d) => `
-  <button class="alert ${d.state === 'late' ? 'bad' : 'warn'}" data-act="filing" data-id="${esc(d.law.id)}" data-year="${d.year}">
-    <b>${esc(d.law.name)} за ${d.year} год: подать до ${day(d.date)}</b>
-    <span>${d.state === 'late' ? 'Срок прошёл. Отметить подачу' : 'Отметить подачу'}</span>
-  </button>`).join('');
+/** Срочные сроки, кроме расходов плана: те уже есть в «Ближайших 30 днях». Больше трёх не показываем, остальные — в «Напоминаниях». */
+const ALERTS = 3;
+const dueAlerts = (state, today) => {
+  const items = D.urgent(D.reminders(state, today)).filter((x) => x.kind !== 'rule');
+  const alert = ({ kind, name, date, state: st, source }) => {
+    const late = st === 'late' ? 'Срок прошёл. ' : '';
+    const [act, title, todo] = {
+      filing: () => [lawData(source), `${esc(name)} за ${periodName(source)}: подать до ${day(date)}`, 'Отметить подачу'],
+      tax: () => [lawData(source), `${esc(name)} за ${periodName(source)}: налог до ${day(date)}`, 'Указать сумму или отметить оплату'],
+      own: () => [`data-act="remind" data-id="${esc(source.id)}"`, `${esc(name)}: ${day(date)}`, 'Отметить или изменить'],
+    }[kind]();
+    return `<button class="alert ${late ? 'bad' : 'warn'}" ${act}><b>${title}</b><span>${late}${todo}</span></button>`;
+  };
+  const rest = items.length - ALERTS;
+  return items.slice(0, ALERTS).map(alert).join('') + (rest > 0 ? `<button class="btn ghost" data-go="reminders">Ещё ${rest} ${plural(rest, 'напоминание', 'напоминания', 'напоминаний')}</button>` : '');
+};
 
 export const home = ({ state, today, months, offers }) => {
   const accounts = D.list(state, 'account');
@@ -60,7 +71,7 @@ export const home = ({ state, today, months, offers }) => {
       <h1>${about(f.startTotal, f.base)}</h1>
       <p>на всех счетах${locked ? `, свободно доступно ${about(f.startFree, f.base)}` : ''}</p>
     </section>
-    ${offersNote(offers())}${missingNote(f.missing)}${orphanNote(state, today)}${topupAlerts(state, f, D.addDays(today, 31))}${lackNote(f)}${filingAlerts(state, today)}${riskAlert(state, today)}
+    ${offersNote(offers())}${missingNote(f.missing)}${orphanNote(state, today)}${topupAlerts(state, f, D.addDays(today, 31))}${lackNote(f)}${dueAlerts(state, today)}${riskAlert(state, today)}
     <section>
       <h2>Ближайшие 30 дней</h2>
       ${next.length ? `<ul class="rows">${next.map((p) => row(state, p, today)).join('')}</ul>` : empty('Ничего не ожидается', 'Добавь в план зарплату, аренду и другие регулярные суммы.', '<button class="btn ghost" data-go="plan">Открыть план</button>')}
@@ -73,6 +84,7 @@ export const home = ({ state, today, months, offers }) => {
     </section>`;
 };
 
+const tick = (attrs, { name, date }) => `<button class="tick-btn" ${attrs} aria-label="Отметить: ${esc(name)}, ${day(date)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12.5l4 4 8-9"/></svg></button>`;
 const row = (state, p, today) => {
   const r = p.rule;
   const where = r.kind === 'transfer' ? `${accName(state, r.accountId)} → ${accName(state, r.toAccountId)}` : payFrom(state, r);
@@ -84,7 +96,7 @@ const row = (state, p, today) => {
       <span class="main">${esc(r.name)}</span>
       <span class="amt ${r.kind}">${sign[r.kind]}${money(p.amount, r.currency)}</span>
       <span class="meta"><small>${where}</small>${when}</span></button>
-    <button class="tick-btn" data-act="confirm" data-id="${esc(r.id)}" data-date="${p.date}" aria-label="Отметить: ${esc(r.name)}, ${day(p.date)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12.5l4 4 8-9"/></svg></button></li>`;
+    ${tick(`data-act="confirm" data-id="${esc(r.id)}" data-date="${p.date}"`, { name: r.name, date: p.date })}</li>`;
 };
 
 // ---------- Прогноз ----------
@@ -172,6 +184,37 @@ export const plan = ({ state, today }) => {
     ${group('expense', 'Расходы', 'Аренда, школа, кружки, еда.')}
     ${subsGroup(state, today, orphans)}
     ${group('transfer', 'Переводы', 'Регулярные переводы между своими счетами, чтобы прогноз по каждому счёту был точным.')}`;
+};
+
+// ---------- Напоминания ----------
+const DUE_FILTER = { rule: ['rule'], law: ['filing', 'tax'], own: ['own'] };
+const lawData = ({ law, year, month }) => `data-act="filing" data-id="${esc(law.id)}" data-year="${year}" data-month="${month ?? ''}"`;
+const dueRow = (state, x, today) => {
+  if (x.kind === 'rule') return row(state, x.source, today);
+  const r = x.source;
+  const own = x.kind === 'own';
+  const about = own ? [r.freq === 'once' ? '' : freqText(r), r.note].filter(Boolean).join(', ') : `${x.kind === 'filing' ? 'подать' : 'налог'} за ${periodName(r)}${x.kind === 'tax' ? ', сумма не указана' : ''}`;
+  const far = x.date > D.addMonths(today, 11) ? `<small>${x.date.slice(0, 4)}</small>` : '';
+  return `<li class="due"><button class="row" ${own ? `data-act="remind" data-id="${esc(r.id)}"` : lawData(r)}>
+      <time datetime="${x.date}">${day(x.date)}${far}</time><span class="main">${esc(x.name)}</span>
+      <span class="meta">${about ? `<small>${esc(about)}</small>` : ''}${x.state === 'late' ? '<em>срок прошёл</em>' : ''}</span></button>
+    ${own ? tick(`data-act="reminded" data-id="${esc(r.id)}"`, x) : ''}</li>`;
+};
+export const remindersView = ({ state, today, dueFilter = '' }) => {
+  const all = D.reminders(state, today).filter((x) => !dueFilter || DUE_FILTER[dueFilter].includes(x.kind));
+  const near = D.addDays(today, D.NEAR_DAYS);
+  const part = (title, xs) => (xs.length ? `<section><h2>${title}</h2><ul class="rows">${xs.map((x) => dueRow(state, x, today)).join('')}</ul></section>` : '');
+  const done = !dueFilter || dueFilter === 'own' ? D.doneReminders(state) : [];
+  return `<h1 class="title">Напоминания</h1>
+    <div class="seg" role="group" aria-label="Фильтр">${[['', 'Все'], ['rule', 'Расходы'], ['law', 'Декларации'], ['own', 'Свои']].map(([k, t]) => `<button data-act="dueFilter" data-k="${k}" aria-pressed="${k === dueFilter}">${t}</button>`).join('')}</div>
+    ${part('Просрочено', all.filter((x) => x.date < today))}
+    ${part(`Ближайшие ${D.NEAR_DAYS} дней`, all.filter((x) => x.date >= today && x.date <= near))}
+    ${part('Дальше', all.filter((x) => x.date > near))}
+    ${all.length ? '' : `<section>${empty('Сроков нет', 'Расходы из плана и декларации появятся здесь сами. Всё остальное, например продлить документ, добавь отдельно.')}</section>`}
+    ${done.length ? `<details class="more"><summary>Сделано: ${done.length}</summary><ul class="rows">${done.map((r) => `<li><button class="row off" data-act="remind" data-id="${esc(r.id)}"><time>${day(r.start)}</time><span class="main">${esc(r.name)}</span></button></li>`).join('')}</ul></details>` : ''}
+    <section><button class="btn" data-act="remind">Добавить напоминание</button>
+      <button class="btn ghost" data-act="laws">Декларации и их сроки</button>
+      <button class="btn ghost" data-act="calendar">Сроки в календарь телефона</button></section>`;
 };
 
 // ---------- Операции ----------
