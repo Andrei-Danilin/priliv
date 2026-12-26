@@ -1,6 +1,7 @@
 import * as D from './domain.js';
 import { esc, money, about, num, fine, round, pct, day, dayHuman, monthName, plural } from './format.js';
 import { inBank } from './banks.js';
+import { riskAlert } from './visibility.js';
 
 const sign = { income: '+', expense: '−', transfer: '' };
 const accName = (state, id) => esc(D.get(state, id)?.name ?? 'удалённый счёт');
@@ -37,6 +38,11 @@ const accountRows = (state, { service, accounts }, bal, base) => {
   const total = sums.includes(null) ? '<small>нет курса</small>' : about(sums.reduce((x, y) => x + y, 0), base);
   return `<li class="bank"><button class="row" data-act="bank" data-id="${esc(service.id)}"><span class="main">${esc(service.name)}${cashNote(service, service.name)}</span><span class="amt">${total}</span></button>${accounts.map((a) => accountRow(a, bal, inBank(service, a))).join('')}</li>`;
 };
+const filingAlerts = (state, today) => D.declarations(state, today).filter((d) => ['late', 'soon'].includes(d.state)).map((d) => `
+  <button class="alert ${d.state === 'late' ? 'bad' : 'warn'}" data-act="filing" data-id="${esc(d.law.id)}" data-year="${d.year}">
+    <b>${esc(d.law.name)} за ${d.year} год: подать до ${day(d.date)}</b>
+    <span>${d.state === 'late' ? 'Срок прошёл. Отметить подачу' : 'Отметить подачу'}</span>
+  </button>`).join('');
 
 export const home = ({ state, today, months }) => {
   const accounts = D.list(state, 'account');
@@ -50,7 +56,7 @@ export const home = ({ state, today, months }) => {
       <h1>${about(f.startTotal, f.base)}</h1>
       <p>на всех счетах${locked ? `, свободно доступно ${about(f.startFree, f.base)}` : ''}</p>
     </section>
-    ${missingNote(f.missing)}${orphanNote(state, today)}${topupAlerts(state, f, D.addDays(today, 31))}
+    ${missingNote(f.missing)}${orphanNote(state, today)}${topupAlerts(state, f, D.addDays(today, 31))}${filingAlerts(state, today)}${riskAlert(state, today)}
     <section>
       <h2>Ближайшие 30 дней</h2>
       ${next.length ? `<ul class="rows">${next.map((p) => row(state, p, today)).join('')}</ul>` : empty('Ничего не ожидается', 'Добавь в план зарплату, аренду и другие регулярные суммы.', '<button class="btn ghost" data-go="plan">Открыть план</button>')}
@@ -59,6 +65,7 @@ export const home = ({ state, today, months }) => {
       <h2>Счета</h2>
       <ul class="rows">${D.accountGroups(state).map((g) => accountRows(state, g, bal, f.base)).join('')}</ul>
       <button class="btn ghost" data-act="account">Добавить счёт</button>
+      <button class="btn ghost" data-act="watch">Обмен данными и риски</button>
     </section>`;
 };
 
@@ -157,6 +164,7 @@ export const operations = ({ state, today, filter = '', limit = 100 }) => {
   return `<h1 class="title">Операции</h1>${seg}
     ${stats.length ? `<section><h2>Потери по маршрутам</h2><ul class="rows">${stats.map((s) => `<li class="row static"><span class="main">${esc(s.route)}<small>${s.from} → ${s.to}, ${s.n} ${plural(s.n, 'перевод', 'перевода', 'переводов')}</small></span><span class="amt num">${pct(s.avg)}</span></li>`).join('')}</ul></section>` : ''}
     ${filter === 'transfer' && D.list(state, 'account').length > 1 ? '<button class="btn ghost" data-act="compare">Сравнить способы перевода</button>' : ''}
+    ${filter === 'income' ? '<button class="btn ghost" data-act="incomes">Доходы и декларации</button>' : ''}
     ${groups.map(([d, ts]) => `<section class="day"><h2>${dayHuman(d)}${d > today ? ', запланировано' : ''}</h2><ul class="rows">${ts.map((t) => {
     const a = D.get(state, t.accountId); const b = D.get(state, t.toAccountId);
     const title = t.kind === 'transfer' ? `${accName(state, t.accountId)} → ${accName(state, t.toAccountId)}` : esc(t.note || t.category || (t.kind === 'income' ? 'Доход' : 'Расход'));

@@ -56,6 +56,8 @@ h2 { font-size: 19px; font-weight: 650; margin-bottom: 8px; }
 .row time { flex: none; width: 52px; color: var(--soft); font-size: 15px; }
 .row em { display: block; font-style: normal; font-size: 14px; color: var(--bad); }
 .row em.soft { color: var(--soft); }
+h4 { font-size: 16px; font-weight: 650; margin: 16px 0 6px; } h4 small { display: block; font-weight: 400; }
+.row .amt.soft { color: var(--soft); font-weight: 400; }
 .row.off { opacity: .55; }
 .bank .row + .row { border-top: 1px solid var(--line); margin-left: 14px; width: calc(100% - 14px); }
 .bank .row:first-child { font-weight: 650; } .bank .row:first-child small { font-weight: 400; } .bank .row + .row .amt { font-weight: 500; }

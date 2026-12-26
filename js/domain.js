@@ -114,6 +114,15 @@ export const saveBank = (state, { service, name = service.name, join = [], add =
   return next;
 };
 
+/** Декларация уходит вместе с отметками о подаче, доходы остаются. */
+export const removeLaw = (state, id, now = Date.now()) => {
+  const next = [{ id }, ...list(state, 'filing').filter((f) => f.lawId === id)].reduce((s, i) => remove(s, i.id, now), state);
+  return list(next, 'tx').filter((t) => t.declarationIds?.includes(id)).reduce((s, { declarationIds, ...t }) => {
+    const rest = declarationIds.filter((x) => x !== id);
+    return put(s, rest.length ? { ...t, declarationIds: rest } : t, now);
+  }, next);
+};
+
 /** Побеждает более поздняя правка записи; при равенстве — удаление. */
 export const merge = (a, b) => {
   const items = { ...a.items };
@@ -201,6 +210,74 @@ export const balances = (state, onDate) => {
   }
   return out;
 };
+
+// ---------- доходы и декларации ----------
+/** За сколько дней до срока напоминать о декларации. */
+export const FILING_DAYS = 30;
+/** Все сроки подачи по порядку. Доход относится к году своей даты, суммы не пересчитываются: у каждой страны свой курс. */
+export const declarations = (state, today) => list(state, 'law').filter((l) => l.kind === 'declaration').flatMap((law) => law.due.map(({ year, date }) => {
+  const filing = list(state, 'filing').find((f) => f.lawId === law.id && f.year === year);
+  const txs = list(state, 'tx').filter((t) => t.kind === 'income' && t.declarationIds?.includes(law.id) && t.date.startsWith(`${year}-`));
+  const sums = {};
+  for (const t of txs) { const c = state.items[t.accountId]?.currency ?? ''; sums[c] = (sums[c] ?? 0) + t.amount; }
+  return { law, year, date, filing, n: txs.length, sums, state: filing ? 'filed' : date < today ? 'late' : date <= addDays(today, FILING_DAYS) ? 'soon' : 'later' };
+})).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.law.name.localeCompare(b.law.name)));
+/** Чего не хватает, чтобы подтвердить доход. */
+export const incomeGaps = (tx) => [!tx.origin && 'origin', !tx.proof && 'proof', !tx.declarationIds?.length && 'declarations'].filter(Boolean);
+
+/**
+ * Из каких поступлений состоят деньги: первыми уходят самые ранние.
+ * Часть: { from — id дохода или счёта (его начальный остаток), null — неизвестно, amount, confirmed }.
+ */
+const trace = (state, until, wanted) => {
+  const lots = {}; const debt = {};
+  let found = [];
+  const add = (id, parts) => {
+    for (const p of parts) {
+      const pay = Math.min(debt[id] ?? 0, p.amount); // сначала закрывается прежний минус
+      if (pay) debt[id] -= pay;
+      if (p.amount - pay > 1e-9) (lots[id] ??= []).push({ ...p, amount: p.amount - pay });
+    }
+  };
+  const take = (id, amount) => {
+    const out = []; const own = lots[id] ??= [];
+    let left = amount;
+    while (left > 1e-9 && own.length) {
+      const part = Math.min(left, own[0].amount);
+      out.push({ ...own[0], amount: part }); own[0].amount -= part; left -= part;
+      if (own[0].amount <= 1e-9) own.shift();
+    }
+    if (left > 1e-9) { out.push({ from: null, amount: left, confirmed: false }); debt[id] = (debt[id] ?? 0) + left; }
+    return out;
+  };
+  const has = (t) => (lots[t.accountId] ?? []).reduce((s, p) => s + p.amount, 0) >= t.amount - 1e-9;
+  for (const a of list(state, 'account')) {
+    if (a.opening > 0) add(a.id, [{ from: a.id, amount: a.opening, confirmed: !!a.proof }]);
+    else if (a.opening < 0) debt[a.id] = -a.opening;
+  }
+  const days = {};
+  for (const t of list(state, 'tx')) if (t.date <= until) (days[t.date] ??= []).push(t);
+  for (const d of Object.keys(days).sort()) {
+    const of = (kind) => days[d].filter((t) => t.kind === kind).sort((a, b) => (a.id < b.id ? -1 : 1));
+    for (const t of of('income')) add(t.accountId, [{ from: t.id, amount: t.amount, confirmed: !!t.proof }]);
+    // Порядок внутри дня неизвестен: сначала переводы, на которые уже хватает денег
+    for (const rest = of('transfer'); rest.length;) {
+      const [t] = rest.splice(Math.max(0, rest.findIndex(has)), 1);
+      const parts = take(t.accountId, t.amount);
+      if (t.id === wanted) found = parts;
+      add(t.toAccountId, parts.map((p) => ({ ...p, amount: (p.amount * t.toAmount) / t.amount })));
+      const fee = feeDebit(state, t);
+      if (fee) take(fee[0], -fee[1]);
+    }
+    for (const t of of('expense')) take(t.accountId, t.amount);
+  }
+  return { lots, found };
+};
+const joined = (parts) => Object.values(parts.reduce((m, p) => { const k = p.from ?? ''; m[k] = { ...p, amount: (m[k]?.amount ?? 0) + p.amount }; return m; }, {}));
+/** Из чего сложился перевод, в валюте отправки. */
+export const originOf = (state, txId) => { const t = get(state, txId); return t ? joined(trace(state, t.date, txId).found) : []; };
+/** Из чего состоит остаток счёта на дату. */
+export const moneyOf = (state, accountId, date) => joined(trace(state, date).lots[accountId] ?? []);
 
 // ---------- план ----------
 // rule.freq: 'once' | 'week' | 'month' | 'budget'; rule.interval — каждые N недель/месяцев
@@ -496,4 +573,86 @@ export const toCsv = (state) => {
     rows.push([t.date, t.kind, name(t.accountId), t.amount, cur(t.accountId), name(t.toAccountId), t.toAmount, cur(t.toAccountId), t.category, t.route, t.loss?.toFixed(2), t.note, t.fee, t.fee ? t.feeCurrency ?? cur(t.accountId) : '']);
   }
   return rows.map((r) => r.map(q).join(',')).join('\n');
+};
+
+// ---------- кто что видит и риски ----------
+const acts = (i, on) => !(i.from > on) && !(i.to < on);
+/** Страны, которым могут передать данные: действующие резидентства и гражданство США (FATCA смотрит на него). */
+export const residencies = (state, today) => list(state, 'status').filter((s) => s.kind === 'residency' && acts(s, today)).map((s) => s.country);
+/**
+ * Какая страна получает данные о каком счёте. rows: { account, service, to, law, state, known, current }.
+ *   state    состояние правила; 'home' — счёт в самой стране; 'unknown' — правила нет, это не значит «не передаётся»
+ *   known    указана ли страна в анкете сервиса, null — анкета не внесена
+ *   current  действует ли резидентство сейчас
+ * blind — счета, у которых страна не указана.
+ */
+export const visibility = (state, today) => {
+  const mine = [...new Set([...residencies(state, today), ...list(state, 'status').filter((s) => s.kind === 'citizenship' && s.country === 'US' && acts(s, today)).map((s) => s.country)])];
+  const rules = list(state, 'law').filter((l) => l.kind === 'exchange' && acts(l, today));
+  const rows = []; const blind = [];
+  for (const account of list(state, 'account')) {
+    const service = get(state, account.serviceId);
+    if (!service?.country) { blind.push(account); continue; }
+    const told = service.residencies?.length ? service.residencies : null;
+    for (const to of new Set([...mine, ...(told ?? [])])) {
+      const row = { account, service, to, known: told && told.includes(to), current: mine.includes(to) };
+      const found = to === service.country ? [] : rules.filter((l) => l.country === service.country && l.toCountry === to);
+      if (found.length) rows.push(...found.map((law) => ({ ...row, law, state: law.state })));
+      else rows.push({ ...row, state: to === service.country ? 'home' : 'unknown' });
+    }
+  }
+  return { rows, blind };
+};
+/** Сколько отправлено переводами в счёт лимита за текущий день, месяц или год. used: null — для одной из валют нет курса. */
+export const limitUse = (state, law, today) => {
+  const start = { day: today, month: `${today.slice(0, 7)}-01`, year: `${today.slice(0, 4)}-01-01` }[law.period];
+  const rates = ratesOf(state);
+  let used = 0;
+  for (const t of list(state, 'tx')) {
+    if (t.kind !== 'transfer' || t.date < start || t.date > today) continue;
+    const acc = state.items[t.accountId];
+    if (law.serviceId && acc?.serviceId !== law.serviceId) continue;
+    if (law.routeId && t.routeId !== law.routeId) continue;
+    if (law.country && get(state, acc?.serviceId)?.country !== law.country) continue;
+    const x = acc?.currency ? convert(t.amount, acc.currency, law.currency, rates) : null;
+    if (x === null) return { used: null, pct: null };
+    used += x;
+  }
+  return { used, pct: (used / law.amount) * 100 };
+};
+/** Причины, по которым счёт могут ограничить или деньги окажутся недоступны. Вероятность не оценивается. */
+export const risks = (state, today) => {
+  const set = { docsDays: 60, sharePct: 50, ...get(state, 'settings') };
+  const rates = ratesOf(state);
+  const out = [];
+  const now = residencies(state, today);
+  const accounts = list(state, 'account');
+  for (const p of pending(state, today, addDays(today, 31))) {
+    const from = get(state, p.rule.accountId);
+    const to = p.rule.kind === 'transfer' ? get(state, p.rule.toAccountId) : null;
+    const account = [from, to].find((a) => a?.access === 'blocked');
+    if (account) out.push({ kind: 'blocked', account, rule: p.rule, date: p.date });
+  }
+  for (const law of list(state, 'law').filter((l) => l.kind === 'limit' && acts(l, today))) {
+    const { used, pct } = limitUse(state, law, today);
+    if (pct === null) out.push({ kind: 'norate', law });
+    else if (pct >= 80) out.push({ kind: pct > 100 ? 'over' : 'near', law, used, pct });
+  }
+  const bal = balances(state, today);
+  const worth = (a) => Math.max(0, convert(bal[a.id], a.currency, 'USD', rates) ?? 0);
+  const total = accounts.reduce((s, a) => s + worth(a), 0);
+  for (const service of list(state, 'service')) {
+    const own = accounts.filter((a) => a.serviceId === service.id);
+    if (!own.length) continue;
+    if (service.docsUntil <= addDays(today, set.docsDays)) out.push({ kind: service.docsUntil < today ? 'expired' : 'docs', service, date: service.docsUntil });
+    const told = service.residencies ?? [];
+    const extra = told.filter((c) => !now.includes(c)); const missing = now.filter((c) => !told.includes(c));
+    if (now.length && told.length && (extra.length || missing.length)) out.push({ kind: 'residency', service, extra, missing });
+    const pct = total ? (own.reduce((s, a) => s + worth(a), 0) / total) * 100 : 0;
+    if (own.length < accounts.length && pct > set.sharePct && service.kind !== 'cash' && service.kind !== 'wallet') out.push({ kind: 'share', service, pct });
+  }
+  const year = addDays(today, -365);
+  const bare = list(state, 'tx').filter((t) => t.kind === 'income' && !t.proof && t.date > year && t.date <= today);
+  for (const account of accounts) { const n = bare.filter((t) => t.accountId === account.id).length; if (n) out.push({ kind: 'income', account, n }); }
+  return out;
 };
