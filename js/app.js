@@ -159,7 +159,10 @@ const updateRates = async (force = false) => {
   if (source() !== asked) { ratesTried = 0; return updateRates(force); }
   if (!Object.keys(got).length) return false;
   const old = D.get(app.state, 'rates');
-  app.commit((s) => D.refreshRates(s, got, complete(got, D.ratedCurrencies(s), old?.values) ? app.today : old?.date));
+  const done = complete(got, D.ratedCurrencies(app.state), old?.values);
+  // Неполный ответ с прежними числами не записываем: иначе каждая попытка уходила бы на GitHub
+  if (!done && Object.entries(got).every(([c, v]) => old?.values?.[c]?.manual || old?.values?.[c]?.v === v)) return true;
+  app.commit((s) => D.refreshRates(s, got, done ? app.today : old?.date));
   return true;
 };
 
