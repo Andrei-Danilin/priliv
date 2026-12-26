@@ -39,6 +39,8 @@ export const dayHuman = (s) => {
   if (d === 1) return 'Завтра';
   return `${day(s)}, ${wd.format(utc(s))}`;
 };
+/** Число для поля ввода без округления: комиссия бывает 0,125 %. */
+export const raw = (v) => (v == null ? '' : String(v).replace('.', ','));
 export const plural = (n, one, few, many) => {
   const a = n % 10; const b = n % 100;
   return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many;

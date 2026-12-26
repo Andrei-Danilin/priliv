@@ -1,9 +1,8 @@
 // Доходы и декларации: сроки подачи, чего не хватает для подтверждения, из каких поступлений состоят деньги.
 import * as D from './domain.js';
-import { TYPES, carry } from './schema.js';
+import { TYPES, carry, fresh, filled } from './schema.js';
 import { esc, num, pct, money, day, dayYear, plural, countries, countryName } from './format.js';
 import { sheet, input, select, txForm, uid } from './forms.js';
-import { fresh, filled } from './papers.js';
 import { CHECK } from './catalog.js';
 
 const LAW_FORM = 'name kind country scope currency due source checkedOn checkAgain'.split(' ');

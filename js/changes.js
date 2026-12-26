@@ -5,13 +5,12 @@
 //   { id, base?, remove: true }              удалить
 // base — updatedAt записи, которую видел агент. Если она с тех пор изменилась, правка не применяется.
 import { get, list, put, remove } from './domain.js';
-import { TYPES, problems } from './schema.js';
+import { TYPES, problems, isObj } from './schema.js';
 
 export const FORMAT = 'priliv-changes';
 const MAX = 500;
 const KEEP_LOGS = 50;
 const SINGLE = ['settings', 'rates'];
-const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const empty = (v) => v === undefined || v === null || v === '';
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const fieldsOf = (type) => (typeof type === 'string' && Object.hasOwn(TYPES, type) && !TYPES[type].system ? TYPES[type].fields : null);

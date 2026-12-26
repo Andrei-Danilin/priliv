@@ -210,7 +210,7 @@ export const TYPES = {
 
 const empty = (v) => v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length);
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
-const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+export const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const isDate = (v) => {
   if (typeof v !== 'string' || !/^\d{4}-\d\d-\d\d$/.test(v)) return false;
   const t = Date.parse(`${v}T00:00:00Z`);
@@ -278,3 +278,8 @@ export const carry = (prev, managed, kind = prev?.kind) => {
   const fields = TYPES[prev?.type]?.fields ?? {};
   return Object.fromEntries(Object.entries(prev ?? {}).filter(([k]) => !managed.includes(k) && !(Object.hasOwn(fields, k) && !applies(fields[k], kind))));
 };
+
+/** Запись, собранная формой: первая же ошибка проверки останавливает сохранение. */
+export const fresh = (item) => { const [p] = problems(item); if (p) throw new Error(p.text); return item; };
+/** Только заполненные поля: пустая строка и null в запись не попадают. */
+export const filled = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== '' && v != null));
