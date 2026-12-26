@@ -125,7 +125,9 @@ export const plan = ({ state, today }) => {
   const base = D.get(state, 'settings')?.base ?? 'USD';
   const active = (r) => !r.paused && !(r.end && r.end < today) && !(r.freq === 'once' && r.start < today);
   const orphans = new Set(D.orphanRules(state, today).map((r) => r.id));
-  const total = (kind) => rules.filter((r) => r.kind === kind && active(r)).reduce((s, r) => s + (D.convert(D.monthlyAmount({ ...r, amount: D.amountAt(r, today) }), r.currency, base, rates) ?? 0), 0);
+  const missing = new Set();
+  const inBase = (r) => { const v = D.convert(D.monthlyAmount({ ...r, amount: D.amountAt(r, today) }), r.currency, base, rates); if (v === null) missing.add(rates[r.currency] ? base : r.currency); return v ?? 0; };
+  const total = (kind) => rules.filter((r) => r.kind === kind && active(r)).reduce((s, r) => s + inBase(r), 0);
   const group = (kind, title, hint) => {
     const rs = rules.filter((r) => r.kind === kind).sort((a, b) => active(b) - active(a) || a.start.slice(8).localeCompare(b.start.slice(8)));
     return `<section><h2>${title}</h2>
@@ -139,6 +141,7 @@ export const plan = ({ state, today }) => {
   const i = total('income'); const e = total('expense');
   return `<h1 class="title">План</h1>
     <p class="lead">В среднем за месяц приходит ${about(i, base)}, уходит ${about(e, base)}. ${i >= e ? 'Остаётся' : 'Не хватает'} ${about(Math.abs(i - e), base)}.</p>
+    ${missingNote([...missing])}
     ${group('income', 'Доходы', 'Зарплаты, контракты, проценты: всё, что приходит на счета.')}
     ${group('expense', 'Расходы', 'Аренда, школа, кружки, подписки, еда.')}
     ${group('transfer', 'Переводы', 'Регулярные переводы между своими счетами, чтобы прогноз по каждому счёту был точным.')}`;
