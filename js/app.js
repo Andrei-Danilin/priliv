@@ -2,6 +2,7 @@ import * as D from './domain.js';
 import * as store from './store.js';
 import { deriveVault, seal, open } from './crypto.js';
 import { sync, pull, checkRepo } from './sync.js';
+import { isCurrency } from './schema.js';
 import { fetchRates, ARS_SOURCES } from './rates.js';
 import { esc, field, day } from './format.js';
 import { home, plan, forecastView, chartData, operations } from './views.js';
@@ -138,7 +139,7 @@ const updateRates = async (force = false) => {
   const source = () => D.get(app.state, 'rates')?.arsSource ?? 'cripto';
   if (app.demo || fresh()) return true;
   const asked = source();
-  const got = await fetchRates(asked).catch(() => ({}));
+  const got = await fetchRates(asked, D.ratedCurrencies(app.state)).catch(() => ({}));
   // Пока ждали ответ, синхронизация могла принести свежие курсы или другой источник
   if (fresh()) return true;
   if (source() !== asked) return updateRates(force);
@@ -158,18 +159,24 @@ const settings = () => {
   const st = D.get(app.state, 'settings') ?? {};
   const r = D.get(app.state, 'rates') ?? { values: {}, arsSource: 'cripto' };
   const src = r.arsSource ?? 'cripto';
-  const rate = (c) => input(`${c} за 1 USD`, `rate_${c}`, r.values[c]?.v ? String(Math.round(r.values[c].v * 1e4) / 1e4).replace('.', ',') : '', 'inputmode="decimal" autocomplete="off" placeholder="нет курса"', r.values[c]?.manual ? 'Задан вручную. Очисти поле, чтобы снова брать автоматически.' : '');
+  const rated = D.ratedCurrencies(app.state);
+  const shown = { currencies: D.currencies(app.state).join('\n'), routes: D.routes(app.state).join('\n') };
+  const area = (label, name, value, hint = '', attrs = '') => `<label class="f"><span>${label}</span><textarea name="${name}" rows="6" ${attrs}>${esc(value)}</textarea>${hint ? `<small>${hint}</small>` : ''}</label>`;
+  const rate = (c) => input(`${esc(c)} за 1 USD`, `rate_${esc(c)}`, r.values[c]?.v ? String(Math.round(r.values[c].v * 1e4) / 1e4).replace('.', ',') : '', 'inputmode="decimal" autocomplete="off" placeholder="нет курса"', r.values[c]?.manual ? 'Задан вручную. Очисти поле, чтобы снова брать автоматически.' : '');
   const s = sheet({
     title: 'Настройки',
     body: `<section><h3>Синхронизация</h3>
         ${app.demo ? '<p class="note">В примере выключена.</p>' : app.cfg ? `<p class="note">${esc(app.cfg.owner)}/${esc(app.cfg.repo)}. ${esc(app.sync.text || { ok: 'Всё сохранено.', wait: 'Отправится, когда появится связь.', busy: 'Идёт отправка.' }[app.sync.status] || '')}</p><button type="button" class="btn ghost" data-x="now">Синхронизировать</button><button type="button" class="btn ghost" data-x="github">Изменить подключение</button>` : '<p class="note">Данные только на этом устройстве.</p><button type="button" class="btn ghost" data-x="github">Подключить GitHub</button>'}</section>
       <section><h3>Валюты</h3>
-        ${select('Итоги показывать в', 'base', D.CURRENCIES.map((c) => [c, c]), st.base ?? 'USD')}
-        ${select('Курс песо', 'arsSource', Object.entries(ARS_SOURCES), src)}
-        ${['ARS', 'EUR', 'RUB'].map(rate).join('')}
+        ${select('Итоги показывать в', 'base', D.currencies(app.state).map((c) => [c, c]), st.base ?? 'USD')}
+        ${rated.includes('ARS') ? select('Курс песо', 'arsSource', Object.entries(ARS_SOURCES), src) : ''}
+        ${rated.map(rate).join('')}
         <p class="note">${r.date ? `Обновлены ${day(r.date)}. ` : ''}USDT считается равным доллару${app.demo ? '' : ', пока не задан курс'}.</p>
         ${app.demo ? '' : '<button type="button" class="btn ghost" data-x="rates">Обновить курсы</button>'}</section>
-      <section><h3>Категории</h3><label class="f"><span>По одной в строке</span><textarea name="categories" rows="6">${esc((st.categories ?? D.DEFAULT_CATEGORIES).join('\n'))}</textarea></label></section>
+      <section><h3>Списки</h3><p class="note">По одному в строке.</p>
+        ${area('Валюты', 'currencies', shown.currencies, 'Например USD или BRL. Валюты твоих счетов и плана остаются в списке.', 'autocapitalize="characters" autocorrect="off" spellcheck="false"')}
+        ${area('Способы перевода', 'routes', shown.routes)}
+        ${area('Категории', 'categories', D.categories(app.state).join('\n'))}</section>
       <section><h3>Данные</h3>${app.unsaved ? `<p class="err">${esc(app.unsaved)}</p>` : ''}<div class="stack">
         <button type="button" class="btn ghost" data-x="csv">Операции в CSV</button>
         ${app.demo ? '<button type="button" class="btn" data-x="exit">Выйти из примера</button>' : `<button type="button" class="btn ghost" data-x="backup">Сохранить зашифрованную копию</button>
@@ -178,7 +185,7 @@ const settings = () => {
         <button type="button" class="btn danger" data-x="wipe">Стереть с этого устройства</button>`}</div></section>`,
     onSave: (v) => {
       const edits = {}; // только то, что изменили в форме: остальное могла обновить синхронизация
-      for (const c of ['ARS', 'EUR', 'RUB']) {
+      for (const c of rated) {
         const inputEl = s.form.elements[`rate_${c}`];
         if (inputEl.value === inputEl.defaultValue) continue;
         if (!inputEl.value.trim()) { edits[c] = null; continue; }
@@ -186,10 +193,17 @@ const settings = () => {
         if (!(x > 0)) throw new Error(`Курс ${c}: введи число больше нуля`);
         edits[c] = { v: x, manual: true };
       }
-      const categories = [...new Set(v.categories.split('\n').map((x) => x.trim()).filter(Boolean))];
-      const newSource = v.arsSource !== src;
+      const lines = (s) => [...new Set(s.split('\n').map((x) => x.trim()).filter(Boolean))];
+      const lists = { categories: lines(v.categories) };
+      const typed = lines(v.currencies.toUpperCase());
+      const wrong = typed.find((c) => !isCurrency(c));
+      if (wrong) throw new Error(`Валюта «${wrong}»: нужен код латиницей, например USD`);
+      if (typed.join('\n') !== shown.currencies) lists.currencies = typed.length ? typed : undefined;
+      const names = lines(v.routes);
+      if (names.join('\n') !== shown.routes) lists.routes = names.length ? names : undefined;
+      const newSource = !!v.arsSource && v.arsSource !== src;
       app.commit((x) => {
-        const next = D.put(x, { ...st, id: 'settings', type: 'settings', base: v.base, categories });
+        const next = D.put(x, { ...st, id: 'settings', type: 'settings', base: v.base, ...lists });
         if (!newSource && !Object.keys(edits).length) return next;
         const cur = D.get(next, 'rates') ?? r;
         const values = { ...cur.values };
@@ -197,7 +211,7 @@ const settings = () => {
         return D.put(next, { ...cur, id: 'rates', type: 'rates', values, ...(newSource && { arsSource: v.arsSource }) });
       }, 'Сохранено');
       const values = D.get(app.state, 'rates')?.values ?? {};
-      if (newSource || ['ARS', 'EUR', 'RUB'].some((c) => !values[c])) updateRates(true);
+      if (newSource || D.ratedCurrencies(app.state).some((c) => !values[c])) updateRates(true);
     },
   });
   s.form.addEventListener('click', async (e) => {

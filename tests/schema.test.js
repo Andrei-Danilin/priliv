@@ -1,0 +1,66 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { TYPES, problems, carry } from '../js/schema.js';
+import * as D from '../js/domain.js';
+import { demoState } from '../js/demo.js';
+import { fieldsDoc } from '../tools/build-fields.mjs';
+
+const bad = (item, opts) => problems(item, opts).map((p) => p.field);
+const route = { type: 'route', name: 'SWIFT', fromCurrency: 'USD', toCurrency: 'ARS', feePct: 0 };
+const limit = { type: 'law', kind: 'limit', name: 'Лимит', amount: 100, currency: 'USD', period: 'month' };
+
+test('записи примера соответствуют описанию полей', () => {
+  for (const i of Object.values(demoState('2026-12-26').items)) assert.deepEqual(problems(i), [], i.id);
+});
+test('старые счёт и операция без новых полей верны', () => {
+  assert.deepEqual(bad({ type: 'account', name: 'Счёт', currency: 'USD', opening: -5, locked: false }), []);
+  assert.deepEqual(bad({ type: 'tx', kind: 'income', date: '2026-12-01', accountId: 'a', amount: 1 }), []);
+});
+test('обязательные поля зависят от вида записи', () => {
+  assert.deepEqual(bad({ type: 'status', kind: 'citizenship', country: 'AR' }), []);
+  assert.deepEqual(bad({ type: 'status', kind: 'residency', country: 'AR' }), ['from']);
+  assert.deepEqual(bad({ type: 'service', name: 'Кошелёк', kind: 'wallet' }), []);
+  assert.deepEqual(bad({ type: 'service', name: 'Банк', kind: 'bank' }), ['country']);
+  assert.deepEqual(bad(route), []);
+  assert.deepEqual(bad({ ...route, feeFixed: 10 }), ['feeCurrency']);
+  assert.deepEqual(bad({ type: 'law', kind: 'exchange', name: 'CRS', country: 'AR' }), ['toCountry', 'system', 'state']);
+  assert.deepEqual(bad({ type: 'law', kind: 'declaration', name: 'Годовая', country: 'AR', scope: 'all', due: [{ year: 2026, date: '2027-06-30' }] }), []);
+  assert.deepEqual(bad(limit), ['kind']); assert.deepEqual(bad({ ...limit, country: 'AR' }), []);
+});
+test('неверные значения находятся', () => {
+  assert.deepEqual(bad({ type: 'quote', from: 'USD', to: 'ARS', rate: 0, place: 'Обменник', date: '2026-02-31' }), ['rate', 'date']);
+  assert.deepEqual(bad({ ...route, fromCurrency: 'usd', feePct: '1' }), ['fromCurrency', 'feePct']);
+  assert.deepEqual(bad({ ...route, min: 500, max: 100 }), ['max']);
+  assert.deepEqual(bad({ type: 'service', name: 'X', kind: 'constructor', country: 'AR' }), ['kind']);
+  assert.deepEqual(bad({ type: 'tx', kind: 'expense', date: '2026-12-01', accountId: 'a', amount: 1, category: 'Еда', toAmount: 5 }), ['toAmount']);
+  for (const i of [null, {}, { type: 'toString' }]) assert.deepEqual(bad(i), ['type']);
+});
+test('агент обязан указать источник и дату проверки, человек — нет', () => {
+  assert.deepEqual(bad(route, { by: 'agent' }), ['source', 'checkedOn']);
+  assert.deepEqual(bad({ ...route, source: 'сайт', checkedOn: '2026-12-26' }, { by: 'agent' }), []);
+});
+test('удалённая запись и незнакомое поле — не ошибка', () => {
+  assert.deepEqual(bad({ type: 'route', deleted: true }), []);
+  assert.deepEqual(bad({ ...route, future: 1 }), []);
+});
+test('ссылки ведут на известные виды записей', () => {
+  for (const d of Object.values(TYPES)) for (const f of Object.values(d.fields)) if (f.t === 'ref') assert.ok(TYPES[f.to], f.label);
+});
+test('правка сохраняет поля вне формы, но не поля другого вида операции', () => {
+  const tx = { id: 't', type: 'tx', kind: 'transfer', amount: 5, fee: 2, routeId: 'r', future: 'x' };
+  assert.deepEqual(carry(tx, ['id', 'type', 'kind', 'amount']), { fee: 2, routeId: 'r', future: 'x' });
+  assert.deepEqual(carry(tx, ['id', 'type', 'kind', 'amount'], 'expense'), { future: 'x' });
+  assert.deepEqual(carry(undefined, []), {});
+});
+test('списки: свои вместо начальных, используемая валюта не пропадает', () => {
+  const s = D.put(D.emptyState(), { id: 'a', type: 'account', name: 'Счёт', currency: 'RUB' }, 1);
+  assert.deepEqual(D.currencies(s), D.DEFAULT_CURRENCIES); assert.deepEqual(D.routes(s), D.DEFAULT_ROUTES);
+  const own = D.put(s, { id: 'settings', type: 'settings', base: 'EUR', currencies: ['USD', 'USDT', 'BRL'], routes: ['Мой'] }, 1);
+  assert.deepEqual(D.currencies(own), ['USD', 'USDT', 'BRL', 'EUR', 'RUB']); assert.deepEqual(D.routes(own), ['Мой']);
+  assert.deepEqual(D.ratedCurrencies(own), ['BRL', 'EUR', 'RUB']);
+});
+test('docs/fields.md собран из текущего описания', () => {
+  assert.equal(fs.readFileSync(path.resolve(import.meta.dirname, '../docs/fields.md'), 'utf8'), fieldsDoc(), 'выполни npm run fields');
+});
