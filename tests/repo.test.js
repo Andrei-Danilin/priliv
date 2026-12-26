@@ -1,0 +1,29 @@
+// Правила репозитория, которые легко нарушить незаметно.
+import test from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs'; import path from 'node:path';
+const root = path.resolve(import.meta.dirname, '..');
+const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
+const modules = fs.readdirSync(path.join(root, 'js')).filter((f) => f.endsWith('.js'));
+
+test('sw.js сохраняет для офлайна все файлы из js/ и только их', () => {
+  const names = read('sw.js').match(/\.\.\.\[([^\]]+)\]/)[1].match(/[\w-]+/g).map((n) => `${n}.js`);
+  assert.deepEqual(names.sort(), modules.sort());
+});
+
+test('CSP не ослаблена, список внешних адресов прежний', () => {
+  const csp = read('index.html').match(/Content-Security-Policy" content="([^"]+)"/)[1];
+  const rules = Object.fromEntries(csp.split(';').map((r) => r.trim().split(/\s+/)).map(([k, ...v]) => [k, v.join(' ')]));
+  assert.deepEqual(rules, {
+    'default-src': "'none'", 'script-src': "'self'", 'style-src': "'self'", 'img-src': "'self' data:",
+    'connect-src': "'self' https://api.github.com https://open.er-api.com https://dolarapi.com",
+    'manifest-src': "'self'", 'worker-src': "'self'", 'base-uri': "'none'", 'form-action': "'none'",
+  });
+});
+
+test('нет зависимостей в рантайме', () => {
+  assert.deepEqual(Object.keys(JSON.parse(read('package.json')).dependencies ?? {}), []);
+  for (const f of modules) for (const [, from] of read(`js/${f}`).matchAll(/(?:\bfrom|\bimport)\s*\(?\s*['"]([^'"]+)['"]/g)) assert.match(from, /^\.\//, `${f}: ${from}`);
+});
+
+test('в коде нет var', () => {
+  for (const f of [...modules.map((m) => `js/${m}`), 'sw.js']) assert.doesNotMatch(read(f), /^\s*var\s/m, f);
+});
