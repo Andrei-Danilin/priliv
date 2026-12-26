@@ -1,6 +1,7 @@
 import * as D from './domain.js';
 import { TYPES, carry, webUrl } from './schema.js';
-import { esc, field, tidy, num, pct, about, day, dayYear, plural } from './format.js';
+import { esc, field, tidy, num, pct, fine, about, day, dayYear, plural } from './format.js';
+import { frequent, lastLike, lastWay, transferHints } from './hints.js';
 
 const dlg = () => document.getElementById('sheet');
 export const uid = () => crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
@@ -199,11 +200,17 @@ export const txForm = (app, { tx, kind = 'expense', preset, due, sample } = {}) 
   const cur = (id) => (id === NEW ? newCash?.currency : D.get(state, id)?.currency) ?? '';
   const exchange = exchangeBlock(state, { linked, sample, cur, nameOf: (id) => (id === NEW ? newCash.name : D.get(state, id)?.name ?? 'удалённый счёт') });
   let amountTouched = !due;
+  // Подсказки только для новой записи: у старой всё уже выбрано владельцем
+  const usual = tx || t.ruleId ? [] : ['expense', 'income'].flatMap((k) => frequent(state, k, app.today));
+  const notes = tx ? [] : [...new Set(recent.filter((x) => x.note && !x.docId).map((x) => x.note))].slice(0, 50);
+  const chosen = { category: !!t.category, route: !!t.route, toAmount: !!t.toAmount };
+  let hints = null;
+  const setChip = (form, name, value) => { for (const el of form.querySelectorAll(`[name=${name}]`)) el.checked = el.value === value; };
   // Откуда списана отдельная комиссия: '' — счёт отправки, 'a:id' — другой счёт, 'c:SOL' — счёт неизвестен
   const feeFrom = t.feeAccountId ? `a:${t.feeAccountId}` : t.feeCurrency && t.feeCurrency !== cur(t.accountId) ? `c:${t.feeCurrency}` : '';
   const feeText = t.fee ? String(t.fee).replace('.', ',') : '';
   const feeOpts = [['', 'Со счёта отправки'], ...accounts.map((a) => [`a:${a.id}`, `${a.name}, ${a.currency}`]), ...(t.feeAccountId && !cur(t.feeAccountId) ? [[feeFrom, 'Удалённый счёт']] : []),
-    ...[...new Set([...D.currencies(state), ...(t.feeCurrency ? [t.feeCurrency] : [])])].map((c) => [`c:${c}`, `${c}, счёт не указан`])];
+    ...[...new Set([...D.currencies(state), ...recent.map((x) => x.feeCurrency), t.feeCurrency].filter(Boolean))].map((c) => [`c:${c}`, `${c}, счёт не указан`])];
   /** Поля комиссии для записи; inSent — она же в валюте отправки, null без курса. */
   const readFee = (v) => {
     const fee = v.fee === feeText ? t.fee : v.fee.trim() ? D.parseNum(v.fee) : 0;
@@ -237,12 +244,13 @@ export const txForm = (app, { tx, kind = 'expense', preset, due, sample } = {}) 
     focus: tx || t.amount ? null : '[name=amount]',
     body: `${seg('kind', kinds, t.kind)}
       ${amountBox('amount', field(t.amount), '', 'Сумма')}
+      ${usual.length ? `<fieldset class="f" data-usual><legend>Как раньше</legend><div class="chips">${usual.map((x, i) => `<button type="button" data-like="${i}" data-kind="${x.kind}">${esc(x.note)}</button>`).join('')}</div></fieldset>` : ''}
       ${chips('Счёт', 'accountId', [...accOpts(state), ...withGone(state, tx?.accountId), ...(newCash ? [[NEW, `${newCash.name}, новый счёт`]] : [])], from)}
       <div data-t>${chips('На счёт', 'toAccountId', [...accOpts(state), ...withGone(state, tx?.toAccountId)], to)}
         ${amountBox('toAmount', field(t.toAmount), '', 'Пришло')}
         <p class="note" data-loss></p>
-        ${chips('Как переводил', 'route', [...new Set([...D.routeNames(state), ...(t.route ? [t.route] : [])])].map((r) => [r, r]), t.route ?? (last?.kind === 'transfer' ? last.route : undefined))}
-        <p class="note" data-tariff></p>
+        ${chips('Как переводил', 'route', [...new Set([...D.routeNames(state), ...(t.route ? [t.route] : [])])].map((r) => [r, r]), t.route ?? lastWay(state, from, to) ?? (last?.kind === 'transfer' ? last.route : undefined))}
+        <p class="note" data-tariff></p><div class="chips hints" data-hints></div>
         <details class="more" ${t.fee ? 'open' : ''}><summary>Комиссия отдельно</summary>
           ${input('Сумма комиссии', 'fee', feeText, 'inputmode="decimal" autocomplete="off" placeholder="0"')}${select('Откуда списана', 'feeFrom', feeOpts, feeFrom)}
           <p class="note">Если банк или сеть списали её сверх отправленной суммы.</p></details>
@@ -257,8 +265,18 @@ export const txForm = (app, { tx, kind = 'expense', preset, due, sample } = {}) 
       <div data-e>${chips('Категория', 'category', cats.map((c) => [c, c]), t.category)}</div>
       ${input('Дата', 'date', t.date, 'type="date" required')}
       ${canRepeat ? `<div data-r>${select('Повторять', 'repeat', REPEAT, '')}<p class="note" data-next></p></div>` : ''}
-      ${input('Заметка', 'note', t.note, 'maxlength="120" autocomplete="off"')}`,
+      ${input('Заметка', 'note', t.note, 'maxlength="120" autocomplete="off" list="notes"')}<datalist id="notes">${notes.map((n) => `<option value="${esc(n)}"></option>`).join('')}</datalist>`,
     onInput: (v, form, target) => {
+      if (target?.name in chosen) chosen[target.name] = !!target.value;
+      if (usual.length) {
+        for (const b of form.querySelectorAll('[data-like]')) b.hidden = b.dataset.kind !== v.kind;
+        showIf(form, '[data-usual]', usual.some((x) => x.kind === v.kind));
+      }
+      if (!tx && target?.name === 'note' && v.kind === 'expense' && !chosen.category) setChip(form, 'category', lastLike(state, 'expense', v.note)?.category);
+      if (!tx && !chosen.route && ['accountId', 'toAccountId'].includes(target?.name)) {
+        const way = lastWay(state, v.accountId, v.toAccountId);
+        if (way) { setChip(form, 'route', way); v.route = way; }
+      }
       const via = v.kind === 'expense' && !!v.via;
       showIf(form, '[data-x]', v.kind === 'expense'); showIf(form, '[data-xf]', via);
       const pickAccount = (id) => { for (const el of form.querySelectorAll('[name=accountId]')) el.checked = el.value === id; v.accountId = id; };
@@ -287,11 +305,18 @@ export const txForm = (app, { tx, kind = 'expense', preset, due, sample } = {}) 
       }
       for (const box of form.querySelectorAll('[data-fx]')) { box.hidden = !fxOn(v, box.dataset.fx); box.querySelector('[data-fxname]').textContent = `Курс: сколько ${box.dataset.fx} за 1 ${cur(v.accountId)}`; }
       if (v.kind !== 'transfer') return;
+      hints = transferHints(state, { ...v, amount: D.parseNum(v.amount), date: v.date });
+      // Подставленное число следит за суммой, пока его не поправили руками
+      if (chosen.toAmount === 'hint') v.toAmount = form.elements.toAmount.value = hints.got ? field(tidy(hints.got.value)) : '';
       const { sent, fair, got } = calc(v);
       form.querySelector('[name=toAmount]').placeholder = fair ? field(tidy(fair)) : '0';
-      const tariff = D.matchRoute(state, v.route, v.accountId, v.toAccountId);
-      const cost = tariff && sent > 0 ? D.routeCost(tariff, sent, rates) : null;
-      form.querySelector('[data-tariff]').innerHTML = cost ? `По тарифу ${cost.full ? 'около' : 'не меньше'} ${pct(cost.pct)}, это ${about(cost.lost, cur(v.accountId))}` : '';
+      const { tariff } = hints;
+      form.querySelector('[data-tariff]').innerHTML = tariff ? `По тарифу ${tariff.full ? 'около' : 'не меньше'} ${pct(tariff.pct)}, это ${about(tariff.lost, cur(v.accountId))}`
+        : !tx && hints.got ? `В прошлые разы ${hints.got.pct >= 0 ? `терялось около ${pct(hints.got.pct)}` : `выходило выгоднее курса на ${pct(-hints.got.pct)}`}` : '';
+      form.querySelector('[data-hints]').innerHTML = tx ? '' : [
+        !v.toAmount?.trim() && hints.got && `<button type="button" data-got>Вписать: придёт ${esc(num(hints.got.value))} ${esc(cur(v.toAccountId))}</button>`,
+        ...(v.fee.trim() ? [] : hints.fees.map((x, i) => `<button type="button" data-fee="${i}">Вписать комиссию ${esc(fine(tidy(x.fee)))} ${esc(x.currency)}<small>${x.term ? `Условия счёта${x.term.text ? `: ${esc(x.term.text)}` : ''}` : 'Как в прошлый раз'}</small></button>`)),
+      ].filter(Boolean).join('');
       const { inSent } = readFee(v);
       const out = form.querySelector('[data-loss]');
       if (!(sent > 0)) out.textContent = '';
@@ -363,6 +388,23 @@ export const txForm = (app, { tx, kind = 'expense', preset, due, sample } = {}) 
     },
     onDelete: tx && (() => app.commit((s) => D.removeTx(s, tx.id), 'Удалено')),
     sure: linked ? 'Точно удалить? Обмен тоже удалится' : undefined,
+  });
+  s.form.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-like],[data-got],[data-fee]');
+    if (!b) return;
+    const { form } = s; const el = form.elements;
+    if (b.dataset.like) {
+      const like = usual[b.dataset.like];
+      el.note.value = like.note;
+      if (like.category) { setChip(form, 'category', like.category); chosen.category = true; }
+      if (cur(like.accountId)) setChip(form, 'accountId', like.accountId);
+    } else if (b.dataset.fee) {
+      const x = hints.fees[b.dataset.fee];
+      el.fee.value = String(tidy(x.fee)).replace('.', ',');
+      el.feeFrom.value = x.accountId ? `a:${x.accountId}` : x.currency === cur(form.querySelector('[name=accountId]:checked')?.value) ? '' : `c:${x.currency}`;
+      el.fee.closest('details').open = true;
+    } else chosen.toAmount = 'hint';
+    form.dispatchEvent(new Event('input'));
   });
   const origin = s.form.querySelector('[data-money]');
   if (origin) origin.onclick = () => app.money({ tx });
