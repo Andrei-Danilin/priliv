@@ -1,6 +1,6 @@
 import * as D from './domain.js';
 import { webUrl } from './schema.js';
-import { esc, money, about, num, fine, round, pct, day, dayHuman, dayYear, monthName, plural } from './format.js';
+import { esc, money, about, num, fine, round, pct, day, dayHuman, dayYear, monthName, plural, inBank } from './format.js';
 import { riskAlert } from './visibility.js';
 
 const sign = { income: '+', expense: '−', transfer: '' };
@@ -28,6 +28,16 @@ const topupAlerts = (state, f, soon) => D.list(state, 'account').flatMap((a) => 
     <span>Уйдёт в минус ${day(t.date)}. Запланировать перевод</span>
   </button>`).join('');
 
+const cashNote = (service, name) => (service?.kind === 'cash' && !/^наличные/i.test(name) ? '<small>наличные</small>' : '');
+const accountRow = (a, bal, name, note = '') => `<button class="row" data-act="account" data-id="${esc(a.id)}"><span class="main">${esc(name)}${note}${a.locked ? '<small>трудно вывести</small>' : ''}${ACCESS[a.access] ?? ''}</span><span class="amt ${bal[a.id] < 0 ? 'neg' : ''}">${money(bal[a.id], a.currency)}</span></button>`;
+/** Банк с несколькими валютами — одна группа с общей суммой, остальные счета — строками. */
+const accountRows = (state, { service, accounts }, bal, base) => {
+  if (accounts.length < 2) return accounts.map((a) => `<li>${accountRow(a, bal, a.name, cashNote(service, a.name))}</li>`).join('');
+  const rates = D.ratesOf(state);
+  const sums = accounts.map((a) => D.convert(bal[a.id], a.currency, base, rates));
+  const total = sums.includes(null) ? '<small>нет курса</small>' : about(sums.reduce((x, y) => x + y, 0), base);
+  return `<li class="bank"><button class="row" data-act="bank" data-id="${esc(service.id)}"><span class="main">${esc(service.name)}${cashNote(service, service.name)}</span><span class="amt">${total}</span></button>${accounts.map((a) => accountRow(a, bal, inBank(service, a))).join('')}</li>`;
+};
 const offersNote = (list) => (list.length ? `<button class="alert warn" data-act="offers"><b>Агент предлагает правки: ${list.length}</b><span>Без твоего решения ничего не изменится. Посмотреть</span></button>` : '');
 const filingAlerts = (state, today) => D.declarations(state, today).filter((d) => ['late', 'soon'].includes(d.state)).map((d) => `
   <button class="alert ${d.state === 'late' ? 'bad' : 'warn'}" data-act="filing" data-id="${esc(d.law.id)}" data-year="${d.year}">
@@ -54,7 +64,7 @@ export const home = ({ state, today, months, offers }) => {
     </section>
     <section>
       <h2>Счета</h2>
-      <ul class="rows">${accounts.map((a) => `<li><button class="row" data-act="account" data-id="${a.id}"><span class="main">${esc(a.name)}${a.locked ? '<small>трудно вывести</small>' : ''}${ACCESS[a.access] ?? ''}</span><span class="amt ${bal[a.id] < 0 ? 'neg' : ''}">${money(bal[a.id], a.currency)}</span></button></li>`).join('')}</ul>
+      <ul class="rows">${D.accountGroups(state).map((g) => accountRows(state, g, bal, f.base)).join('')}</ul>
       <button class="btn ghost" data-act="account">Добавить счёт</button>
       <button class="btn ghost" data-act="watch">Обмен данными и риски</button>
     </section>`;
@@ -87,7 +97,7 @@ export const forecastView = ({ state, today, months, focus }) => {
     <div class="seg" role="group" aria-label="Срок прогноза, месяцев">${[2, 3, 4, 5, 6].map((n) => `<button data-act="months" data-n="${n}" aria-pressed="${n === months}">${n} мес</button>`).join('')}</div>
     ${missingNote(f.missing)}${orphanNote(state, today)}
     <p class="lead">Через ${months} ${plural(months, 'месяц', 'месяца', 'месяцев')} будет ${about(f.total.at(-1), f.base)}, это на ${about(Math.abs(net), f.base)} ${net < 0 ? 'меньше' : 'больше'}, чем сейчас.</p>
-    <div class="chips scroll" role="group" aria-label="Что показать на графике"><button data-act="focus" data-id="" aria-pressed="${!acc}">Все счета</button>${accounts.map((a) => `<button data-act="focus" data-id="${a.id}" aria-pressed="${acc?.id === a.id}">${esc(a.name)}</button>`).join('')}</div>
+    <div class="chips scroll" role="group" aria-label="Что показать на графике"><button data-act="focus" data-id="" aria-pressed="${!acc}">Все счета</button>${D.accountGroups(state).flatMap((g) => g.accounts).map((a) => `<button data-act="focus" data-id="${a.id}" aria-pressed="${acc?.id === a.id}">${esc(a.name)}</button>`).join('')}</div>
     <div id="chart" class="chart"></div>
     <section>
       <h2>Сколько завести на счета</h2>

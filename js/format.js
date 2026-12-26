@@ -1,4 +1,4 @@
-import { localToday, diffDays } from './domain.js';
+import { localToday, diffDays, bankAccountName } from './domain.js';
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
@@ -43,6 +43,16 @@ export const plural = (n, one, few, many) => {
   const a = n % 10; const b = n % 100;
   return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many;
 };
+
+// ---------- валюты ----------
+const CRYPTO = ['USDT', 'USDC', 'DAI', 'BTC', 'ETH', 'SOL', 'TON', 'TRX', 'BNB'];
+const curNames = new Intl.DisplayNames('ru', { type: 'currency' });
+/** Название валюты; у криптовалют и незнакомых кодов — сам код. */
+export const currencyName = (c) => { try { const s = curNames.of(c); return s === c ? c : s[0].toUpperCase() + s.slice(1); } catch { return String(c); } };
+/** Как назвать счёт внутри банка: своё название или, если его нет, валюта. */
+export const inBank = (service, a) => ([service.name, bankAccountName(service.name, a.currency)].includes(a.name) ? currencyName(a.currency) : a.name);
+/** Все валюты для выбора: криптовалюты и коды ISO. */
+export const currencyCodes = () => [...CRYPTO, ...(Intl.supportedValuesOf?.('currency') ?? [])];
 
 // ---------- страны ----------
 const CODES = 'AD AE AF AG AI AL AM AO AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GT GU GW GY HK HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW'.split(' ');

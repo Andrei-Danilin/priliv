@@ -10,6 +10,7 @@ import { incomesSheet, lawsSheet, filingSheet, moneySheet } from './incomes.js';
 import { watchSheet } from './visibility.js';
 import { drawChart } from './chart.js';
 import { sheet, input, select, check, txForm, accountForm, ruleForm, confirmDue, dueSheet } from './forms.js';
+import { bankForm } from './banks.js';
 import { papersSheet } from './papers.js';
 import { servicesSheet, tariffsSheet, compareSheet } from './catalog.js';
 import { agentSheet } from './review.js';
@@ -37,6 +38,11 @@ const app = {
   settle(id, result) { app.inbox = settle(app.inbox, id, result); render(); scheduleSync(); },
   saveAi: async (ai) => { app.ai = ai; await saveOwn('ai', ai); },
   papers: (id) => papersSheet(app, id),
+  bank: (o) => bankForm(app, o),
+  /** Переложить наличные: обычный перевод, счета уже выбраны. */
+  move: (a) => txForm(app, { kind: 'transfer', preset: { accountId: a.id, toAccountId: D.cashTargets(app.state, a)[0].id, route: 'Свой счёт' } }),
+  /** Появилась валюта без курса: не ждать завтрашнего обновления. */
+  rates: () => { const { values = {} } = D.get(app.state, 'rates') ?? {}; if (D.ratedCurrencies(app.state).some((c) => !values[c])) updateRates(true); },
   account: (acc) => accountForm(app, acc),
   money: (what) => moneySheet(app, what),
   toast(text) {
@@ -199,7 +205,7 @@ const settings = () => {
         ${select('Итоги показывать в', 'base', D.currencies(app.state).map((c) => [c, c]), st.base ?? 'USD')}
         ${rated.includes('ARS') ? select('Курс песо', 'arsSource', Object.entries(ARS_SOURCES), src) : ''}
         ${rated.map(rate).join('')}
-        <p class="note">${r.date ? `Обновлены ${day(r.date)}. ` : ''}USDT считается равным доллару${app.demo ? '' : ', пока не задан курс'}.</p>
+        <p class="note">${r.date ? `Обновлены ${day(r.date)}. ` : ''}USDT и USDC считаются равными доллару${app.demo ? '' : ', пока не задан курс'}.</p>
         ${app.demo ? '' : '<button type="button" class="btn ghost" data-x="rates">Обновить курсы</button>'}</section>
       <section><h3>Справочники</h3><p class="note">Банки, биржи и кошельки, где открыты счета, цены переводов между ними и декларации.</p>
         <button type="button" class="btn ghost" data-x="services">Сервисы: ${D.list(app.state, 'service').length}</button>
@@ -244,8 +250,7 @@ const settings = () => {
         for (const [c, e] of Object.entries(edits)) if (e) values[c] = e; else delete values[c];
         return D.put(next, { ...cur, id: 'rates', type: 'rates', values, ...(newSource && { arsSource: v.arsSource }) });
       }, 'Сохранено');
-      const values = D.get(app.state, 'rates')?.values ?? {};
-      if (newSource || D.ratedCurrencies(app.state).some((c) => !values[c])) updateRates(true);
+      if (newSource) updateRates(true); else app.rates();
     },
   });
   s.form.addEventListener('click', async (e) => {
@@ -369,6 +374,7 @@ const ACTIONS = {
   settings,
   offers: () => agentSheet(app),
   account: (d) => accountForm(app, D.get(app.state, d.id)),
+  bank: (d) => bankForm(app, { service: D.get(app.state, d.id) }),
   tx: (d) => txForm(app, { tx: D.get(app.state, d.id) }),
   add: () => txForm(app),
   compare: () => compareSheet(app),
