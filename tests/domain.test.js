@@ -116,3 +116,28 @@ test('CSV: запятые, кавычки и формулы экранирова
   const s = build(usd, { id: 't', type: 'tx', kind: 'expense', date: '2026-12-01', accountId: 'u', amount: 5, note: '=1+1, "a"' });
   assert.ok(D.toCsv(s).endsWith(`"'=1+1, ""a"""`));
 });
+test('автообновление курса не отменяет ручной курс с другого устройства', () => {
+  const hour = 3600000;
+  const base = D.put(D.emptyState(), { id: 'rates', type: 'rates', arsSource: 'cripto', values: { ARS: { v: 1700 }, EUR: { v: 0.9 } }, date: '2026-12-25' }, hour);
+  const phone = D.put(base, { ...D.get(base, 'rates'), arsSource: 'blue', values: { ARS: { v: 1500, manual: true }, EUR: { v: 0.9 } } }, 2 * hour);
+  // второе устройство ещё не видело правку и обновило курсы на следующий день
+  const second = D.refreshRates(base, { ARS: 1744, EUR: 0.93 }, '2026-12-26');
+  assert.equal(D.get(second, 'rates').values.ARS.v, 1744); assert.equal(D.get(second, 'rates').date, '2026-12-26');
+  for (const m of [D.merge(phone, second), D.merge(second, phone)]) {
+    assert.deepEqual(D.get(m, 'rates').values.ARS, { v: 1500, manual: true }); assert.equal(D.get(m, 'rates').arsSource, 'blue');
+    const next = D.get(D.refreshRates(m, { ARS: 1744, EUR: 0.93 }, '2026-12-26'), 'rates');
+    assert.deepEqual(next.values, { ARS: { v: 1500, manual: true }, EUR: { v: 0.93 } });
+  }
+  // новое устройство без записи о курсах
+  assert.equal(D.get(D.merge(D.refreshRates(D.emptyState(), { ARS: 1744 }, '2026-12-26'), phone), 'rates').values.ARS.v, 1500);
+});
+test('план с удалённым счётом находится, пока его платежи ещё впереди', () => {
+  const pay = (o) => rule({ kind: 'expense', name: 'Аренда', accountId: 'u', amount: 900, start: '2027-01-10', ...o });
+  const s = build(rates, usd, ars, pay({ id: 'month' }), pay({ id: 'other', accountId: 'a' }), pay({ id: 'paused', paused: true }),
+    pay({ id: 'ended', start: '2026-01-10', end: '2026-12-01', from: '2026-12-26' }), pay({ id: 'budget', freq: 'budget', category: 'Еда' }),
+    pay({ id: 'oldBudget', freq: 'budget', start: '2026-01-01', end: '2026-11-30' }), pay({ id: 'year', interval: 12, start: '2026-12-01' }),
+    pay({ id: 'paid', freq: 'once', start: '2026-12-01' }), { id: 't', type: 'tx', kind: 'expense', date: '2026-12-01', accountId: 'u', amount: 900, ruleId: 'paid', ruleDate: '2026-12-01' },
+    pay({ id: 'in', kind: 'transfer', accountId: 'a', toAccountId: 'u' }));
+  assert.deepEqual(D.orphanRules(s, '2026-12-26'), []);
+  assert.deepEqual(D.orphanRules(D.remove(s, 'u'), '2026-12-26').map((r) => r.id).sort(), ['budget', 'in', 'month', 'year']);
+});

@@ -69,6 +69,17 @@ export const ratesOf = (state) => {
   out.USD = 1;
   return out;
 };
+/**
+ * Автообновление курсов. Метка чуть новее записи, на которой основано, а не «сейчас»:
+ * иначе устройство, ещё не видевшее ручной курс с другого, победило бы его при слиянии.
+ * Случайная добавка разводит метки двух устройств, обновившихся от одной записи.
+ */
+export const refreshRates = (state, got, today) => {
+  const cur = get(state, 'rates') ?? { id: 'rates', type: 'rates', arsSource: 'cripto', values: {} };
+  const values = { ...cur.values };
+  for (const [c, v] of Object.entries(got)) if (!values[c]?.manual) values[c] = { v };
+  return put(state, { ...cur, values, date: today }, (cur.updatedAt ?? 0) + 1 + Math.floor(Math.random() * 1000));
+};
 /** null, если курса нет: лучше показать «нет курса», чем неверную сумму. */
 export const convert = (amount, from, to, rates) => {
   if (from === to) return amount;
@@ -134,16 +145,27 @@ export const reschedule = (prev, next, today) => {
 
 const doneSet = (state) => new Set(list(state, 'tx').filter((t) => t.ruleId).map((t) => `${t.ruleId}|${t.ruleDate}`));
 
+const openDates = (rule, done, to) => {
+  const skips = new Set(rule.skips ?? []);
+  return occurrences(rule, rule.from > rule.start ? rule.from : rule.start, to).filter((d) => !done.has(`${rule.id}|${d}`) && !skips.has(d));
+};
+const hasAccounts = (state, rule) => !!get(state, rule.accountId) && (rule.kind !== 'transfer' || !!get(state, rule.toAccountId));
+
+/** Правила, которые выпали из прогноза только потому, что их счёт удалён. */
+export const orphanRules = (state, today) => {
+  const done = doneSet(state);
+  const ahead = (r) => (r.freq === 'budget' ? !(r.end && r.end < today)
+    : openDates(r, done, addMonths(maxDate(r.start, today), Math.max(12, r.interval || 1))).length > 0);
+  return list(state, 'rule').filter((r) => !r.paused && !hasAccounts(state, r) && ahead(r));
+};
+
 /** Ещё не подтверждённые события плана (кроме бюджетов) с номинальной датой не позже to. */
 export const pending = (state, today, to) => {
   const done = doneSet(state);
   const out = [];
   for (const rule of list(state, 'rule')) {
-    if (rule.freq === 'budget' || rule.paused || !get(state, rule.accountId)) continue;
-    if (rule.kind === 'transfer' && !get(state, rule.toAccountId)) continue;
-    const skips = new Set(rule.skips ?? []);
-    for (const date of occurrences(rule, rule.from > rule.start ? rule.from : rule.start, to)) {
-      if (done.has(`${rule.id}|${date}`) || skips.has(date)) continue;
+    if (rule.freq === 'budget' || rule.paused || !hasAccounts(state, rule)) continue;
+    for (const date of openDates(rule, done, to)) {
       const latest = rule.kind === 'income' ? addDays(date, rule.delay || 0) : date;
       out.push({ rule, date, latest, when: maxDate(latest, today), late: latest < today, amount: amountAt(rule, date) });
     }

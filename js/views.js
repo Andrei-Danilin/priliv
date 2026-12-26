@@ -4,6 +4,13 @@ import { esc, money, about, num, round, pct, day, dayHuman, monthName, plural } 
 const sign = { income: '+', expense: '−', transfer: '' };
 const accName = (state, id) => esc(D.get(state, id)?.name ?? 'удалённый счёт');
 const missingNote = (missing) => (missing.length ? `<button class="alert warn" data-act="settings"><b>Нет курса ${missing.join(', ')}</b><span>Эти суммы не вошли в итоги. Укажи курс в настройках.</span></button>` : '');
+/** Удалённый счёт убирает платежи из прогноза, об этом нельзя молчать. */
+const orphanNote = (state, today) => {
+  const rs = D.orphanRules(state, today);
+  if (!rs.length) return '';
+  if (rs.length === 1) return `<button class="alert warn" data-act="rule" data-id="${rs[0].id}"><b>${esc(rs[0].name)}: счёт удалён</b><span>Эта сумма не вошла в прогноз. Выбери другой счёт.</span></button>`;
+  return `<button class="alert warn" data-go="plan"><b>${rs.length} ${plural(rs.length, 'запись', 'записи', 'записей')} плана без счёта</b><span>Счёт удалён, эти суммы не вошли в прогноз. Открой план и выбери другой счёт.</span></button>`;
+};
 
 export const empty = (title, text, btn = '') => `<div class="empty"><p><b>${title}</b></p><p>${text}</p>${btn}</div>`;
 
@@ -29,7 +36,7 @@ export const home = ({ state, today, months }) => {
       <h1>${about(f.startTotal, f.base)}</h1>
       <p>на всех счетах${locked ? `, свободно доступно ${about(f.startFree, f.base)}` : ''}</p>
     </section>
-    ${missingNote(f.missing)}${topupAlerts(state, f, D.addDays(today, 31))}
+    ${missingNote(f.missing)}${orphanNote(state, today)}${topupAlerts(state, f, D.addDays(today, 31))}
     <section>
       <h2>Ближайшие 30 дней</h2>
       ${next.length ? `<ul class="rows">${next.map((p) => row(state, p, today)).join('')}</ul>` : empty('Ничего не ожидается', 'Добавь в план зарплату, аренду и другие регулярные суммы.', '<button class="btn ghost" data-go="plan">Открыть план</button>')}
@@ -66,7 +73,7 @@ export const forecastView = ({ state, today, months, focus }) => {
   return `
     <h1 class="title">Прогноз</h1>
     <div class="seg" role="group" aria-label="Срок прогноза, месяцев">${[2, 3, 4, 5, 6].map((n) => `<button data-act="months" data-n="${n}" aria-pressed="${n === months}">${n} мес</button>`).join('')}</div>
-    ${missingNote(f.missing)}
+    ${missingNote(f.missing)}${orphanNote(state, today)}
     <p class="lead">Через ${months} ${plural(months, 'месяц', 'месяца', 'месяцев')} будет ${about(f.total.at(-1), f.base)}, это на ${about(Math.abs(net), f.base)} ${net < 0 ? 'меньше' : 'больше'}, чем сейчас.</p>
     <div class="chips scroll" role="group" aria-label="Что показать на графике"><button data-act="focus" data-id="" aria-pressed="${!acc}">Все счета</button>${accounts.map((a) => `<button data-act="focus" data-id="${a.id}" aria-pressed="${acc?.id === a.id}">${esc(a.name)}</button>`).join('')}</div>
     <div id="chart" class="chart"></div>
@@ -107,13 +114,14 @@ export const plan = ({ state, today }) => {
   const rates = D.ratesOf(state);
   const base = D.get(state, 'settings')?.base ?? 'USD';
   const active = (r) => !r.paused && !(r.end && r.end < today) && !(r.freq === 'once' && r.start < today);
+  const orphans = new Set(D.orphanRules(state, today).map((r) => r.id));
   const total = (kind) => rules.filter((r) => r.kind === kind && active(r)).reduce((s, r) => s + (D.convert(D.monthlyAmount({ ...r, amount: D.amountAt(r, today) }), r.currency, base, rates) ?? 0), 0);
   const group = (kind, title, hint) => {
     const rs = rules.filter((r) => r.kind === kind).sort((a, b) => active(b) - active(a) || a.start.slice(8).localeCompare(b.start.slice(8)));
     return `<section><h2>${title}</h2>
       ${rs.length ? `<ul class="rows">${rs.map((r) => {
     const b = r.freq === 'budget' && active(r) ? D.budgetMonth(state, r, D.monthOf(today), today) : null;
-    return `<li><button class="row ${active(r) ? '' : 'off'}" data-act="rule" data-id="${r.id}"><span class="main">${esc(r.name)}<small>${freqText(r)}, ${kind === 'transfer' ? `${accName(state, r.accountId)} → ${accName(state, r.toAccountId)}` : accName(state, r.accountId)}${r.paused ? ', на паузе' : ''}</small>${b ? `<small>потрачено ${num(b.spent)} из ${num(b.planned)} ${esc(r.currency)}</small><progress max="${b.planned}" value="${Math.min(b.spent, b.planned)}" class="${b.spent > b.planned ? 'over' : ''}">${pct(b.spent / b.planned * 100)}</progress>` : ''}</span><span class="amt ${kind}">${sign[kind]}${money(D.amountAt(r, today), r.currency)}</span></button></li>`;
+    return `<li><button class="row ${active(r) ? '' : 'off'}" data-act="rule" data-id="${r.id}"><span class="main">${esc(r.name)}<small>${freqText(r)}, ${kind === 'transfer' ? `${accName(state, r.accountId)} → ${accName(state, r.toAccountId)}` : accName(state, r.accountId)}${r.paused ? ', на паузе' : ''}</small>${orphans.has(r.id) ? '<em>не в прогнозе, выбери счёт</em>' : ''}${b ? `<small>потрачено ${num(b.spent)} из ${num(b.planned)} ${esc(r.currency)}</small><progress max="${b.planned}" value="${Math.min(b.spent, b.planned)}" class="${b.spent > b.planned ? 'over' : ''}">${pct(b.spent / b.planned * 100)}</progress>` : ''}</span><span class="amt ${kind}">${sign[kind]}${money(D.amountAt(r, today), r.currency)}</span></button></li>`;
   }).join('')}</ul>` : `<p class="note">${hint}</p>`}
       <button class="btn ghost" data-act="rule" data-kind="${kind}">Добавить ${{ income: 'доход', expense: 'расход', transfer: 'перевод' }[kind]}</button></section>`;
   };
