@@ -96,7 +96,7 @@ const relink = (item, ids) => {
 };
 
 /** Применяет правки целиком или бросает ошибку. Прежний вид записей остаётся в журнале. */
-export const applyChanges = (state, file, { today, uid, now = Date.now() }) => {
+export const applyChanges = (state, file, { today, uid, from, now = Date.now() }) => {
   const rows = prepare(state, file);
   const wrong = rows.find((r) => r.errors.length);
   if (wrong) throw new Error(wrong.errors[0]);
@@ -109,7 +109,7 @@ export const applyChanges = (state, file, { today, uid, now = Date.now() }) => {
     changes.push({ id, before: r.before, after: r.after ? next.items[id] : null, stamp: next.items[id].updatedAt });
   }
   const str = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
-  const log = { id: uid(), type: 'log', title: str(file.title, 120) || 'Правки агента', date: today, changes, ...(str(file.by, 60) && { by: str(file.by, 60) }) };
+  const log = { id: uid(), type: 'log', title: str(file.title, 120) || 'Правки агента', date: today, changes, ...(str(file.by, 60) && { by: str(file.by, 60) }), ...(from && { from }) };
   next = put(next, log, now);
   return logs(next).slice(KEEP_LOGS).reduce((s, l) => remove(s, l.id, now), next);
 };
