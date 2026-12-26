@@ -2,6 +2,7 @@
 import * as D from './domain.js';
 import { TYPES, problems, carry } from './schema.js';
 import { esc, num, pct, dayYear, plural } from './format.js';
+import { importSheet } from './import.js';
 import { sheet, input, select, seg, showIf, uid } from './forms.js';
 
 const opts = (type, field) => Object.entries(TYPES[type].fields[field].options);
@@ -39,13 +40,15 @@ export const papersSheet = (app, accountId) => {
     body: `<section><h3>Условия</h3>${terms.length ? `<ul class="rows">${terms.map(termRow).join('')}</ul>` : '<p class="note">Внеси комиссии, лимиты и ограничения из тарифов счёта.</p>'}
         <button type="button" class="btn ghost" data-new="term">Добавить условие</button></section>
       <section><h3>Документы</h3>${docs.length ? `<ul class="rows">${docs.map(docRow).join('')}</ul>` : '<p class="note">Запиши, какой документ есть и где он лежит. Сам файл в приложении не хранится.</p>'}
-        <button type="button" class="btn ghost" data-new="doc">Добавить документ</button></section>`,
+        <button type="button" class="btn ghost" data-new="doc">Добавить документ</button>
+        <button type="button" class="btn ghost" data-new="csv">Загрузить выписку CSV</button></section>`,
   });
   s.form.addEventListener('click', (e) => {
     const b = e.target.closest('[data-term],[data-doc],[data-new]');
     if (!b) return;
     const { term, doc, new: add } = b.dataset;
-    if (term || add === 'term') termForm(app, accountId, D.get(app.state, term), docs);
+    if (add === 'csv') importSheet(app, accountId, () => papersSheet(app, accountId));
+    else if (term || add === 'term') termForm(app, accountId, D.get(app.state, term), docs);
     else docForm(app, accountId, D.get(app.state, doc));
   });
 };
@@ -99,6 +102,7 @@ const termForm = (app, accountId, term, docs) => {
 
 const docForm = (app, accountId, doc) => {
   const d = doc ?? { kind: 'terms' };
+  const loaded = doc ? D.statementTxs(app.state, doc.id).length : 0;
   sheet({
     title: doc ? 'Документ' : 'Новый документ', focus: doc ? null : '[name=name]',
     body: `${seg('kind', opts('doc', 'kind'), d.kind)}
@@ -112,7 +116,7 @@ const docForm = (app, accountId, doc) => {
       const next = { ...carry(doc, DOC_FORM), ...(doc ? {} : { accountId }), id: doc?.id ?? uid(), type: 'doc', ...filled({ kind: v.kind, name: v.name.trim(), ...dates, original: v.original.trim() }) };
       return back(app, accountId, (s) => D.put(s, fresh(next)), 'Документ сохранён');
     },
-    onDelete: doc && (() => back(app, accountId, (s) => D.remove(s, doc.id), 'Документ удалён')),
-    sure: 'Точно удалить? Условия из него останутся',
+    onDelete: doc && (() => back(app, accountId, (s) => (loaded ? D.removeStatement(s, doc.id, app.today) : D.remove(s, doc.id)), 'Документ удалён')),
+    sure: loaded ? `Точно удалить? Удалятся и ${loaded} ${plural(loaded, 'операция', 'операции', 'операций')} из выписки` : 'Точно удалить? Условия из него останутся',
   });
 };

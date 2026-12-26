@@ -57,6 +57,7 @@ h2 { font-size: 19px; font-weight: 650; margin-bottom: 8px; }
 .row em { display: block; font-style: normal; font-size: 14px; color: var(--bad); }
 .row em.soft { color: var(--soft); }
 .row.off { opacity: .55; }
+.row.pick { align-items: flex-start; cursor: pointer; } .row.pick input { flex: none; width: 24px; height: 24px; margin: 0; accent-color: var(--main); } .row.pick .main { overflow-wrap: anywhere; }
 .income { color: var(--in); } .income .cur { color: inherit; }
 .neg { color: var(--bad); }
 .due { display: flex; align-items: stretch; }
