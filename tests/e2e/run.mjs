@@ -111,6 +111,10 @@ assert.ok(!fs.readFileSync(bak, 'utf8').includes('Dollaria'));
 await a.click('.gear'); await a.click('[data-x=modules]'); await a.click('#sheet [data-module=ops-csv]');
 { const [csv] = await Promise.all([a.waitForEvent('download'), a.click('#sheet [data-run]')]); assert.equal(csv.suggestedFilename(), 'priliv-2026-12-26.csv'); assert.match(fs.readFileSync(await csv.path(), 'utf8'), /^\ufeffdate,kind,account/); }
 await a.click('[data-close]');
+// модуль «Файл для анализа»: предупреждение рядом с кнопкой, файл
+await a.click('.gear'); await a.click('[data-x=modules]'); await a.click('#sheet [data-module=analysis]'); await a.locator('#sheet [data-run]').waitFor(); assert.match(await a.locator('#sheet [data-notes]').innerText(), /не зашифрован/);
+{ const [txt] = await Promise.all([a.waitForEvent('download'), a.click('#sheet [data-run]')]); assert.equal(txt.suggestedFilename(), 'priliv-analysis-2026-12-26.txt'); assert.match(fs.readFileSync(await txt.path(), 'utf8'), /^# Личные финансы: данные на 2026-12-26[^]*Dollaria/); }
+await a.click('[data-close]');
 const r2 = await mk(); await r2.goto(U); await r2.fill('[name=password]', 'пароль нового телефона'); await r2.fill('[name=again]', 'пароль нового телефона'); await r2.click('#gate [type=submit]'); await r2.locator('text=Начни со счетов').waitFor();
 await r2.click('.gear'); await r2.click('[data-x=restore]'); await r2.setInputFiles('#sheet [name=file]', bak); await r2.fill('#sheet [name=password]', 'мимо'); await r2.click('#sheet [type=submit]'); await r2.locator('#sheet .err:not([hidden])').waitFor();
 await r2.fill('#sheet [name=password]', PW); await save(r2); await r2.locator('main >> text=Dollaria').waitFor();
@@ -649,6 +653,7 @@ for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
   await d.locator('[data-k=income]').click(); await d.click('[data-act=incomes]'); await narrow(d, `40-incomes-${k}`); await d.click('#sheet [data-decl]'); await narrow(d, `41-filing-${k}`); await d.click('#sheet [data-report]'); await d.locator('#sheet [data-run]').first().waitFor(); await narrow(d, `50-report-${k}`); await d.click('[data-close]');
   await d.locator('main [data-act=tx]').last().click(); await d.locator('#sheet [name=note]').scrollIntoViewIfNeeded(); await narrow(d, `42-income-${k}`); await d.click('[data-close]');
   await d.locator('[data-k=transfer]').click(); await d.locator('main [data-act=tx]').last().click(); await d.click('#sheet [data-money]'); await narrow(d, `43-money-${k}`); await d.click('[data-close]');
+  await d.click('.gear'); await d.click('#sheet [data-x=modules]'); await narrow(d, `51-modules-${k}`); await d.click('#sheet [data-module=analysis]'); await d.locator('#sheet [data-run]').waitFor(); await narrow(d, `52-analysis-${k}`); await d.click('[data-close]');
   await d.click('.gear'); await d.click('#sheet [data-x=laws]'); await d.click('#sheet [data-id]'); await narrow(d, `44-law-${k}`); await d.click('[data-close]');
   for (const [i, x, row] of [[34, 'services', 's1'], [36, 'tariffs', 'r1']]) { await d.click('.gear'); await d.click(`#sheet [data-x=${x}]`); await narrow(d, `${i}-${x}-${k}`); await d.click(`#sheet [data-id=${row}]`); await narrow(d, `${i + 1}-${x}-form-${k}`); await d.click('[data-close]'); }
   await d.click('.gear'); await shot(d, `16-settings-${k}`); await d.locator('#sheet [name=routes]').scrollIntoViewIfNeeded(); await shot(d, `17-lists-${k}`); await d.click('[data-close]');
