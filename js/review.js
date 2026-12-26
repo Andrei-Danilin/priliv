@@ -99,7 +99,7 @@ const rivalBox = (r, i, rival, find, picked) => {
   const say = (k) => { const f = TYPES[r.type].fields[k]; return `${f.label}: ${show(rival.item[k], f, find)} → ${show(r.after[k], f, find)}`; };
   const why = rival.why ?? (rival.exact ? 'Такая запись уже есть' : rival.fields.length ? `Расходится. ${rival.fields.map(say).join('. ')}` : 'Похоже на уже внесённое');
   const label = (c) => (rival.row !== undefined && c !== 'both' ? { old: 'Оставить первую', new: 'Оставить эту' }[c] : c === 'close' ? `Прежняя до ${dayYear(D.addDays(r.after.from, -1))}, дальше новая` : PICKS[c]);
-  return `<div class="rival"><p><em>${esc(why)}</em></p><p><b>${rival.row === undefined ? 'Прежняя запись' : 'В этом же файле'}</b> ${esc(nameOf(rival.item))}${detail({ op: 'add', after: rival.item }, find)}${rival.more ? `<small>Похожих записей ещё: ${rival.more}</small>` : ''}</p>
+  return `<div class="rival"><p><em>${esc(why)}</em></p><p><b>${rival.row === undefined ? 'Прежняя запись' : 'В этом же файле'}</b> ${esc(nameOf(rival.item))}${rival.exact ? '' : detail({ op: 'add', after: rival.item }, find)}${rival.more ? `<small>Похожих записей ещё: ${rival.more}</small>` : ''}</p>
     <div class="chips">${choices(r.after, rival).map((c) => `<label><input type="radio" name="pick-${i}" value="${c}" ${(picked ?? (rival.exact ? 'old' : '')) === c ? 'checked' : ''}><span>${esc(label(c))}</span></label>`).join('')}</div></div>`;
 };
 

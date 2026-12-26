@@ -36,7 +36,7 @@ export const readerSheet = (app, accountId, done) => {
   const places = [...D.list(app.state, 'service').map((s) => [`serviceId:${s.id}`, s.name]), ...D.list(app.state, 'account').map((a) => [`accountId:${a.id}`, `Счёт: ${a.name}`])];
   if (!acc && !places.length) { app.toast('Сначала добавь сервис или счёт'); return null; }
   const { form } = sheet({
-    title: acc ? 'PDF или фото' : 'Разобрать документ', save: 'Прочитать',
+    title: acc ? 'PDF или фото' : 'Документ', save: 'Прочитать',
     body: `${acc ? seg('kind', [['terms', 'Тарифы, договор'], ['statement', 'Выписка']], 'terms') : select('О каком сервисе или счёте', 'place', places)}
       ${input('Файл', 'file', '', 'type="file" accept="application/pdf,image/jpeg,image/png,image/webp,.pdf,.jpg,.jpeg,.png"')}
       <label class="f" data-text><span>Или вставь текст</span><textarea name="text" rows="5" placeholder="Условия, письмо поддержки, выжимка из беседы"></textarea></label>
