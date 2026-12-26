@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as D from '../js/domain.js';
 import { problems } from '../js/schema.js';
-import { repeatRule, nextRepeat, repeatFields, readRepeat } from '../js/forms.js';
+import { repeatRule, nextRepeat, repeatFields, readRepeat, duePreset } from '../js/forms.js';
 
 const today = '2026-12-26';
 const base = [{ id: 'u', type: 'account', name: 'Счёт', currency: 'USD', opening: 1000 }];
@@ -49,4 +49,17 @@ test('свой период: правка записи его не меняет'
   assert.deepEqual(repeatFields({ freq: 'month', interval: 24 }), { freq: 'custom', every: 2, unit: 'year' });
   assert.deepEqual(readRepeat({ freq: 'once' }), { freq: 'once', interval: 1 });
   for (const every of ['', '0', '1,5', 'два', '100']) assert.throws(() => readRepeat({ freq: 'custom', every, unit: 'month' }), /от 1 до 99/);
+});
+test('подтверждение перевода: «Пришло» с плановыми потерями, как в прогнозе', () => {
+  const eur = { id: 'e', type: 'account', name: 'Евро', currency: 'EUR', opening: 0 };
+  const rates = { id: 'rates', type: 'rates', values: { EUR: { v: 0.5 } } };
+  const move = { id: 'm', type: 'rule', kind: 'transfer', name: 'Пополнить', amount: 100, currency: 'USD', accountId: 'u', toAccountId: 'e', freq: 'month', interval: 1, start: today };
+  const state = [...base, eur, rates, move].reduce((s, i) => D.put(s, i, 1), D.emptyState());
+  const lossy = duePreset(state, { ...move, loss: 5 }, today, today);
+  assert.equal(lossy.amount, 100); assert.equal(lossy.toAmount, 47.5); assert.equal(lossy.toAccountId, 'e');
+  assert.equal(D.forecast(D.put(state, { ...move, loss: 5 }, 2), today, 0).accounts.e.series[0], 47.5);
+  // Без потерь поле пустое: форма сама считает по курсу и пересчитывает при смене суммы
+  assert.equal(duePreset(state, move, today, today).toAmount, undefined);
+  // Нет курса — сумму не выдумываем
+  assert.equal(duePreset(state, { ...move, currency: 'RUB', loss: 5 }, today, today).amount, undefined);
 });

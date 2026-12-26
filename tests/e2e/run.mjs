@@ -340,6 +340,13 @@ const CASES = {
       await read('a.jpg', 'image/jpeg', 'Выписка'); await go(); await title('Проверь строки'); assert.match(await S(p).innerText(), /не сходятся с остатками выписки на 99,5/); assert.match(await p.locator('#sheet [data-list]').innerText(), /−1\s500 USD[\s\S]*\+1\s500,5 USD/); await shot(p, `36-photo-${k}`);
       await go(); await p.locator('#sheet [data-doc]').nth(1).waitFor(); await p.click('[data-close]');
       const [pdf, jpg] = gemini.asked; assert.equal(gemini.asked.length, 2); assert.equal(pdf.input[0].type, 'document'); assert.equal(jpg.input[0].type, 'image'); assert.ok(!JSON.stringify(gemini.asked).includes('Один')); // кроме файла ничего не уходит
+      // тариф по ссылке: заполняет форму, сохраняет владелец
+      await p.click('.gear'); await p.click('#sheet [data-x=tariffs]'); await p.click('#sheet [data-new]'); await p.fill('#sheet [name=name]', 'Обмен'); await p.fill('#sheet [name=source]', 'сайт банка'); await p.click('#sheet [data-fill]'); await err(/Вставь в «Источник» ссылку/);
+      gemini.answer = { found: true, feePct: 0.125, feeFixed: 2, feeCurrency: 'USD', markupPct: null, min: 10, max: null, daysMin: null, daysMax: null, quote: 'Fee <i>0.125% + 2 USD</i>' };
+      await p.fill('#sheet [name=source]', 'https://example.com/fees'); await p.click('#sheet [data-fill]'); await p.locator('#sheet [data-hint]', { hasText: 'Заполнено' }).waitFor(); assert.match(await p.locator('#sheet [data-hint]').innerText(), /<i>0\.125% \+ 2 USD<\/i>/);
+      assert.deepEqual([await p.inputValue('#sheet [name=feePct]'), await p.inputValue('#sheet [name=feeFixed]'), await p.inputValue('#sheet [name=min]'), await p.inputValue('#sheet [name=markupPct]')], ['0,125', '2', '10', '']);
+      await p.locator('#sheet [data-hint]').scrollIntoViewIfNeeded(); await shot(p, `41-fill-${k}`); await p.click('#sheet [type=submit]'); assert.match(await p.locator('#sheet [data-id]').innerText(), /0,125% \+ 2 USD/); await p.click('[data-close]');
+      assert.deepEqual(gemini.asked.pop().tools, [{ type: 'url_context' }]);
       const leak = await p.evaluate(() => new Promise((ok) => { const r = indexedDB.open('priliv'); r.onsuccess = () => { const q = r.result.transaction('kv').objectStore('kv').get('ai'); q.onsuccess = () => { r.result.close(); ok(JSON.stringify(q.result)); }; }; })); assert.ok(leak && !leak.includes('g-key'));
     }
   },

@@ -336,14 +336,13 @@ export const subscriptions = (state, today) => {
     return { rule, next: rule.paused || (rule.end && rule.end < today) ? null : openDates(rule, done, to)[0] ?? null };
   }).sort((a, b) => (a.next ?? '9').localeCompare(b.next ?? '9') || a.rule.name.localeCompare(b.rule.name));
 };
-/** Сколько действующие подписки стоят в среднем за месяц, в валюте итогов. Валюты без курса — в missing. */
-export const subscriptionCost = (state, today) => {
+/** Сколько записи плана стоят или приносят в среднем за месяц, в валюте итогов. Валюты без курса — в missing. */
+export const monthlyTotal = (state, rules, today) => {
   const base = get(state, 'settings')?.base ?? 'USD';
   const rates = ratesOf(state);
   const missing = new Set();
   let month = 0;
-  for (const { rule, next } of subscriptions(state, today)) {
-    if (!next) continue;
+  for (const rule of rules) {
     const v = convert(monthlyAmount({ ...rule, amount: amountAt(rule, today) }), rule.currency, base, rates);
     if (v === null) missing.add(rates[rule.currency] ? base : rule.currency); else month += v;
   }

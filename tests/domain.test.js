@@ -222,7 +222,7 @@ test('подписки: отдельный список, стоимость в �
   const s = items.reduce((x, i) => D.put(x, i, 1), D.emptyState());
   assert.deepEqual(D.subscriptions(s, now).map((x) => [x.rule.id, x.next]).slice(0, 3), [['год', '2027-01-05'], ['месяц', '2027-01-10'], ['без курса', '2027-02-01']]);
   assert.deepEqual(D.subscriptions(s, now).slice(3).map((x) => x.next), [null, null]);
-  assert.deepEqual(D.subscriptionCost(s, now), { month: 20, base: 'USD', missing: ['BRL'] });
+  assert.deepEqual(D.monthlyTotal(s, D.subscriptions(s, now).filter((x) => x.next).map((x) => x.rule), now), { month: 20, base: 'USD', missing: ['BRL'] });
   // подтверждённое списание уходит, следующим становится другое
   const paid = D.put(s, { id: 't', type: 'tx', kind: 'expense', date: now, accountId: 'u', amount: 120, category: 'Подписки', ruleId: 'год', ruleDate: '2027-01-05' }, 1);
   assert.equal(D.subscriptions(paid, now).find((x) => x.rule.id === 'год').next, '2028-01-05');

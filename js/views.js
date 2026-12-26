@@ -128,7 +128,7 @@ const siteLink = (r) => {
 };
 const subsGroup = (state, today, orphans) => {
   const subs = D.subscriptions(state, today);
-  const { month, base, missing } = D.subscriptionCost(state, today);
+  const { month, base, missing } = D.monthlyTotal(state, subs.filter((s) => s.next).map((s) => s.rule), today);
   return `<section id="subs"><h2>Подписки</h2>
     ${subs.some((s) => s.next) ? `<p class="note">В среднем ${about(month, base)} в месяц, ${about(month * 12, base)} в год.${missing.length ? ` Без ${esc(missing.join(', '))}: нет курса.` : ''}</p>` : ''}
     ${subs.length ? `<ul class="rows">${subs.map(({ rule: r, next }) => `<li class="linked"><button class="row ${next ? '' : 'off'}" data-act="rule" data-id="${r.id}"><span class="main">${esc(r.name)}<small>${freqText(r)}, ${accName(state, r.accountId)}${r.paused ? ', на паузе' : next ? '' : ', закончилась'}</small>${next ? `<small>${next < today ? 'списание' : 'спишется'} ${next.slice(0, 4) === today.slice(0, 4) ? day(next) : dayYear(next)}</small>` : ''}${next && next < today ? '<em>не отмечено</em>' : ''}${orphans.has(r.id) ? '<em>не в прогнозе, выбери счёт</em>' : ''}${r.note ? `<small>${esc(r.note)}</small>` : ''}</span><span class="amt expense">${sign.expense}${money(D.amountAt(r, today), r.currency)}</span></button>${siteLink(r)}</li>`).join('')}</ul>` : '<p class="note">Музыка, облако, связь: сумма, период, счёт и адрес сервиса.</p>'}
@@ -136,11 +136,9 @@ const subsGroup = (state, today, orphans) => {
 };
 export const plan = ({ state, today }) => {
   const rules = D.list(state, 'rule');
-  const rates = D.ratesOf(state);
-  const base = D.get(state, 'settings')?.base ?? 'USD';
   const active = (r) => !r.paused && !(r.end && r.end < today) && !(r.freq === 'once' && r.start < today);
   const orphans = new Set(D.orphanRules(state, today).map((r) => r.id));
-  const total = (kind) => rules.filter((r) => r.kind === kind && active(r)).reduce((s, r) => s + (D.convert(D.monthlyAmount({ ...r, amount: D.amountAt(r, today) }), r.currency, base, rates) ?? 0), 0);
+  const total = (kind) => D.monthlyTotal(state, rules.filter((r) => r.kind === kind && active(r)), today);
   const group = (kind, title, hint) => {
     const rs = rules.filter((r) => r.kind === kind && !D.isSubscription(r)).sort((a, b) => active(b) - active(a) || a.start.slice(8).localeCompare(b.start.slice(8)));
     return `<section><h2>${title}</h2>
@@ -152,9 +150,10 @@ export const plan = ({ state, today }) => {
       <button class="btn ghost" data-act="rule" data-kind="${kind}">Добавить ${{ income: 'доход', expense: 'расход', transfer: 'перевод' }[kind]}</button></section>`;
   };
   if (!D.list(state, 'account').length) return `<h1 class="title">План</h1>${empty('Сначала нужны счета', 'Доходы и расходы привязаны к счёту, на который они приходят.', '<button class="btn" data-act="account">Добавить счёт</button>')}`;
-  const i = total('income'); const e = total('expense');
+  const { month: i, base, missing: noRate } = total('income'); const { month: e, missing: noRate2 } = total('expense');
   return `<h1 class="title">План</h1>
     <p class="lead">В среднем за месяц приходит ${about(i, base)}, уходит ${about(e, base)}. ${i >= e ? 'Остаётся' : 'Не хватает'} ${about(Math.abs(i - e), base)}.</p>
+    ${missingNote([...new Set([...noRate, ...noRate2])])}
     ${group('income', 'Доходы', 'Зарплаты, контракты, проценты: всё, что приходит на счета.')}
     ${group('expense', 'Расходы', 'Аренда, школа, кружки, еда.')}
     ${subsGroup(state, today, orphans)}

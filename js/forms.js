@@ -1,6 +1,6 @@
 import * as D from './domain.js';
 import { TYPES, carry, webUrl } from './schema.js';
-import { esc, field, num, pct, about, day, dayYear, plural } from './format.js';
+import { esc, field, tidy, num, pct, about, day, dayYear, plural } from './format.js';
 
 const dlg = () => document.getElementById('sheet');
 export const uid = () => crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
@@ -169,7 +169,7 @@ export const txForm = (app, { tx, kind = 'expense', preset } = {}) => {
       }
       if (v.kind !== 'transfer') return;
       const { sent, fair, got } = calc(v);
-      form.querySelector('[name=toAmount]').placeholder = fair ? field(fair) : '0';
+      form.querySelector('[name=toAmount]').placeholder = fair ? field(tidy(fair)) : '0';
       const tariff = D.matchRoute(state, v.route, v.accountId, v.toAccountId);
       const cost = tariff && sent > 0 ? D.routeCost(tariff, sent, rates) : null;
       form.querySelector('[data-tariff]').innerHTML = cost ? `По тарифу ${cost.full ? 'около' : 'не меньше'} ${pct(cost.pct)}, это ${about(cost.lost, cur(v.accountId))}` : '';
@@ -206,7 +206,8 @@ export const txForm = (app, { tx, kind = 'expense', preset } = {}) => {
         const { got } = calc(v);
         if (!(got > 0)) throw new Error('Введи, сколько пришло');
         next.toAccountId = v.toAccountId;
-        next.toAmount = Math.round(got * 100) / 100;
+        // Введённое записывается как есть, посчитанное по курсу округляется
+        next.toAmount = v.toAmount.trim() ? Math.round(got * 1e8) / 1e8 : tidy(got);
         if (v.route) next.route = v.route;
         const { inSent, fields, bad } = readFee(v);
         if (bad) throw new Error('Комиссия: введи число больше нуля');
@@ -364,19 +365,28 @@ export const ruleForm = (app, { rule, kind = 'expense', preset } = {}) => {
   });
 };
 
-/** Подтвердить ожидаемое событие: та же форма операции, уже заполненная. */
-export const confirmDue = (app, rule, date) => {
+/**
+ * Операция, которой подтверждается событие плана. У перевода с плановыми потерями «Пришло» уже с их учётом,
+ * как в прогнозе: иначе галочка зачислила бы больше, чем обещал прогноз.
+ */
+export const duePreset = (state, rule, date, today) => {
   const amount = D.amountAt(rule, date);
-  const rates = D.ratesOf(app.state);
-  const acc = D.get(app.state, rule.accountId);
-  const inAcc = D.convert(amount, rule.currency, acc.currency, rates);
-  const preset = { kind: rule.kind, date: app.today, accountId: acc.id, amount: inAcc === null ? undefined : Math.round(inAcc * 100) / 100, note: rule.name, category: rule.category, ruleId: rule.id, ruleDate: date };
+  const rates = D.ratesOf(state);
+  const sum = (id) => { const x = D.convert(amount, rule.currency, D.get(state, id)?.currency, rates); return x === null ? undefined : x; };
+  const preset = { kind: rule.kind, date: today, accountId: rule.accountId, amount: sum(rule.accountId), note: rule.name, category: rule.category, ruleId: rule.id, ruleDate: date };
+  if (preset.amount !== undefined) preset.amount = tidy(preset.amount);
   // Происхождение и декларации — как в прошлый раз, документ у каждого поступления свой
-  const past = rule.kind === 'income' && D.list(app.state, 'tx').filter((t) => t.ruleId === rule.id).sort((a, b) => (a.date < b.date ? 1 : -1))[0];
+  const past = rule.kind === 'income' && D.list(state, 'tx').filter((t) => t.ruleId === rule.id).sort((a, b) => (a.date < b.date ? 1 : -1))[0];
   if (past) Object.assign(preset, { origin: past.origin, declarationIds: past.declarationIds });
-  if (rule.kind === 'transfer') preset.toAccountId = rule.toAccountId;
-  txForm(app, { kind: rule.kind, preset });
+  if (rule.kind === 'transfer') {
+    preset.toAccountId = rule.toAccountId;
+    const got = sum(rule.toAccountId);
+    if (rule.loss > 0 && got !== undefined) preset.toAmount = tidy(got * (1 - rule.loss / 100));
+  }
+  return preset;
 };
+/** Подтвердить ожидаемое событие: та же форма операции, уже заполненная. */
+export const confirmDue = (app, rule, date) => txForm(app, { kind: rule.kind, preset: duePreset(app.state, rule, date, app.today) });
 export const dueSheet = (app, rule, date) => {
   const verb = { income: 'Пришло', expense: 'Оплачено', transfer: 'Переведено' }[rule.kind];
   const s = sheet({ title: `${rule.name}, ${day(date)}`, body: `<div class="stack"><button type="button" class="btn" data-x="ok">${verb}</button><button type="button" class="btn ghost" data-x="skip">Пропустить этот раз</button><button type="button" class="btn ghost" data-x="edit">Изменить в плане</button>${webUrl(rule.url) ? `<a class="btn ghost" href="${esc(webUrl(rule.url))}" target="_blank" rel="noopener noreferrer">Открыть сайт сервиса</a>` : ''}</div>` });
