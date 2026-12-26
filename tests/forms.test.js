@@ -1,0 +1,42 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as D from '../js/domain.js';
+import { problems } from '../js/schema.js';
+import { repeatRule, nextRepeat } from '../js/forms.js';
+
+const today = '2026-12-26';
+const base = [{ id: 'u', type: 'account', name: 'Счёт', currency: 'USD', opening: 1000 }];
+const setup = (tx, freq) => {
+  const rule = repeatRule(tx, freq, 'USD', today, 'r');
+  return { rule, state: [...base, { ...tx, ruleId: rule.id, ruleDate: tx.date }, rule].reduce((s, i) => D.put(s, i, 1), D.emptyState()) };
+};
+const pay = (o) => ({ id: 't', type: 'tx', kind: 'expense', date: today, accountId: 'u', amount: 100, category: 'Дом', ...o });
+const dates = (state, to) => D.pending(state, today, to).map((p) => p.date);
+
+test('повтор: записанная операция не считается второй раз', () => {
+  const { rule, state } = setup(pay({ note: 'Аренда' }), 'month1');
+  assert.deepEqual(problems(rule), []);
+  assert.equal(rule.name, 'Аренда'); assert.equal(rule.category, 'Дом');
+  assert.deepEqual(dates(state, '2027-02-28'), ['2027-01-26', '2027-02-26']);
+  const f = D.forecast(state, today, 2);
+  assert.equal(f.accounts.u.series.at(-1), 700);
+});
+test('повтор: операция с будущей датой тоже считается один раз', () => {
+  const { state } = setup(pay({ date: '2027-01-05' }), 'month1');
+  assert.equal(D.forecast(state, today, 1).accounts.u.series.at(-1), 900);
+});
+test('повтор: у операции из прошлого нет опоздавших событий, 31-е число сохраняется', () => {
+  const { rule, state } = setup(pay({ date: '2026-08-31' }), 'month1');
+  assert.deepEqual(dates(state, '2027-03-31'), ['2026-12-31', '2027-01-31', '2027-02-28', '2027-03-31']);
+  assert.equal(nextRepeat(rule, today), '2026-12-31');
+});
+test('повтор: ближайшая дата и название без заметки', () => {
+  const income = { id: 't', type: 'tx', kind: 'income', date: today, accountId: 'u', amount: 100 };
+  const next = (tx, freq) => nextRepeat(repeatRule(tx, freq, 'USD', today, 'r'), today);
+  assert.equal(next(income, 'week2'), '2027-01-09'); assert.equal(next(income, 'month12'), '2027-12-26');
+  assert.equal(next({ ...income, date: '2026-12-19' }, 'week1'), today);
+  assert.equal(next({ ...income, date: '2027-01-05' }, 'month1'), '2027-02-05');
+  const rule = repeatRule(income, 'week2', 'USD', today, 'r');
+  assert.equal(rule.name, 'Доход'); assert.deepEqual(problems(rule), []);
+  assert.equal(repeatRule(pay(), 'month1', 'USD', today, 'r').name, 'Дом');
+});
