@@ -294,6 +294,37 @@ const CASES = {
     // декларация удалена, доход остался
     await p.click('.gear'); await p.click('#sheet [data-x=laws]'); await p.click('#sheet [data-id]'); await p.click('#sheet [data-del]'); assert.match(await p.locator('#sheet [data-del]').innerText(), /у доходов: 1/); await p.click('#sheet [data-del]'); assert.equal(await p.locator('#sheet [data-id]').count(), 0);
   },
+  'напоминания: свои, декларация каждый месяц, налог, календарь': async () => {
+    const p = await fresh(); await acc(p, 'Один', '1000');
+    const bell = async () => { await p.click('.bell'); await p.locator('h1', { hasText: 'Напоминания' }).waitFor(); }; const badge = () => p.locator('.bell b').innerText();
+    await bell(); assert.match(await main(p), /Сроков нет/); assert.ok(!(await p.locator('.bell b').isVisible()));
+    // своё: разовое и повторяющееся
+    const own = async (name, date, freq) => { await p.click('main .btn[data-act=remind]'); await p.fill('#sheet [name=name]', name); await p.fill('#sheet [name=start]', date); if (freq) await p.selectOption('#sheet [name=freq]', freq); await save(p); };
+    await p.click('main .btn[data-act=remind]'); await p.click('#sheet [type=submit]'); assert.match(await p.locator('#sheet .err').innerText(), /Название/); await p.click('[data-close]');
+    await own('Документ <b>', '2026-12-30'); await own('Анкета', '2026-11-20', 'month1'); assert.equal(await badge(), '2');
+    assert.match(await main(p), /Просрочено[\s\S]*20 дек[\s\S]*Анкета[\s\S]*срок прошёл[\s\S]*Ближайшие 30 дней[\s\S]*Документ <b>/);
+    await p.click('nav [data-go=home]'); assert.match(await p.locator('.alert.bad').innerText(), /Анкета: 20 дек/); await p.locator('.alert.warn', { hasText: 'Документ <b>' }).click(); await p.click('#sheet [data-mark]'); await S(p).waitFor({ state: 'hidden' }); assert.equal(await p.locator('.alert.warn').count(), 0);
+    await bell(); await p.locator('main .tick-btn').first().click(); assert.match(await p.locator('#toast').innerText(), /следующий раз 20 янв 2027/); assert.doesNotMatch(await main(p), /Просрочено/); assert.ok(!(await p.locator('.bell b').isVisible()));
+    await p.click('main summary'); await p.locator('main details [data-act=remind]').click(); await p.click('#sheet [data-mark]'); await S(p).waitFor({ state: 'hidden' }); assert.equal(await badge(), '1');
+    // правка заметки не сбивает дату повторяющегося
+    await p.locator('main .due', { hasText: 'Анкета' }).locator('.row').click(); assert.equal(await p.inputValue('#sheet [name=start]'), '2027-01-20'); await p.fill('#sheet [name=note]', 'через сайт'); await save(p); assert.match(await p.locator('main .due', { hasText: 'Анкета' }).innerText(), /20 янв[\s\S]*20 числа, через сайт/);
+    // декларация каждый месяц с налогом
+    await p.click('main [data-act=laws]'); await p.click('#sheet [data-new]'); await p.fill('#sheet [name=name]', 'Сбор'); await p.selectOption('#sheet [name=country]', 'BR'); await p.selectOption('#sheet [name=every]', 'month'); assert.ok(!(await p.locator('#sheet [name=date0]').isVisible()));
+    await p.click('#sheet [type=submit]'); assert.match(await p.locator('#sheet .err').innerText(), /срок подачи/); await p.fill('#sheet [name=start]', '2026-12-28'); assert.match(await p.locator('#sheet [data-first]').innerText(), /за ноябрь 2026, подать до 28 дек/);
+    await p.locator('#sheet .check', { hasText: 'нужно платить' }).click(); await p.fill('#sheet [name=payAfter]', '2'); await shot(p, '51-law-month'); await p.click('#sheet [type=submit]'); await p.locator('#sheet [data-id]', { hasText: 'каждый месяц' }).waitFor();
+    await p.click('#sheet [data-id]'); assert.equal(await p.inputValue('#sheet [name=start]'), '2026-12-28'); assert.equal(await p.inputValue('#sheet [name=payAfter]'), '2'); await p.click('[data-close]');
+    await p.locator('main [data-k=law]').click(); assert.equal(await p.locator('main .due').count(), 2); assert.match(await main(p), /подать за ноябрь 2026[\s\S]*30 дек[\s\S]*налог за ноябрь 2026, сумма не указана/);
+    // подали, сумма известна: платёж уходит в план и прогноз
+    await p.locator('main .due').first().locator('.row').click(); await p.fill('#sheet [name=taxAmount]', '120'); await shot(p, '52-filing-tax'); await p.click('#sheet [type=submit]'); await S(p).waitFor({ state: 'hidden' });
+    assert.doesNotMatch(await main(p), /за ноябрь/); await p.locator('main [data-k=rule]').click(); assert.match(await main(p), /30 дек[\s\S]*Налог: Сбор за ноябрь 2026[\s\S]*120 USD[\s\S]*счёт при оплате/);
+    // «Оплачено» открывает готовый расход, остаток уменьшается
+    await p.click('main .tick-btn'); await pick(p, 'accountId', 'Один'); await save(p); assert.match(await main(p), /Сроков нет/); await p.click('nav [data-go=home]'); assert.match(await p.locator('main [data-act=account]', { hasText: 'Один' }).innerText(), /880 USD/);
+    await p.click('nav [data-go=ops]'); await p.locator('[data-k=income]').click(); await p.click('main [data-act=incomes]'); assert.match(await p.locator('#sheet [data-decl]', { hasText: 'ноябрь' }).innerText(), /подана 26 дек 2026[\s\S]*налог оплачен/);
+    await p.locator('#sheet [data-decl]', { hasText: 'ноябрь' }).click(); assert.match(await S(p).innerText(), /Оплачен 26 дек 2026: 120 USD/); await p.click('[data-close]');
+    // файл для календаря
+    await bell(); await p.locator('main [data-k=""]').click(); await p.click('main [data-act=calendar]'); const [f] = await Promise.all([p.waitForEvent('download'), p.click('#sheet [data-run]')]); assert.equal(f.suggestedFilename(), 'priliv-2026-12-26.ics'); assert.match(fs.readFileSync(await f.path(), 'utf8'), /BEGIN:VCALENDAR[\s\S]*Документ <b>[\s\S]*END:VCALENDAR/); await p.click('[data-close]');
+    await p.locator('main .due', { hasText: 'Анкета' }).locator('.row').click(); await p.click('#sheet [data-del]'); await p.click('#sheet [data-del]'); await S(p).waitFor({ state: 'hidden' }); assert.doesNotMatch(await main(p), /Анкета/);
+  },
   'обмен данными, анкета сервиса, лимиты и риски': async () => {
     const p = await fresh(); await acc(p, 'Один', '1000'); await acc(p, 'Два', '10');
     const body = () => S(p).innerText(); const watch = async () => { await p.click('main [data-act=watch]'); }; const submit = () => p.click('#sheet [type=submit]');
@@ -645,6 +676,8 @@ for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
   await d.click('nav [data-go=home]'); await d.locator('main [data-act=account]', { hasText: 'Аргентине' }).click(); await shot(d, `18-account-${k}`); await d.click('#sheet [data-papers]'); await shot(d, `19-papers-${k}`); await d.setViewportSize({ width: 320, height: 700 }); assert.ok(await d.evaluate(() => { const b = document.querySelector('#sheet .body'); return b.scrollWidth <= b.clientWidth; }), 'условия@320'); await d.setViewportSize({ width: 390, height: 844 }); await d.click('[data-close]');
   await d.click('main [data-act=watch]'); await narrow(d, `45-watch-${k}`); await d.locator('#sheet [data-list=status]').scrollIntoViewIfNeeded(); await narrow(d, `46-watch-end-${k}`); await d.click('#sheet [data-see]'); await narrow(d, `47-exchange-${k}`); await d.click('[data-close]');
   await d.click('main [data-act=watch]'); await d.click('#sheet [data-list=limit]'); await narrow(d, `48-limits-${k}`); await d.click('#sheet [data-id]'); await narrow(d, `49-limit-${k}`); await d.click('[data-close]');
+  await d.click('.bell'); await shot(d, `53-reminders-${k}`, true); await d.click('main .btn[data-act=remind]'); await narrow(d, `54-reminder-${k}`); await d.click('[data-close]');
+  await d.click('main [data-act=filing]'); await narrow(d, `55-tax-${k}`); await d.click('[data-close]'); await d.click('main [data-act=calendar]'); await d.locator('#sheet [data-run]').waitFor(); await narrow(d, `56-calendar-${k}`); await d.click('[data-close]');
   await d.click('nav [data-go=plan]'); await shot(d, `13-plan-${k}`, true);
   await d.click('nav [data-go=ops]'); await d.locator('[data-k=transfer]').click(); await shot(d, `14-ops-${k}`);
   await d.click('[data-act=compare]'); await d.selectOption('#sheet [name=from]', { label: 'Счёт в США, USD' }); await d.selectOption('#sheet [name=to]', { label: 'Банк в Аргентине, ARS' }); await d.fill('#sheet [name=amount]', '1000'); await narrow(d, `32-compare-${k}`); await d.click('[data-close]');
@@ -657,6 +690,6 @@ for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
   await d.click('.gear'); await d.click('#sheet [data-x=laws]'); await d.click('#sheet [data-id]'); await narrow(d, `44-law-${k}`); await d.click('[data-close]');
   for (const [i, x, row] of [[34, 'services', 's1'], [36, 'tariffs', 'r1']]) { await d.click('.gear'); await d.click(`#sheet [data-x=${x}]`); await narrow(d, `${i}-${x}-${k}`); await d.click(`#sheet [data-id=${row}]`); await narrow(d, `${i + 1}-${x}-form-${k}`); await d.click('[data-close]'); }
   await d.click('.gear'); await shot(d, `16-settings-${k}`); await d.locator('#sheet [name=routes]').scrollIntoViewIfNeeded(); await shot(d, `17-lists-${k}`); await d.click('[data-close]');
-  for (const w of [320, 390]) { await d.setViewportSize({ width: w, height: 700 }); for (const t of ['home', 'forecast', 'plan', 'ops']) { await d.click(`nav [data-go=${t}]`); const over = await d.evaluate(() => document.documentElement.scrollWidth - innerWidth); assert.ok(over <= 0, `${t}@${w}: ${over}`); } }
+  for (const w of [320, 390]) { await d.setViewportSize({ width: w, height: 700 }); for (const t of ['home', 'forecast', 'plan', 'ops', 'reminders']) { await d.click(`:is(nav, .top) [data-go=${t}]`); const over = await d.evaluate(() => document.documentElement.scrollWidth - innerWidth); assert.ok(over <= 0, `${t}@${w}: ${over}`); } }
 }
 console.log('errors:', errors); console.log('E2E OK'); await browser.close(); srv.close(); process.exit(errors.length ? 1 : 0);

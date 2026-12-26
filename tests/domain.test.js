@@ -242,6 +242,73 @@ test('декларации: срок, подача и суммы дохода з
   const at = (today) => D.declarations(build(usd, law()), today).map((d) => d.state);
   assert.deepEqual(at('2026-06-16'), ['late', 'later']); assert.deepEqual(at('2026-06-15'), ['soon', 'later']); assert.deepEqual(at('2026-05-16'), ['soon', 'later']); assert.deepEqual(at('2026-05-15'), ['later', 'later']);
 });
+const monthly = (o) => law({ due: [], every: 'month', start: '2026-11-20', ...o });
+const periods = (s, today, to) => D.declarations(s, today, to).map((d) => [d.year, d.month, d.date, d.state]);
+test('декларация каждый месяц и квартал: период считается от срока', () => {
+  assert.deepEqual(periods(build(monthly()), '2026-12-15'), [[2026, 10, '2026-11-20', 'late'], [2026, 11, '2026-12-20', 'soon']]);
+  assert.deepEqual(periods(build(monthly({ lag: 0 })), '2026-12-01', '2027-01-31'), [[2026, 11, '2026-11-20', 'late'], [2026, 12, '2026-12-20', 'later'], [2027, 1, '2027-01-20', 'later']]);
+  assert.deepEqual(periods(build(monthly({ every: 'quarter', start: '2027-01-31' })), '2026-12-26', '2027-12-31'), [[2026, 10, '2027-01-31', 'later'], [2027, 1, '2027-04-30', 'later'], [2027, 4, '2027-07-31', 'later'], [2027, 7, '2027-10-31', 'later']]);
+  assert.deepEqual(periods(build(monthly({ start: '2028-01-20' })), '2026-12-26'), [[2027, 12, '2028-01-20', 'later']]); // первый срок далеко, но виден
+  assert.deepEqual(periods(build(monthly({ to: '2026-11-30' })), '2026-12-26', '2027-12-31').map((x) => x[1]), [10, 11]);
+});
+test('декларация за месяц: своя подача и доходы только этого месяца', () => {
+  const filed = { id: 'f', type: 'filing', lawId: 'l1', year: 2026, month: 10, date: '2026-11-18', due: '2026-11-20' };
+  const s = build(usd, monthly(), filed, inc('i1', '2026-10-31', 5, { declarationIds: ['l1'] }), inc('i2', '2026-11-01', 7, { declarationIds: ['l1'] }));
+  const [oct, nov] = D.declarations(s, '2026-12-15');
+  assert.deepEqual([oct.state, oct.sums, nov.state, nov.sums], ['filed', { USD: 5 }, 'soon', { USD: 7 }]);
+  // расписание сменили: поданное не пропадает
+  assert.deepEqual(periods(D.put(s, monthly({ start: '2026-12-22' }), 5), '2026-12-15'), [[2026, 10, '2026-11-20', 'filed'], [2026, 11, '2026-12-22', 'soon']]);
+  const q = D.declarations(build(usd, monthly({ every: 'quarter', start: '2027-01-20' }), inc('i1', '2026-10-01', 1, { declarationIds: ['l1'] }), inc('i2', '2026-12-31', 1, { declarationIds: ['l1'] }), inc('i3', '2026-09-30', 1, { declarationIds: ['l1'] })), '2026-12-26');
+  assert.equal(q[0].n, 2);
+});
+test('налог у декларации: неизвестен, в плане, оплачен, платить нечего', () => {
+  const tax = (...x) => { const t = D.declarations(build(usd, law({ due: [{ year: 2026, date: '2027-01-15' }], ...x[0] }), ...x.slice(1)), '2026-12-26')[0].tax; return t && [t.state, t.date]; };
+  const id = D.taxRuleId('l1', 2026);
+  const plan = rule({ id, kind: 'expense', name: 'Налог', amount: 90, freq: 'once', start: '2027-01-18' });
+  const paid = { id: 't', type: 'tx', kind: 'expense', date: '2027-01-02', accountId: 'u', amount: 90, category: 'Налоги', ruleId: id, ruleDate: '2027-01-18' };
+  assert.equal(tax({}), null);
+  assert.deepEqual(tax({ pay: true, payAfter: 1 }), ['open', '2027-01-16']);
+  assert.deepEqual(tax({ pay: true }, plan), ['planned', '2027-01-18']);
+  assert.deepEqual(tax({ pay: true }, { ...plan, skips: ['2027-01-18'] }), ['none', '2027-01-18']);
+  assert.deepEqual(tax({ pay: true }, plan, paid), ['paid', '2027-01-18']);
+  // дату сдвинули после оплаты: прогноз снова ждёт платёж, и декларация говорит то же
+  assert.deepEqual(tax({ pay: true }, { ...plan, start: '2027-01-25' }, paid), ['planned', '2027-01-25']);
+  assert.deepEqual(tax({ pay: true }, { ...plan, paused: true }), ['paused', '2027-01-18']);
+  assert.deepEqual(D.deadlines(build(usd, law({ due: [{ year: 2026, date: '2027-01-15' }], pay: true }), { ...plan, paused: true }), '2026-12-26', '2027-02-01').map((x) => x.kind), ['filing', 'tax']);
+  assert.equal(tax({ pay: true }, paid)[0], 'paid'); // запись плана удалили, оплата осталась
+  assert.equal(tax({ pay: true }, { id: 'f', type: 'filing', lawId: 'l1', year: 2026, date: '2026-12-20', noTax: true })[0], 'none');
+  assert.notEqual(D.taxRuleId('l1', 2026, 1), D.taxRuleId('l1', 2026, 11));
+});
+const remind = (o) => ({ id: 'n1', type: 'reminder', name: 'Продлить', start: '2027-01-02', freq: 'once', ...o });
+const lines = (xs) => xs.map((x) => [x.kind, x.date, x.state]);
+test('свои напоминания: пропущенные собираются в одно, отметка закрывает и прошлые', () => {
+  const at = (o, to = '2027-01-31') => lines(D.deadlines(build(remind(o)), '2026-12-26', to)).map((x) => x.slice(1));
+  assert.deepEqual(at({}), [['2027-01-02', 'soon']]); assert.deepEqual(at({ before: 3 }), [['2027-01-02', 'later']]); assert.deepEqual(at({ doneTo: '2027-01-02' }), []);
+  assert.deepEqual(at({ freq: 'month', start: '2026-09-10' }), [['2026-12-10', 'late'], ['2027-01-10', 'later']]);
+  assert.deepEqual(at({ freq: 'month', start: '2026-09-10', doneTo: '2026-12-10' }), [['2027-01-10', 'later']]);
+  // отметили заранее: следующий раз раз в два года всё равно виден
+  assert.equal(D.nextOwn(remind({ freq: 'month', interval: 24, doneTo: '2027-01-02' }), '2026-12-26'), '2029-01-02');
+  assert.equal(D.nextOwn(remind({ start: '2030-05-05' }), '2026-12-26'), '2030-05-05'); assert.equal(D.nextOwn(remind({ doneTo: '2027-01-02' }), '2026-12-26'), undefined);
+  assert.deepEqual(D.doneReminders(build(remind({ doneTo: '2027-01-02' }), remind({ id: 'n2', freq: 'month', doneTo: '2027-01-02' }))).map((r) => r.id), ['n1']);
+});
+test('правка напоминания: заметка не сбивает расписание, новая дата начинает его заново', () => {
+  const prev = remind({ freq: 'month', start: '2026-10-31', doneTo: '2027-01-31' });
+  const form = (o) => D.remindAgain(prev, { ...prev, start: '2027-02-28', ...o }, '2027-02-28');
+  assert.deepEqual(form({ note: 'x' }), { ...prev, note: 'x' });
+  assert.deepEqual([form({ start: '2027-01-15' }).start, form({ start: '2027-01-15' }).doneTo], ['2027-01-15', undefined]);
+  assert.deepEqual([form({ interval: 2 }).start, form({ interval: 2 }).doneTo], ['2027-02-28', undefined]);
+});
+test('напоминания собирают расходы плана, декларации, налоги и свои', () => {
+  const s = build(usd, rule({ id: 'e', kind: 'expense', name: 'Аренда', accountId: 'u', amount: 1, start: '2026-12-20' }), rule({ id: 'y', kind: 'expense', name: 'Домен', accountId: 'u', amount: 1, interval: 12, start: '2027-06-01' }),
+    rule({ id: 'i', kind: 'income', name: 'Зарплата', accountId: 'u', amount: 1, start: '2026-12-20' }), rule({ id: 'b', kind: 'expense', name: 'Еда', category: 'Еда', accountId: 'u', amount: 1, freq: 'budget', start: '2026-12-01' }),
+    monthly({ pay: true, start: '2026-12-30' }), remind());
+  const all = D.reminders(s, '2026-12-26');
+  assert.deepEqual(lines(all), [['rule', '2026-12-20', 'late'], ['filing', '2026-12-30', 'soon'], ['tax', '2026-12-30', 'soon'], ['own', '2027-01-02', 'soon'], ['rule', '2027-01-20', 'later'], ['rule', '2027-06-01', 'later']]);
+  assert.deepEqual(D.urgent(all).map((x) => x.kind), ['rule', 'filing', 'tax', 'own']);
+  // сумма налога известна: он приходит расходом плана, а не вторым напоминанием
+  const known = D.put(s, rule({ id: D.taxRuleId('l1', 2026, 11), kind: 'expense', name: 'Налог', amount: 9, freq: 'once', start: '2026-12-30' }), 5);
+  assert.deepEqual(D.reminders(known, '2026-12-26').filter((x) => x.date === '2026-12-30').map((x) => x.kind).sort(), ['filing', 'rule']);
+});
 test('чего не хватает в учёте дохода', () => {
   assert.deepEqual(D.incomeGaps({}), ['origin', 'proof', 'declarations']);
   assert.deepEqual(D.incomeGaps({ origin: 'salary', proof: 'папка', declarationIds: ['l1'] }), []); assert.deepEqual(D.incomeGaps({ origin: 'gift', proof: 'x', declarationIds: [] }), ['declarations']);

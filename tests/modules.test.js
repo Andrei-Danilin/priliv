@@ -42,3 +42,23 @@ test('модули импортируют только разрешённое и
     assert.doesNotMatch(code, /\b(fetch|XMLHttpRequest|WebSocket|indexedDB|localStorage|sessionStorage|document|window|globalThis|navigator|eval|Function)\b|\bimport\s*\(/, f);
   }
 });
+
+const calendar = MODULES.find((m) => m.id === 'calendar');
+const ics = async (items, options) => calendar.run(snapshot(items.reduce((s, i) => D.put(s, i, 5), state), { today, reads: calendar.reads, priv: calendar.private }), options);
+test('календарь: события на год, предупреждения, экранирование, суммы только по выбору', async () => {
+  const items = [{ id: 'r', type: 'rule', kind: 'expense', name: 'Аренда', amount: 500, currency: 'USD', accountId: 'a', freq: 'month', interval: 1, start: '2026-12-10' },
+    { id: 'n', type: 'reminder', name: 'Документ;\rпродлить, очень длинное название для проверки переноса строк', start: '2027-01-15', freq: 'once', before: 7 },
+    { id: 'l', type: 'law', kind: 'declaration', name: 'Отчёт', country: 'AR', scope: 'all', every: 'quarter', start: '2027-01-20', pay: true }];
+  const { files: [f] } = await ics(items);
+  assert.equal(f.type, 'text/calendar'); assert.match(f.name, /\.ics$/);
+  assert.ok(f.content.split('\r\n').every((l) => Buffer.byteLength(l) <= 75)); assert.doesNotMatch(f.content, /[^\r]\n/);
+  const text = f.content.replaceAll('\r\n ', ''); const events = text.split('BEGIN:VEVENT').slice(1);
+  assert.equal(events.filter((e) => e.includes('SUMMARY:Аренда')).length, 12); // прошедшее не выгружается
+  assert.equal(events.filter((e) => /SUMMARY:Подать: Отчёт за [1-4] квартал 202[67]\r/.test(e)).length, 4); assert.equal(events.filter((e) => e.includes('SUMMARY:Налог: Отчёт')).length, 4);
+  const doc = events.find((e) => e.includes('Документ'));
+  assert.match(doc, /Документ\\;\\nпродлить\\, очень/); assert.match(doc, /DTSTART;VALUE=DATE:20270115\r\nDTEND;VALUE=DATE:20270116/); assert.match(doc, /TRIGGER:PT10H/); assert.match(doc, /TRIGGER:-P6DT14H/);
+  assert.equal(new Set(text.match(/^UID:.*$/gm)).size, events.length); assert.doesNotMatch(text, /500/);
+  assert.match((await ics(items, { sums: 'yes' })).files[0].content, /Аренда\\, 500 USD/);
+  assert.doesNotMatch((await ics(items, { what: 'own' })).files[0].content, /Аренда/);
+  await assert.rejects(ics([]), /сроков нет/);
+});
