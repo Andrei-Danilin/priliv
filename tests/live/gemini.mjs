@@ -18,7 +18,7 @@ const way = (network) => tariffTask({ name: 'Обменник', network, from: '
 /** Каждая проверка возвращает { что ожидалось: да или нет }. */
 export const CASES = {
   'Тарифы из PDF': async (ask) => {
-    const file = termChanges(await ask(TERMS, { bytes: bytes('tariffs.pdf'), mime: 'application/pdf' }), { accountId: 'a', today: '2026-12-26' });
+    const file = termChanges(await ask(TERMS, { bytes: bytes('tariffs.pdf'), mime: 'application/pdf' }), { place: { accountId: 'a' }, today: '2026-12-26' });
     const terms = file.changes.filter((c) => c.type === 'term').map((c) => c.set);
     const swift = terms.find((t) => t.value === 1.5);
     return {
