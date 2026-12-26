@@ -1,6 +1,6 @@
 // Правки от агента: загрузка файла, просмотр «было → стало», журнал и отмена. Без подтверждения ничего не меняется.
 import * as D from './domain.js';
-import { TYPES } from './schema.js';
+import { TYPES, isObj } from './schema.js';
 import { readChanges, prepare, applyChanges, undoChanges, logs } from './changes.js';
 import { forAgent } from './agent.js';
 import { esc, dayYear, plural } from './format.js';
@@ -10,7 +10,6 @@ const LIMIT = 2e6;
 const OPS = { add: 'Добавить', edit: 'Изменить', remove: 'Удалить' };
 const DONE = { add: 'Добавлено', edit: 'Изменено', remove: 'Удалено' };
 const count = (n) => `${n} ${plural(n, 'правка', 'правки', 'правок')}`;
-const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 
 /** Значение поля для чтения. find(id) возвращает запись, на которую ссылается поле. Неверное значение показываем как есть. */
 const show = (v, f, find) => {

@@ -1,9 +1,8 @@
 // Кто что видит: резидентства, обмен данными между странами, лимиты и причины возможных ограничений.
 import * as D from './domain.js';
-import { TYPES, carry } from './schema.js';
-import { esc, num, pct, day, dayYear, plural, countries, countryName } from './format.js';
+import { TYPES, carry, fresh, filled } from './schema.js';
+import { esc, num, pct, day, dayYear, plural, countries, countryName, raw } from './format.js';
 import { sheet, input, select, uid } from './forms.js';
-import { raw, fresh, filled } from './papers.js';
 import { CHECK } from './catalog.js';
 
 const LAW = TYPES.law.fields;
