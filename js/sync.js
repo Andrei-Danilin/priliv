@@ -9,7 +9,7 @@ const call = async (cfg, path, init = {}) => {
   let res;
   try {
     res = await fetch(`${API}/repos/${encodeURIComponent(cfg.owner)}/${encodeURIComponent(cfg.repo)}${path}`, {
-      ...init, cache: 'no-store', referrerPolicy: 'no-referrer',
+      ...init, cache: 'no-store', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(60000), // зависший запрос не должен держать синхронизацию
       headers: { Accept: 'application/vnd.github+json', Authorization: `Bearer ${cfg.token}`, 'X-GitHub-Api-Version': '2022-11-28' },
     });
   } catch { throw fail('Нет связи с GitHub', 'OFFLINE'); }
