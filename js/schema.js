@@ -182,6 +182,13 @@ export const TYPES = {
     },
     check: (i) => (!i.serviceId && !i.accountId ? 'Укажи сервис или счёт' : ''),
   },
+  note: {
+    label: 'Запись базы знаний', private: true, order: [Object.keys(PERIOD)],
+    fields: {
+      name: NAME, text: text('Текст', { req: true }), topic: text('Тема'), country: country('Страна'), serviceId: ref('service', 'Сервис'), accountId: ref('account', 'Счёт'),
+      ...CHECKED, ...PERIOD, docId: ref('doc', 'Документ'), page: num('Страница', { min: 1 }), quote: text('Цитата'),
+    },
+  },
   log: {
     label: 'Журнал правок агента', system: true,
     fields: {
