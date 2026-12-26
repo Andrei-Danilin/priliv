@@ -10,7 +10,7 @@ const srv = http.createServer((q, r) => { let p = new URL(q.url, 'http://x').pat
 await once(srv, 'listening');
 const U = `http://localhost:${srv.address().port}/`;
 const browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {});
-const gh = { file: null, sha: 0 };
+const gh = { file: null, sha: 0, inbox: null };
 const gemini = { answer: null, asked: [] };
 const errors = [];
 // Суммы и даты сценария посчитаны для этого дня. Часы страницы идут от него, иначе тест сломается в следующем месяце.
@@ -26,6 +26,7 @@ const mk = async (o = {}) => {
     if (q.method() === 'OPTIONS') return j(r, 204);
     if (q.headers().authorization !== 'Bearer t0k') return j(r, 401);
     if (q.url().endsWith('/priliv-data')) return j(r, 200, { private: true });
+    if (q.url().endsWith('/inbox.enc.json')) { if (q.method() === 'PUT') { gh.inbox = q.postDataJSON().content; return j(r, 200); } return gh.inbox ? j(r, 200, { sha: 'x', content: gh.inbox }) : j(r, 404); }
     if (q.method() === 'PUT') { const b = q.postDataJSON(); if (gh.file && b.sha !== String(gh.sha)) return j(r, 409); gh.file = b.content; gh.sha++; return j(r, 200); }
     return gh.file ? j(r, 200, { sha: String(gh.sha), content: gh.file }) : j(r, 404);
   });
@@ -428,6 +429,29 @@ const CASES = {
     await two.waitForTimeout(4000); await two.locator('.sync.ok').waitFor();
     await one.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await one.waitForTimeout(1500);
     for (const p of [one, two]) { await p.click('.gear'); assert.equal(await p.inputValue('#sheet [name=rate_ARS]'), '1500'); assert.match(await S(p).innerText(), /Задан вручную/); await p.click('[data-close]'); }
+  },
+  'предложения внешнего агента: принять, отменить, отклонить': async () => {
+    for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
+      // страницы прошлых сценариев ещё синхронизируются и записали бы сюда свои данные
+      for (const old of browser.contexts()) await old.close();
+      gh.file = null; gh.inbox = null;
+      const p = await fresh(o); await acc(p, 'Один', '1000'); await p.click('.gear'); await p.click('[data-x=github]'); await p.fill('#sheet [name=owner]', 'me'); await p.fill('#sheet [name=token]', 't0k'); await save(p); await p.locator('.sync.ok').waitFor();
+      assert.equal(gh.inbox, null); // пустой файл предложений не создаётся
+      const env = () => JSON.parse(Buffer.from(gh.file, 'base64').toString()); const vault = await deriveVault(PW, env().salt);
+      const inbox = async () => open(vault, JSON.parse(Buffer.from(gh.inbox, 'base64').toString()));
+      const send = async (item) => { const s = gh.inbox ? await inbox() : emptyState(); gh.inbox = Buffer.from(JSON.stringify(await seal(vault, put(s, { ...item, type: 'offer', by: 'Claude <b>', date: '2026-12-26' })))).toString('base64'); await p.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await p.locator('[data-act=offers]').waitFor(); };
+      const settled = async (id) => { for (let i = 0; i < 80; i++) { const x = (await inbox()).items[id]; if (x.result) return x; await p.waitForTimeout(100); } throw new Error('отметка не дошла'); };
+      const add = (title) => ({ format: 'priliv-changes', v: 1, title, changes: [{ type: 'service', id: 'n', set: { name: 'Кошелёк', kind: 'wallet' } }] });
+      await send({ id: 'o1', file: add('Новый сервис') }); assert.match(await p.locator('[data-act=offers]').innerText(), /предлагает правки: 1/); await shot(p, `37-offer-${k}`);
+      await p.click('[data-act=offers]'); await shot(p, `38-offers-${k}`); await p.click('#sheet [data-offer]'); await p.locator('#sheet [data-decline]').waitFor(); await shot(p, `39-offer-review-${k}`);
+      await p.click('#sheet [type=submit]'); await p.locator('#sheet [data-log]').waitFor(); assert.equal(await p.locator('#sheet [data-offer]').count(), 0); await p.click('[data-close]'); assert.equal(await p.locator('[data-act=offers]').count(), 0);
+      assert.deepEqual([(await settled('o1')).result, (await settled('o1')).file], ['accepted', undefined]);
+      const saved = Object.values((await open(vault, env())).items); const log = saved.find((i) => i.type === 'log'); assert.equal(log.from, 'o1'); assert.ok(saved.some((i) => i.type === 'service'));
+      await send({ id: 'o2', undo: log.id }); await p.click('[data-act=offers]'); await p.click('#sheet [data-offer]'); assert.match(await S(p).innerText(), /предлагает отменить/); await shot(p, `40-offer-undo-${k}`);
+      await p.click('#sheet [data-undo]'); await p.click('#sheet [data-undo]'); assert.match(await p.locator('#sheet [data-log]').innerText(), /отменено/); await p.click('[data-close]'); assert.equal((await settled('o2')).result, 'accepted');
+      await send({ id: 'o3', file: add('Ещё сервис') }); await p.click('[data-act=offers]'); await p.click('#sheet [data-offer]'); await p.click('#sheet [data-decline]'); await p.click('[data-close]'); assert.equal((await settled('o3')).result, 'declined'); assert.equal(await p.locator('[data-act=offers]').count(), 0);
+    }
+    gh.file = null; gh.inbox = null;
   },
   'две вкладки не затирают данные друг друга': async () => {
     const p = await fresh(); await p.waitForTimeout(500); const q = await p.context().newPage(); await q.goto(U); await q.locator('text=Начни со счетов').waitFor();

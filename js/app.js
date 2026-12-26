@@ -14,6 +14,7 @@ import { bankForm } from './banks.js';
 import { papersSheet } from './papers.js';
 import { servicesSheet, tariffsSheet, compareSheet } from './catalog.js';
 import { agentSheet } from './review.js';
+import { INBOX, settle, waiting } from './inbox.js';
 import { geminiForm } from './reader.js';
 import { demoState } from './demo.js';
 
@@ -25,13 +26,16 @@ const local = { // мелкие настройки интерфейса; без 
 };
 
 const app = {
-  state: D.emptyState(), vault: null, cfg: null, ai: null, demo: false, tab: 'home', today: D.localToday(),
+  state: D.emptyState(), vault: null, cfg: null, ai: null, inbox: D.emptyState(), demo: false, tab: 'home', today: D.localToday(),
   months: Number(local.get('months', 6)) || 6, focus: '', filter: '', limit: 100, sync: { status: 'off', text: '' }, unsaved: '',
   commit(fn, message) {
     app.state = fn(app.state);
     render(); persist(); scheduleSync();
     if (message) app.toast(message);
   },
+  offers: () => waiting(app.state, app.inbox),
+  /** Решение по предложению агента: отметка уходит на GitHub вместе с данными. */
+  settle(id, result) { app.inbox = settle(app.inbox, id, result); render(); scheduleSync(); },
   saveAi: async (ai) => { app.ai = ai; await saveOwn('ai', ai); },
   papers: (id) => papersSheet(app, id),
   bank: (o) => bankForm(app, o),
@@ -122,6 +126,11 @@ const runSync = async () => {
       if (changed) { persist(); updateRates(); } // с другого устройства могла прийти запись со старыми курсами
       setSync('ok');
       changed ? render() : updateChrome();
+      const before = app.offers().length;
+      // Те же токен и репозиторий, что у данных. Не вышло — попробуем при следующей синхронизации
+      const inbox = await sync(app.cfg, app.vault, app.inbox, INBOX).catch(() => app.inbox);
+      app.inbox = D.merge(app.inbox, inbox);
+      if (app.offers().length !== before) render();
     } catch (e) {
       setSync(e.code === 'OFFLINE' ? 'wait' : 'error', e.message);
       updateChrome();
@@ -357,6 +366,7 @@ const startDemo = () => { app.demo = true; app.state = demoState(app.today); ent
 // ---------- события ----------
 const ACTIONS = {
   settings,
+  offers: () => agentSheet(app),
   account: (d) => accountForm(app, D.get(app.state, d.id)),
   bank: (d) => bankForm(app, { service: D.get(app.state, d.id) }),
   tx: (d) => txForm(app, { tx: D.get(app.state, d.id) }),

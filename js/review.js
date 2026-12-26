@@ -47,10 +47,12 @@ const head = (words, r) => {
 /** Раздел «Правки агента»: загрузка и журнал. */
 export const agentSheet = (app) => {
   const list = logs(app.state);
+  const offers = app.offers();
+  const offerRow = (o) => `<li><button type="button" class="row" data-offer="${esc(o.id)}"><span class="main">${esc(o.undo ? `Отменить: ${D.get(app.state, o.undo).title}` : String(o.file?.title ?? 'Правки'))}<small>${esc(o.by ?? 'Агент')}, ${dayYear(o.date)}</small></span></button></li>`;
   const row = (l) => `<li><button type="button" class="row ${l.undone ? 'off' : ''}" data-log="${esc(l.id)}"><span class="main">${esc(l.title)}<small>${dayYear(l.date)}, ${count(l.changes.length)}${l.by ? `, ${esc(l.by)}` : ''}</small>${l.undone ? '<em class="soft">отменено</em>' : ''}</span></button></li>`;
   const s = sheet({
     title: 'Правки агента', save: 'Дальше',
-    body: `<section><h3>Данные для агента</h3><p class="note">Записи, остатки и инструкция одним файлом. Он не зашифрован: давай его только агенту, которому доверяешь.</p>
+    body: `${offers.length ? `<section><h3>Ждут решения</h3><ul class="rows">${offers.map(offerRow).join('')}</ul></section>` : ''}<section><h3>Данные для агента</h3><p class="note">Записи, остатки и инструкция одним файлом. Он не зашифрован: давай его только агенту, которому доверяешь.</p>
         ${check('Показать личное', 'priv', false, 'Гражданства, резидентства, декларации, где лежат документы.')}
         <button type="button" class="btn ghost" data-give="copy">Скопировать</button><button type="button" class="btn ghost" data-give="file">Сохранить файл</button></section>
       <section><h3>Ответ агента</h3><p class="note">Агент предлагает правки файлом или текстом. Сначала ты увидишь их список, без твоего подтверждения ничего не изменится.</p>
@@ -66,17 +68,25 @@ export const agentSheet = (app) => {
     },
   });
   s.form.addEventListener('click', (e) => {
-    const b = e.target.closest('[data-log],[data-give]');
+    const b = e.target.closest('[data-log],[data-give],[data-offer]');
     if (!b) return;
     if (b.dataset.log) { logSheet(app, b.dataset.log); return; }
+    if (b.dataset.offer) {
+      const o = offers.find((x) => x.id === b.dataset.offer);
+      try { if (o.undo) logSheet(app, o.undo, o.id); else reviewSheet(app, readChanges(JSON.stringify(o.file)), undefined, o.id); } catch (x) { app.settle(o.id, 'declined'); s.complain(new Error(`${x.message}. Предложение отклонено`)); }
+      return;
+    }
     const text = JSON.stringify(forAgent(app.state, { today: app.today, priv: s.form.elements.priv.checked }));
     if (b.dataset.give === 'file') { app.download(`priliv-agent-${app.today}.json`, 'application/json', text); return; }
     navigator.clipboard.writeText(text).then(() => { b.textContent = 'Скопировано'; }, () => s.complain(new Error('Браузер не дал скопировать. Сохрани файл')));
   });
 };
 
+const DECLINE = '<button type="button" class="btn ghost" data-decline>Отклонить предложение</button>';
+const onDecline = (app, form, offerId) => { form.querySelector('[data-decline]').onclick = () => { app.settle(offerId, 'declined'); app.toast('Предложение отклонено'); agentSheet(app); }; };
+
 /** Список правок с отметками. Принимаются только отмеченные. */
-export const reviewSheet = (app, file, done = () => agentSheet(app)) => {
+export const reviewSheet = (app, file, done = () => agentSheet(app), offerId) => {
   const rows = prepare(app.state, file);
   const made = new Map(rows.filter((r) => r.after && r.id).map((r) => [r.id, r.after]));
   const find = (id) => made.get(id) ?? D.get(app.state, id);
@@ -86,7 +96,7 @@ export const reviewSheet = (app, file, done = () => agentSheet(app)) => {
   const { form } = sheet({
     title: 'Проверь правки', save: 'Принять',
     body: `${typeof file.title === 'string' ? `<h3>${esc(file.title.slice(0, 120))}</h3>` : ''}<p class="note" data-sum></p>
-      <ul class="rows">${rows.map(line).join('')}</ul>`,
+      <ul class="rows">${rows.map(line).join('')}</ul>${offerId ? DECLINE : ''}`,
     onInput: (v, f) => {
       f.querySelector('[data-sum]').textContent = `Отмечено ${picked(f).length} из ${rows.length}.${ready < rows.length ? ` С ошибками: ${rows.length - ready}, их принять нельзя.` : ''}`;
     },
@@ -95,14 +105,16 @@ export const reviewSheet = (app, file, done = () => agentSheet(app)) => {
       if (!take.length) throw new Error('Отметь хотя бы одну правку');
       // Принимаем ровно то, что показано: если запись успела измениться, правка не пройдёт
       const changes = take.map((i) => ({ ...file.changes[i], ...(rows[i].before && { base: rows[i].before.updatedAt }) }));
-      app.commit((s) => applyChanges(s, { ...file, changes }, { today: app.today, uid }), `${plural(take.length, 'Принята', 'Приняты', 'Принято')} ${count(take.length)}`);
+      app.commit((s) => applyChanges(s, { ...file, changes }, { today: app.today, uid, from: offerId }), `${plural(take.length, 'Принята', 'Приняты', 'Принято')} ${count(take.length)}`);
+      if (offerId) app.settle(offerId, 'accepted');
       done();
       return false;
     },
   });
+  if (offerId) onDecline(app, form, offerId);
 };
 
-const logSheet = (app, id) => {
+const logSheet = (app, id, offerId) => {
   const log = D.get(app.state, id);
   if (!log) return agentSheet(app);
   const find = (x) => D.get(app.state, x) ?? log.changes.find((c) => c.id === x)?.after;
@@ -110,15 +122,17 @@ const logSheet = (app, id) => {
   const { skipped } = undoChanges(app.state, id);
   const s = sheet({
     title: log.title,
-    body: `<p class="note">${dayYear(log.date)}${log.by ? `, ${esc(log.by)}` : ''}${log.undone ? '. Отменено' : ''}</p><ul class="rows log">${log.changes.map(line).join('')}</ul>
+    body: `${offerId ? '<p class="note"><b>Агент предлагает отменить эти правки.</b></p>' : ''}<p class="note">${dayYear(log.date)}${log.by ? `, ${esc(log.by)}` : ''}${log.undone ? '. Отменено' : ''}</p><ul class="rows log">${log.changes.map(line).join('')}</ul>
       ${log.undone ? '' : `${skipped.length ? `<p class="note">${count(skipped.length)} отменить нельзя: записи с тех пор изменились или на них ссылаются другие.</p>` : ''}
-      ${skipped.length < log.changes.length ? '<button type="button" class="btn danger" data-undo>Отменить правки</button>' : ''}`}`,
+      ${skipped.length < log.changes.length ? '<button type="button" class="btn danger" data-undo>Отменить правки</button>' : ''}`}${offerId ? DECLINE : ''}`,
   });
+  if (offerId) onDecline(app, s.form, offerId);
   const b = s.form.querySelector('[data-undo]');
   if (b) b.onclick = () => {
     if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Точно отменить?'; return; }
     let done = 0;
     app.commit((x) => { const u = undoChanges(x, id); done = u.done; return u.state; });
+    if (offerId) app.settle(offerId, 'accepted');
     app.toast(`${plural(done, 'Отменена', 'Отменены', 'Отменено')} ${count(done)}`);
     agentSheet(app);
   };
