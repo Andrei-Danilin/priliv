@@ -1,7 +1,7 @@
 // Gemini API владельца: чтение документов, перевод ответа в правки и разговор о данных. Без DOM.
 // Ответу не верим: он проверяется по схеме и попадает в данные только после подтверждения.
 import { FORMAT } from './changes.js';
-import { TYPES } from './schema.js';
+import { TYPES, filled } from './schema.js';
 import { toB64 } from './crypto.js';
 
 const API = 'https://generativelanguage.googleapis.com/v1beta/interactions';
@@ -133,7 +133,6 @@ export const chatGemini = async (ai, { rules, tools, run, alive = () => true }, 
   throw fail('Вопрос оказался слишком сложным. Раздели его на части');
 };
 
-const filled = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v != null && v !== ''));
 const array = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object') : []);
 
 /** Ответ о тарифах → файл правок: документ и условия счёта со ссылкой на него. */

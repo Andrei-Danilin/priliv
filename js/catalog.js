@@ -1,9 +1,8 @@
 // Справочники: сервисы, где открыты счета, и тарифы переводов между ними. Сравнение способов.
 import * as D from './domain.js';
-import { TYPES, carry } from './schema.js';
-import { esc, num, pct, about, fine, dayYear, plural, countries, countryName } from './format.js';
+import { TYPES, carry, fresh, filled } from './schema.js';
+import { esc, num, pct, about, fine, dayYear, plural, countries, countryName, raw } from './format.js';
 import { sheet, input, select, check, showIf, uid } from './forms.js';
-import { raw, fresh, filled } from './papers.js';
 import { askGemini, pageUrl, tariffTask, tariffValues } from './gemini.js';
 
 const SERVICE_FORM = 'name kind country residencies docsUntil'.split(' ');

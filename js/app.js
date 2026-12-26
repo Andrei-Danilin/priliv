@@ -3,6 +3,7 @@ import * as store from './store.js';
 import { deriveVault, seal, open } from './crypto.js';
 import { sync, pull, checkRepo } from './sync.js';
 import { isCurrency } from './schema.js';
+import { restorePlan } from './changes.js';
 import { fetchRates, complete, ARS_SOURCES } from './rates.js';
 import { esc, field, day } from './format.js';
 import { home, plan, forecastView, chartData, operations } from './views.js';
@@ -293,8 +294,10 @@ const restoreForm = () => sheet({
     try { env = JSON.parse(await v.file.text()); } catch { throw new Error('Это не файл копии'); }
     if (!env?.salt || !env.data) throw new Error('Это не файл копии');
     const data = await open(await deriveVault(v.password, env.salt, env.iter), env);
-    if (data?.v !== 1 || typeof data.items !== 'object') throw new Error('Неизвестный формат данных');
-    app.commit((s) => D.merge(s, data), 'Восстановлено');
+    const plan = restorePlan(app.state, data);
+    const gone = plan.gone ? ` Не возвращено: ${plan.gone}, эти записи удалены позже копии` : '';
+    if (!plan.added && !plan.updated) return app.toast(`В копии нет ничего новее текущих данных.${gone}`);
+    app.commit((s) => restorePlan(s, data).next, `Восстановлено: добавлено ${plan.added}, обновлено ${plan.updated}.${gone}`);
   },
 });
 const githubFields = (c) => `${input('Владелец', 'owner', c?.owner, 'autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" placeholder="имя на GitHub"')}

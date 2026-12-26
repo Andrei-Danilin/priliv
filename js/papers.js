@@ -1,7 +1,7 @@
 // Документы счёта и условия из них: комиссии, лимиты, сроки. Сам файл в приложении не хранится.
 import * as D from './domain.js';
-import { TYPES, problems, carry } from './schema.js';
-import { esc, num, pct, dayYear, plural } from './format.js';
+import { TYPES, carry, fresh, filled } from './schema.js';
+import { esc, num, pct, dayYear, plural, raw } from './format.js';
 import { importSheet } from './import.js';
 import { readerSheet } from './reader.js';
 import { sheet, input, select, seg, showIf, uid } from './forms.js';
@@ -11,10 +11,6 @@ const label = (type, field, v) => TYPES[type].fields[field].options[v] ?? '';
 const TERM_FORM = 'kind value unit min max currency text from to docId page quote confirmed'.split(' ');
 const DOC_FORM = 'kind name date from to original'.split(' ');
 
-/** Число для поля ввода без округления: комиссия бывает 0,125 %. */
-export const raw = (v) => (v == null ? '' : String(v).replace('.', ','));
-export const fresh = (item) => { const [p] = problems(item); if (p) throw new Error(p.text); return item; };
-export const filled = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== '' && v != null));
 
 export const termValue = (t) => {
   if (t.value == null) return '';

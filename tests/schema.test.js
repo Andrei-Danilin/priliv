@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { TYPES, problems, carry, webUrl } from '../js/schema.js';
+import { TYPES, problems, carry, webUrl, fresh, filled } from '../js/schema.js';
 import * as D from '../js/domain.js';
 import { demoState } from '../js/demo.js';
 import { fieldsDoc } from '../tools/build-fields.mjs';
@@ -97,4 +97,10 @@ test('адрес сервиса: только http и https, без пароля
   assert.deepEqual(problems({ ...rule, url: 'https://example.com', note: 'Семейный' }), []);
   assert.deepEqual(problems({ ...rule, url: 'javascript:alert(1)' }).map((p) => p.field), ['url']);
   assert.deepEqual(problems({ ...rule, kind: 'income', category: undefined, url: 'https://example.com' }).map((p) => p.field), ['url']);
+});
+
+test('помощники форм: пустое не пишется, запись с ошибкой не сохраняется', () => {
+  assert.deepEqual(filled({ a: '', b: null, c: undefined, d: 0, e: false, f: 'x' }), { d: 0, e: false, f: 'x' });
+  const ok = { id: 'a', type: 'account', name: 'Счёт', currency: 'USD', opening: 0 };
+  assert.equal(fresh(ok), ok); assert.throws(() => fresh({ ...ok, currency: '' }), /Валюта/);
 });

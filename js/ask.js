@@ -2,7 +2,7 @@
 // Личные поля сюда не попадают: расчёт идёт по снимку без них. Без DOM и сети, записи не меняет.
 import * as D from './domain.js';
 import { snapshot, stateOf } from './snapshot.js';
-import { TYPES } from './schema.js';
+import { filled, TYPES } from './schema.js';
 import { tidy } from './format.js';
 
 const READS = ['account', 'service', 'tx', 'rule', 'route', 'law', 'term'];
@@ -10,7 +10,6 @@ const ROWS = 50; // операций в одном ответе
 const DATE = /^\d{4}-\d\d-\d\d$/;
 const low = (s) => String(s ?? '').trim().toLowerCase();
 const sumUp = (v) => (v == null ? null : tidy(v));
-const filled = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v != null && v !== '' && v !== false));
 
 /** Счёт по названию: точное совпадение, иначе единственное похожее. */
 const account = (state, name) => {
