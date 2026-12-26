@@ -99,6 +99,88 @@ await r2.click('.gear'); await r2.click('[data-x=restore]'); await r2.setInputFi
 await r2.fill('#sheet [name=password]', PW); await save(r2); await r2.locator('main >> text=Dollaria').waitFor();
 // офлайн
 await a.context().setOffline(true); await a.reload(); await a.locator('.now').waitFor(); await a.context().setOffline(false);
+// ---------- потеря данных и искажение сумм ----------
+const fresh = async (o) => { const p = await mk(o); await p.goto(U); await p.fill('[name=password]', PW); await p.fill('[name=again]', PW); await p.locator('#gate .check span').first().click(); await p.click('#gate [type=submit]'); await p.locator('text=Начни со счетов').waitFor(); return p; };
+const acc = async (p, n, b) => { await p.locator('main [data-act=account]').last().click(); await p.fill('#sheet [name=name]', n); await p.fill('#sheet [name=balance]', b); await save(p); };
+const main = (p) => p.locator('main').innerText();
+const delAcc = async (p, n) => { await p.locator('main [data-act=account]', { hasText: n }).click(); await p.click('#sheet [data-del]'); const sure = await p.locator('#sheet [data-del]').innerText(); await p.click('#sheet [data-del]'); await S(p).waitFor({ state: 'hidden' }); return sure; };
+const pick = (p, name, text) => p.locator(`#sheet [name=${name}] + span`, { hasText: text }).click();
+const CASES = {
+  'правка перевода с удалённым счётом не меняет остаток': async () => {
+    const p = await fresh(); await acc(p, 'Один', '1000'); await acc(p, 'Два', '0');
+    await p.click('[data-act=add]'); await p.locator('#sheet .seg span', { hasText: 'Перевод' }).click(); await pick(p, 'accountId', 'Один'); await pick(p, 'toAccountId', 'Два');
+    await p.fill('#sheet [name=amount]', '100'); await p.fill('#sheet [name=toAmount]', '98'); await save(p);
+    await delAcc(p, 'Один'); await p.click('nav [data-go=ops]'); await p.click('main [data-act=tx]'); await shot(p, '20-tx-gone');
+    await p.fill('#sheet [name=note]', 'поправил'); await save(p);
+    assert.match(await main(p), /удалённый счёт → Два/); assert.match(await main(p), /потери 2%, поправил/); assert.doesNotMatch(await main(p), /undefined/);
+    await p.click('nav [data-go=home]'); assert.match(await p.locator('main [data-act=account]', { hasText: 'Два' }).innerText(), /98/);
+  },
+  'второе устройство не стирает ручной курс': async () => {
+    gh.file = null;
+    const connect = async (p) => { await p.click('.gear'); await p.click('[data-x=github]'); await p.fill('#sheet [name=owner]', 'me'); await p.fill('#sheet [name=token]', 't0k'); await save(p); await p.locator('.sync.ok').waitFor(); };
+    const one = await fresh(); await acc(one, 'Один', '1000'); await connect(one);
+    const two = await mk(); await two.goto(U); await two.click('[data-g=join]'); await two.fill('[name=owner]', 'me'); await two.fill('[name=token]', 't0k'); await two.fill('[name=password]', PW); await two.locator('#gate .check span').first().click(); await two.click('#gate [type=submit]'); await two.locator('.sync.ok').waitFor();
+    await one.click('.gear'); await one.fill('#sheet [name=rate_ARS]', '1500'); let n = gh.sha; await save(one);
+    while (gh.sha === n) await one.waitForTimeout(100);
+    // следующий день: второе устройство обновляет курсы, ещё не получив правку с первого
+    await two.clock.setSystemTime(START + 86400000);
+    await two.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await two.waitForTimeout(4000); await two.locator('.sync.ok').waitFor();
+    await one.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await one.waitForTimeout(1500);
+    for (const p of [one, two]) { await p.click('.gear'); assert.equal(await p.inputValue('#sheet [name=rate_ARS]'), '1500'); assert.match(await S(p).innerText(), /Задан вручную/); await p.click('[data-close]'); }
+  },
+  'две вкладки не затирают данные друг друга': async () => {
+    const p = await fresh(); await p.waitForTimeout(500); const q = await p.context().newPage(); await q.goto(U); await q.locator('text=Начни со счетов').waitFor();
+    await acc(p, 'Первая', '10'); await p.waitForTimeout(500); await acc(q, 'Вторая', '20'); await q.waitForTimeout(500);
+    assert.match(await main(q), /Первая/); // видно сразу, без перезагрузки
+    await p.reload(); await p.locator('.now').waitFor(); assert.match(await main(p), /Первая/); assert.match(await main(p), /Вторая/);
+    // стёртое в одной вкладке не возвращается при переходе в другую
+    await p.click('.gear'); await p.click('[data-x=wipe]'); await p.click('[data-x=wipe]'); await p.locator('#gate [name=again]').waitFor();
+    await q.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await q.waitForTimeout(700); await p.reload(); await p.locator('#gate [type=submit]').waitFor(); assert.equal(await p.locator('#gate [name=again]').count(), 1);
+  },
+  'второе хранилище в соседней вкладке не заменяет первое': async () => {
+    const p = await mk(); await p.goto(U); const q = await p.context().newPage(); await q.goto(U);
+    const create = async (x, pw) => { await x.fill('[name=password]', pw); await x.fill('[name=again]', pw); await x.click('#gate [type=submit]'); };
+    await create(p, PW); await p.locator('text=Начни со счетов').waitFor(); await acc(p, 'Первая', '10'); await p.waitForTimeout(500);
+    await create(q, 'совсем другой пароль'); await q.locator('#gate .err:not([hidden])').waitFor(); assert.match(await q.locator('#gate .err').innerText(), /другой вкладке/);
+    await p.reload(); await p.fill('[name=password]', PW); await p.click('#gate [type=submit]'); await p.locator('.now').waitFor(); assert.match(await main(p), /Первая/);
+  },
+  'обрыв связи с локальной базой': async () => {
+    const p = await mk();
+    await p.addInitScript(() => {
+      const open = IDBFactory.prototype.open; const tx = IDBDatabase.prototype.transaction; window.idb = { all: [], broken: false };
+      IDBFactory.prototype.open = function (...a) { const r = open.apply(this, a); r.addEventListener('success', () => window.idb.all.push(r.result)); return r; };
+      IDBDatabase.prototype.transaction = function (...a) { if (window.idb.broken) throw new DOMException('lost', 'InvalidStateError'); return tx.apply(this, a); };
+    });
+    await p.goto(U); await p.fill('[name=password]', PW); await p.fill('[name=again]', PW); await p.locator('#gate .check span').first().click(); await p.click('#gate [type=submit]'); await p.locator('text=Начни со счетов').waitFor();
+    await p.waitForTimeout(500); await p.evaluate(() => window.idb.all.forEach((d) => d.close()));
+    await acc(p, 'После обрыва', '10'); await p.waitForTimeout(500); await p.reload(); await p.locator('.now').waitFor(); assert.match(await main(p), /После обрыва/);
+    // база не отвечает совсем: отметка остаётся, пока запись не пройдёт
+    await p.evaluate(() => { window.idb.broken = true; }); await acc(p, 'Без базы', '20');
+    await p.locator('.sync.error', { hasText: 'Не сохранено на устройстве' }).waitFor(); await p.waitForTimeout(3000); assert.equal(await p.locator('.sync.error').count(), 1); await shot(p, '21-unsaved');
+    await p.click('.gear'); assert.match(await S(p).locator('section .err').innerText(), /Не удалось сохранить/); await p.locator('#sheet section .err').scrollIntoViewIfNeeded(); await shot(p, '22-unsaved-settings'); await p.click('[data-close]');
+    await p.evaluate(() => { window.idb.broken = false; }); await p.locator('.sync.off').waitFor({ timeout: 12000 });
+    await p.reload(); await p.locator('.now').waitFor(); assert.match(await main(p), /Без базы/);
+  },
+  'платежи удалённого счёта не исчезают молча': async () => {
+    for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
+      const p = await fresh(o); await acc(p, 'Один', '5000'); await acc(p, 'Два', '3000');
+      const pay = async (n) => { await p.click('nav [data-go=plan]'); await p.click('[data-act=rule][data-kind=expense]'); await p.fill('#sheet [name=name]', n); await p.fill('#sheet [name=amount]', '900'); await pick(p, 'accountId', 'Один'); await p.fill('#sheet [name=start]', '2027-01-10'); await save(p); };
+      await pay('Аренда'); await pay('Школа'); await p.click('nav [data-go=home]');
+      await p.locator('main [data-act=account]', { hasText: 'Один' }).click(); await p.click('#sheet [data-del]'); await p.locator('#sheet [data-del]').scrollIntoViewIfNeeded(); await shot(p, `23-delete-${k}`); await p.click('[data-close]');
+      assert.match(await delAcc(p, 'Один'), /выпадут 2 записи плана/);
+      assert.match(await p.locator('.alert.warn').innerText(), /2 записи плана без счёта/); await shot(p, `24-orphans-${k}`, true);
+      await p.click('nav [data-go=forecast]'); assert.match(await p.locator('.alert.warn').innerText(), /не вошли в прогноз/);
+      await p.click('.alert.warn'); assert.equal(await p.locator('main em', { hasText: 'не в прогнозе' }).count(), 2); await shot(p, `25-orphans-plan-${k}`, true);
+      const fix = async (n) => { await p.click('nav [data-go=plan]'); await p.locator('main [data-act=rule]', { hasText: n }).click(); await p.click('#sheet [type=submit]'); assert.match(await p.locator('#sheet .err').innerText(), /Выбери счёт/); await pick(p, 'accountId', 'Два'); await save(p); await p.click('nav [data-go=home]'); };
+      await fix('Аренда'); assert.match(await p.locator('.alert.warn', { hasText: 'счёт удалён' }).innerText(), /Школа: счёт удалён/);
+      await fix('Школа'); assert.equal(await p.locator('.alert', { hasText: 'счёт удалён' }).count(), 0); assert.match(await main(p), /не хватит/);
+    }
+  },
+};
+const failed = [];
+for (const [name, run] of Object.entries(CASES)) try { await run(); console.log('✓', name); } catch (e) { failed.push(name); console.log('✗', name, '\n ', e.message.split('\n').slice(0, 6).join('\n  ')); }
+assert.deepEqual(failed, []);
 // пример, светлая и тёмная
 for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
   const d = await mk(o); await d.goto(U); await d.click('[data-g=demo]'); await d.locator('.now').waitFor(); await shot(d, `10-home-${k}`, true);

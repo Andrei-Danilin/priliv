@@ -1,11 +1,11 @@
 import * as D from './domain.js';
-import { esc, field, num, pct, day } from './format.js';
+import { esc, field, num, pct, day, plural } from './format.js';
 
 const dlg = () => document.getElementById('sheet');
 export const uid = () => crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
 
 /** Нижний лист с формой. onSave(values) бросает Error с текстом — он показывается в форме. */
-export const sheet = ({ title, body, save = 'Сохранить', onSave, onDelete, onInput, focus }) => {
+export const sheet = ({ title, body, save = 'Сохранить', onSave, onDelete, sure = 'Точно удалить?', onInput, focus }) => {
   const d = dlg();
   d.innerHTML = `<form method="dialog" novalidate>
     <header><button type="button" class="link" data-close>Отмена</button><h2>${esc(title)}</h2>${onSave ? `<button type="submit" class="link strong">${save}</button>` : '<span></span>'}</header>
@@ -25,7 +25,7 @@ export const sheet = ({ title, body, save = 'Сохранить', onSave, onDele
     try { if ((await onSave(values(), form)) !== false) close(); } catch (x) { complain(x); } finally { btn.disabled = false; }
   };
   const del = d.querySelector('[data-del]');
-  if (del) del.onclick = () => { if (del.dataset.sure) { onDelete(); close(); } else { del.dataset.sure = '1'; del.textContent = 'Точно удалить?'; } };
+  if (del) del.onclick = () => { if (del.dataset.sure) { onDelete(); close(); } else { del.dataset.sure = '1'; del.textContent = sure; } };
   form.oninput = (e) => onInput?.(values(), form, e.target);
   // После ввода показываем число так, как приложение его поняло
   form.onchange = (e) => {
@@ -49,6 +49,9 @@ const amountBox = (name, value, cur, label) => `<label class="big"><span>${label
 
 const positive = (s, what = 'сумму') => { const v = D.parseNum(s); if (!(v > 0)) throw new Error(`Введи ${what} больше нуля`); return v; };
 const accOpts = (state) => D.list(state, 'account').map((a) => [a.id, a.name]);
+/** Удалённый счёт остаётся в выборе только у операции, которая на нём записана. */
+const withGone = (state, id) => (id && !D.get(state, id) ? [[id, 'Удалённый счёт']] : []);
+const needAccount = (id) => { if (!id) throw new Error('Выбери счёт'); };
 const catList = (state) => D.get(state, 'settings')?.categories ?? D.DEFAULT_CATEGORIES;
 const showIf = (form, sel, on) => form.querySelectorAll(sel).forEach((n) => { n.hidden = !on; });
 
@@ -66,12 +69,13 @@ export const txForm = (app, { tx, kind = 'expense', preset } = {}) => {
   // Частые категории первыми: быстрее попасть пальцем
   const freq = recent.slice(0, 200).reduce((m, x) => { if (x.category) m[x.category] = (m[x.category] || 0) + 1; return m; }, {});
   const cats = [...new Set([...catList(state), ...(t.category ? [t.category] : [])])].sort((a, b) => (freq[b] || 0) - (freq[a] || 0));
-  const kinds = [['expense', 'Расход'], ['transfer', 'Перевод'], ['income', 'Доход']].filter(([k]) => k !== 'transfer' || accounts.length > 1);
+  const kinds = [['expense', 'Расход'], ['transfer', 'Перевод'], ['income', 'Доход']].filter(([k]) => k !== 'transfer' || t.kind === k || accounts.length > 1);
   const rates = D.ratesOf(state);
   const cur = (id) => D.get(state, id)?.currency ?? '';
   const calc = (v) => {
     const sent = D.parseNum(v.amount);
-    const fair = sent > 0 ? D.convert(sent, cur(v.accountId), cur(v.toAccountId), rates) : null;
+    const known = cur(v.accountId) && cur(v.toAccountId); // у удалённого счёта валюта неизвестна
+    const fair = sent > 0 && known ? D.convert(sent, cur(v.accountId), cur(v.toAccountId), rates) : null;
     return { sent, fair, got: v.toAmount?.trim() ? D.parseNum(v.toAmount) : fair };
   };
 
@@ -80,8 +84,8 @@ export const txForm = (app, { tx, kind = 'expense', preset } = {}) => {
     focus: tx || t.amount ? null : '[name=amount]',
     body: `${seg('kind', kinds, t.kind)}
       ${amountBox('amount', field(t.amount), '', 'Сумма')}
-      ${chips('Счёт', 'accountId', accOpts(state), from)}
-      <div data-t>${chips('На счёт', 'toAccountId', accOpts(state), to)}
+      ${chips('Счёт', 'accountId', [...accOpts(state), ...withGone(state, tx?.accountId)], from)}
+      <div data-t>${chips('На счёт', 'toAccountId', [...accOpts(state), ...withGone(state, tx?.toAccountId)], to)}
         ${amountBox('toAmount', field(t.toAmount), '', 'Пришло')}
         <p class="note" data-loss></p>
         ${chips('Как переводил', 'route', D.ROUTES.map((r) => [r, r]), t.route ?? (last?.kind === 'transfer' ? last.route : undefined))}</div>
@@ -101,6 +105,7 @@ export const txForm = (app, { tx, kind = 'expense', preset } = {}) => {
       form.querySelector('[name=toAmount]').placeholder = fair ? field(fair) : '0';
       const out = form.querySelector('[data-loss]');
       if (!(sent > 0)) out.textContent = '';
+      else if (!cur(v.accountId) || !cur(v.toAccountId)) out.textContent = 'Счёт удалён, поэтому потери не пересчитать.';
       else if (fair === null) out.textContent = 'Нет курса для этой пары, впиши полученную сумму.';
       else if (!v.toAmount?.trim()) out.textContent = 'Если оставить пустым, запишется сумма по курсу.';
       else if (got > 0) {
@@ -110,13 +115,16 @@ export const txForm = (app, { tx, kind = 'expense', preset } = {}) => {
     },
     onSave: (v) => {
       if (!v.date) throw new Error('Укажи дату');
+      if (!v.kind) throw new Error('Выбери: расход, перевод или доход');
+      needAccount(v.accountId);
+      if (v.kind === 'transfer') needAccount(v.toAccountId);
       const amount = positive(v.amount);
       const next = { id: tx?.id ?? uid(), type: 'tx', kind: v.kind, date: v.date, accountId: v.accountId, amount };
       if (v.note.trim()) next.note = v.note.trim();
       if (t.ruleId) { next.ruleId = t.ruleId; next.ruleDate = t.ruleDate; }
       if (v.kind === 'expense') next.category = v.category || 'Другое';
       if (v.kind === 'transfer') {
-        if (!v.toAccountId || v.toAccountId === v.accountId) throw new Error('Выбери два разных счёта');
+        if (v.toAccountId === v.accountId) throw new Error('Выбери два разных счёта');
         const { got } = calc(v);
         if (!(got > 0)) throw new Error('Введи, сколько пришло');
         next.toAccountId = v.toAccountId;
@@ -124,7 +132,7 @@ export const txForm = (app, { tx, kind = 'expense', preset } = {}) => {
         if (v.route) next.route = v.route;
         // Потери считаются по курсу на момент записи и потом не пересчитываются
         const same = tx && tx.amount === amount && tx.toAmount === next.toAmount && tx.accountId === v.accountId && tx.toAccountId === v.toAccountId;
-        const loss = same ? tx.loss : v.toAmount.trim() ? D.transferLoss(amount, cur(v.accountId), next.toAmount, cur(v.toAccountId), rates) : null;
+        const loss = same ? tx.loss : v.toAmount.trim() && cur(v.accountId) && cur(v.toAccountId) ? D.transferLoss(amount, cur(v.accountId), next.toAmount, cur(v.toAccountId), rates) : null;
         if (loss != null) next.loss = loss;
       }
       app.commit((s) => D.put(s, next), 'Записано');
@@ -136,6 +144,8 @@ export const txForm = (app, { tx, kind = 'expense', preset } = {}) => {
 // ---------- счёт ----------
 export const accountForm = (app, acc) => {
   const now = acc ? D.balances(app.state, app.today)[acc.id] : null;
+  const orphans = (s) => D.orphanRules(s, app.today).length;
+  const lost = acc ? orphans(D.remove(app.state, acc.id)) - orphans(app.state) : 0;
   sheet({
     title: acc ? 'Счёт' : 'Новый счёт',
     focus: acc ? null : '[name=name]',
@@ -153,6 +163,7 @@ export const accountForm = (app, acc) => {
       app.commit((s) => D.put(s, { ...acc, id: acc?.id ?? uid(), type: 'account', name, currency: acc?.currency ?? v.currency, opening, locked: !!v.locked }), 'Счёт сохранён');
     },
     onDelete: acc && (() => app.commit((s) => D.remove(s, acc.id), 'Счёт удалён')),
+    sure: lost ? `Точно удалить? Из прогноза ${plural(lost, 'выпадет', 'выпадут', 'выпадут')} ${lost} ${plural(lost, 'запись', 'записи', 'записей')} плана` : undefined,
   });
 };
 
@@ -163,7 +174,7 @@ export const ruleForm = (app, { rule, kind = 'expense', preset } = {}) => {
   const accounts = D.list(state, 'account');
   if (!accounts.length) return accountForm(app);
   const r = rule ?? { kind, freq: 'month', interval: 1, start: app.today, ...preset };
-  if (r.kind === 'transfer' && accounts.length < 2) return app.toast('Для перевода нужны два счёта');
+  if (!rule && r.kind === 'transfer' && accounts.length < 2) return app.toast('Для перевода нужны два счёта');
   const accountId = r.accountId ?? accounts.find((a) => a.id !== r.toAccountId).id;
   const toId = r.toAccountId ?? accounts.find((a) => a.id !== accountId)?.id;
   const currency = r.currency ?? D.get(state, accountId)?.currency ?? 'USD';
@@ -207,6 +218,8 @@ export const ruleForm = (app, { rule, kind = 'expense', preset } = {}) => {
       const name = v.name.trim();
       if (!name) throw new Error('Дай название');
       if (!v.start) throw new Error('Укажи дату');
+      needAccount(v.accountId);
+      if (r.kind === 'transfer') needAccount(v.toAccountId);
       const amount = positive(v.amount);
       const m = /^(month|week)(\d+)$/.exec(v.freq);
       const next = { id: rule?.id ?? uid(), type: 'rule', kind: r.kind, name, amount, currency: v.currency, accountId: v.accountId, freq: m ? m[1] : v.freq, interval: m ? Number(m[2]) : 1, start: v.start };

@@ -18,7 +18,7 @@ const local = { // мелкие настройки интерфейса; без 
 
 const app = {
   state: D.emptyState(), vault: null, cfg: null, demo: false, tab: 'home', today: D.localToday(),
-  months: Number(local.get('months', 6)) || 6, focus: '', filter: '', limit: 100, sync: { status: 'off', text: '' },
+  months: Number(local.get('months', 6)) || 6, focus: '', filter: '', limit: 100, sync: { status: 'off', text: '' }, unsaved: '',
   commit(fn, message) {
     app.state = fn(app.state);
     render(); persist(); scheduleSync();
@@ -37,23 +37,53 @@ const render = () => {
   app.today = D.localToday();
   main.innerHTML = VIEWS[app.tab](app);
   document.querySelectorAll('nav [data-go]').forEach((b) => (b.dataset.go === app.tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
-  const s = $('#sync');
-  s.className = `sync ${app.sync.status}`;
-  s.querySelector('span').textContent = app.demo ? 'Пример' : { off: 'Только здесь', busy: 'Синхронизация', ok: 'Сохранено на GitHub', wait: 'Ждёт отправки', error: 'Не синхронизировано' }[app.sync.status];
+  updateChrome();
   const c = $('#chart');
   if (c) drawChart(c, chartData(app));
+};
+const SYNC = { off: 'Только здесь', busy: 'Синхронизация', ok: 'Сохранено на GitHub', wait: 'Ждёт отправки', error: 'Не синхронизировано' };
+const updateChrome = () => {
+  const s = $('#sync'); s.className = `sync ${app.unsaved ? 'error' : app.sync.status}`;
+  s.querySelector('span').textContent = app.demo ? 'Пример' : app.unsaved ? 'Не сохранено на устройстве' : SYNC[app.sync.status];
 };
 const go = (tab) => { app.tab = tab; app.limit = 100; render(); window.scrollTo(0, 0); };
 
 // ---------- сохранение ----------
-let queue = Promise.resolve();
+let queue = Promise.resolve(); let retry;
+// Чтение, слияние и запись — одно целое для всех вкладок
+const locked = (fn) => (navigator.locks ? navigator.locks.request('priliv-state', fn) : fn());
+/** Сливает состояние с сохранённым (его могла изменить другая вкладка) и записывает под паролем vault. */
+const saveState = (vault = app.vault) => locked(async () => {
+  const env = await store.read('state');
+  let same = false;
+  if (env) {
+    const own = [vault, app.vault].find((x) => x?.salt === env.salt);
+    if (!own) throw Object.assign(new Error('Данные на устройстве изменены в другой вкладке, пароль уже другой. Обнови страницу'), { code: 'TAB' });
+    const saved = await open(own, env);
+    const next = D.merge(app.state, saved);
+    if (!D.sameState(next, app.state)) {
+      app.state = next;
+      if (!document.body.classList.contains('locked')) { render(); scheduleSync(); }
+    }
+    same = own === vault && D.sameState(next, saved);
+  }
+  if (!same) await store.write('state', await seal(vault, app.state));
+  app.vault = vault;
+});
 const persist = () => {
   if (app.demo || !app.vault) return queue;
-  queue = queue.then(async () => store.write('state', await seal(app.vault, app.state)))
-    .catch(() => app.toast('Не удалось сохранить на устройстве. Сделай резервную копию в настройках'));
+  clearTimeout(retry);
+  queue = queue.then(() => saveState()).then(() => { app.unsaved = ''; }, (e) => {
+    const text = e.code === 'TAB' ? e.message : 'Не удалось сохранить на устройстве. Сделай резервную копию в настройках';
+    if (!app.unsaved) app.toast(text);
+    app.unsaved = text;
+    if (e.code !== 'TAB') retry = setTimeout(persist, 5000);
+  }).then(updateChrome);
   return queue;
 };
-const setSync = (status, text = '') => { app.sync = { status, text }; const s = $('#sync'); if (s) { s.className = `sync ${status}`; } };
+/** Вернулись на вкладку: забрать изменения соседней. Если данные там стёрли, не записывать их обратно. */
+const pickUp = () => store.read('state').then((env) => { if (env) persist(); }, persist);
+const setSync = (status, text = '') => { app.sync = { status, text }; updateChrome(); };
 let timer; let running = null; let dirty = false;
 const scheduleSync = () => {
   if (!app.cfg || app.demo) return;
@@ -72,7 +102,7 @@ const runSync = async () => {
       const next = D.merge(app.state, merged); // за время запроса могли добавить операцию
       const changed = !D.sameState(next, app.state);
       app.state = next;
-      if (changed) persist();
+      if (changed) { persist(); updateRates(); } // с другого устройства могла прийти запись со старыми курсами
       setSync('ok');
       changed ? render() : updateChrome();
     } catch (e) {
@@ -84,15 +114,13 @@ const runSync = async () => {
   await running; running = null;
   if (dirty) scheduleSync();
 };
-const updateChrome = () => {
-  const s = $('#sync'); s.className = `sync ${app.sync.status}`;
-  s.querySelector('span').textContent = { off: 'Только здесь', busy: 'Синхронизация', ok: 'Сохранено на GitHub', wait: 'Ждёт отправки', error: 'Не синхронизировано' }[app.sync.status];
-};
 const saveCfg = async () => (app.cfg ? store.write('cfg', await seal(app.vault, app.cfg)) : store.drop('cfg'));
 const adoptVault = async (vault) => {
-  app.vault = vault;
+  const job = queue.then(() => saveState(vault));
+  queue = job.catch(() => {});
+  await job;
   if (await store.read('key')) await store.write('key', vault);
-  await persist(); await saveCfg();
+  await saveCfg();
 };
 const askRemotePassword = (env) => sheet({
   title: 'Пароль от данных на GitHub', save: 'Открыть',
@@ -106,16 +134,16 @@ const askRemotePassword = (env) => sheet({
 
 // ---------- курсы ----------
 const updateRates = async (force = false) => {
-  const old = D.get(app.state, 'rates') ?? { id: 'rates', type: 'rates', arsSource: 'cripto', values: {} };
-  if (app.demo || (!force && old.date === app.today)) return true;
-  const got = await fetchRates(old.arsSource).catch(() => ({}));
+  const fresh = () => !force && D.get(app.state, 'rates')?.date === app.today;
+  const source = () => D.get(app.state, 'rates')?.arsSource ?? 'cripto';
+  if (app.demo || fresh()) return true;
+  const asked = source();
+  const got = await fetchRates(asked).catch(() => ({}));
+  // Пока ждали ответ, синхронизация могла принести свежие курсы или другой источник
+  if (fresh()) return true;
+  if (source() !== asked) return updateRates(force);
   if (!Object.keys(got).length) return false;
-  app.commit((s) => {
-    const cur = D.get(s, 'rates') ?? old;
-    const values = { ...cur.values };
-    for (const [c, v] of Object.entries(got)) if (!values[c]?.manual) values[c] = { v };
-    return D.put(s, { ...cur, values, date: app.today });
-  });
+  app.commit((s) => D.refreshRates(s, got, app.today));
   return true;
 };
 
@@ -142,26 +170,34 @@ const settings = () => {
         <p class="note">${r.date ? `Обновлены ${day(r.date)}. ` : ''}USDT считается равным доллару${app.demo ? '' : ', пока не задан курс'}.</p>
         ${app.demo ? '' : '<button type="button" class="btn ghost" data-x="rates">Обновить курсы</button>'}</section>
       <section><h3>Категории</h3><label class="f"><span>По одной в строке</span><textarea name="categories" rows="6">${esc((st.categories ?? D.DEFAULT_CATEGORIES).join('\n'))}</textarea></label></section>
-      <section><h3>Данные</h3><div class="stack">
+      <section><h3>Данные</h3>${app.unsaved ? `<p class="err">${esc(app.unsaved)}</p>` : ''}<div class="stack">
         <button type="button" class="btn ghost" data-x="csv">Операции в CSV</button>
         ${app.demo ? '<button type="button" class="btn" data-x="exit">Выйти из примера</button>' : `<button type="button" class="btn ghost" data-x="backup">Сохранить зашифрованную копию</button>
         <button type="button" class="btn ghost" data-x="restore">Восстановить из копии</button>
         <button type="button" class="btn ghost" data-x="lock">Заблокировать</button>
         <button type="button" class="btn danger" data-x="wipe">Стереть с этого устройства</button>`}</div></section>`,
     onSave: (v) => {
-      const values = { ...r.values };
+      const edits = {}; // только то, что изменили в форме: остальное могла обновить синхронизация
       for (const c of ['ARS', 'EUR', 'RUB']) {
         const inputEl = s.form.elements[`rate_${c}`];
         if (inputEl.value === inputEl.defaultValue) continue;
-        if (!inputEl.value.trim()) { delete values[c]; continue; }
+        if (!inputEl.value.trim()) { edits[c] = null; continue; }
         const x = D.parseNum(inputEl.value, { thousands: false });
         if (!(x > 0)) throw new Error(`Курс ${c}: введи число больше нуля`);
-        values[c] = { v: x, manual: true };
+        edits[c] = { v: x, manual: true };
       }
       const categories = [...new Set(v.categories.split('\n').map((x) => x.trim()).filter(Boolean))];
-      const refetch = v.arsSource !== src || ['ARS', 'EUR', 'RUB'].some((c) => !values[c]);
-      app.commit((x) => D.put(D.put(x, { ...st, id: 'settings', type: 'settings', base: v.base, categories }), { ...r, id: 'rates', type: 'rates', values, arsSource: v.arsSource }), 'Сохранено');
-      if (refetch) updateRates(true);
+      const newSource = v.arsSource !== src;
+      app.commit((x) => {
+        const next = D.put(x, { ...st, id: 'settings', type: 'settings', base: v.base, categories });
+        if (!newSource && !Object.keys(edits).length) return next;
+        const cur = D.get(next, 'rates') ?? r;
+        const values = { ...cur.values };
+        for (const [c, e] of Object.entries(edits)) if (e) values[c] = e; else delete values[c];
+        return D.put(next, { ...cur, id: 'rates', type: 'rates', values, ...(newSource && { arsSource: v.arsSource }) });
+      }, 'Сохранено');
+      const values = D.get(app.state, 'rates')?.values ?? {};
+      if (newSource || ['ARS', 'EUR', 'RUB'].some((c) => !values[c])) updateRates(true);
     },
   });
   s.form.addEventListener('click', async (e) => {
@@ -247,8 +283,7 @@ const newGate = () => gate(`<h1>Прилив</h1><p>Счета в разных �
 async (v) => {
   if (v.password.length < 12) throw new Error('Пароль короче 12 символов');
   if (v.password !== v.again) throw new Error('Пароли не совпадают');
-  app.vault = await deriveVault(v.password);
-  await store.write('state', await seal(app.vault, app.state));
+  await saveState(await deriveVault(v.password));
   await remember(v); enter();
 });
 const joinGate = () => gate(`<h1>Подключить данные</h1>${githubFields()}${input('Пароль от данных', 'password', '', 'type="password" autocomplete="current-password"')}${REMEMBER}
@@ -260,8 +295,8 @@ async (v) => {
   if (!remote) throw new Error('В этом репозитории ещё нет данных. Вернись и создай новое хранилище');
   const vault = await deriveVault(v.password, remote.env.salt, remote.env.iter);
   app.state = await open(vault, remote.env);
-  app.vault = vault; app.cfg = cfg;
-  await persist(); await saveCfg(); await remember(v); enter();
+  await saveState(vault); app.cfg = cfg;
+  await saveCfg(); await remember(v); enter();
 });
 const unlockGate = (env) => gate(`<h1>Прилив</h1>${input('Пароль', 'password', '', 'type="password" autocomplete="current-password"')}${REMEMBER}<button class="btn" type="submit">Открыть</button>`,
   async (v) => {
@@ -302,7 +337,7 @@ document.addEventListener('click', (e) => {
 $('#sheet').addEventListener('click', (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); });
 document.addEventListener('visibilitychange', () => {
   if (!app.vault || document.body.classList.contains('locked')) return;
-  if (document.visibilityState === 'hidden') { if (dirty) runSync(); } else { if (app.today !== D.localToday()) render(); updateRates(); runSync(); }
+  if (document.visibilityState === 'hidden') { if (dirty) runSync(); } else { if (app.today !== D.localToday()) render(); pickUp(); updateRates(); runSync(); }
 });
 window.addEventListener('online', runSync);
 let w = innerWidth;
