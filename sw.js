@@ -1,7 +1,7 @@
 // Сначала сеть (свежая версия), без сети — сохранённая копия. Чужие адреса не трогаем.
-const CACHE = 'priliv-v6';
+const CACHE = 'priliv-v7';
 const FILES = ['./', 'css/style.css', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-180.png',
-  ...['agent', 'app', 'changes', 'chart', 'crypto', 'demo', 'domain', 'format', 'forms', 'import', 'papers', 'rates', 'review', 'schema', 'statement', 'store', 'sync', 'views'].map((f) => `js/${f}.js`)];
+  ...['agent', 'app', 'changes', 'chart', 'crypto', 'demo', 'domain', 'format', 'forms', 'gemini', 'import', 'papers', 'rates', 'reader', 'review', 'schema', 'statement', 'store', 'sync', 'views'].map((f) => `js/${f}.js`)];
 self.addEventListener('install', (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys()
   .then((ks) => Promise.all(ks.filter((k) => k.startsWith('priliv-') && k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())));
