@@ -47,6 +47,10 @@ export const remove = (state, id, now = Date.now()) => {
   return prev ? put(state, { id, type: prev.type, deleted: true }, now) : state;
 };
 
+/** Документы и условия счёта. Удаляются вместе с ним. */
+export const papersOf = (state, accountId) => ['doc', 'term'].flatMap((t) => list(state, t)).filter((i) => i.accountId === accountId);
+export const removeAccount = (state, id, now = Date.now()) => papersOf(state, id).reduce((s, i) => remove(s, i.id, now), remove(state, id, now));
+
 /** Побеждает более поздняя правка записи; при равенстве — удаление. */
 export const merge = (a, b) => {
   const items = { ...a.items };

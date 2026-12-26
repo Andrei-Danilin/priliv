@@ -5,7 +5,7 @@ import { esc, field, num, pct, day, plural } from './format.js';
 const dlg = () => document.getElementById('sheet');
 export const uid = () => crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
 
-/** Нижний лист с формой. onSave(values) бросает Error с текстом — он показывается в форме. */
+/** Нижний лист с формой. onSave(values) бросает Error с текстом — он показывается в форме. false из onSave и onDelete оставляет лист открытым. */
 export const sheet = ({ title, body, save = 'Сохранить', onSave, onDelete, sure = 'Точно удалить?', onInput, focus }) => {
   const d = dlg();
   d.innerHTML = `<form method="dialog" novalidate>
@@ -26,7 +26,7 @@ export const sheet = ({ title, body, save = 'Сохранить', onSave, onDele
     try { if ((await onSave(values(), form)) !== false) close(); } catch (x) { complain(x); } finally { btn.disabled = false; }
   };
   const del = d.querySelector('[data-del]');
-  if (del) del.onclick = () => { if (del.dataset.sure) { onDelete(); close(); } else { del.dataset.sure = '1'; del.textContent = sure; } };
+  if (del) del.onclick = () => { if (del.dataset.sure) { if (onDelete() !== false) close(); } else { del.dataset.sure = '1'; del.textContent = sure; } };
   form.oninput = (e) => onInput?.(values(), form, e.target);
   // После ввода показываем число так, как приложение его поняло
   form.onchange = (e) => {
@@ -44,7 +44,7 @@ export const input = (label, name, value = '', attrs = '', hint = '') => `<label
 export const select = (label, name, opts, value) => `<label class="f"><span>${label}</span><select name="${name}">${opts.map(([v, t]) => `<option value="${esc(v)}" ${String(v) === String(value) ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`;
 const chips = (label, name, opts, value) => `<fieldset class="f"><legend>${label}</legend><div class="chips">${opts.map(([v, t]) => `<label><input type="radio" name="${name}" value="${esc(v)}" ${v === value ? 'checked' : ''}><span>${esc(t)}</span></label>`).join('')}</div></fieldset>`;
 export const check = (label, name, on, hint = '') => `<label class="check"><input type="checkbox" name="${name}" ${on ? 'checked' : ''}><span>${label}${hint ? `<small>${hint}</small>` : ''}</span></label>`;
-const seg = (name, opts, value) => `<div class="seg" role="radiogroup">${opts.map(([v, t]) => `<label><input type="radio" name="${name}" value="${v}" ${v === value ? 'checked' : ''}><span>${t}</span></label>`).join('')}</div>`;
+export const seg = (name, opts, value) => `<div class="seg" role="radiogroup">${opts.map(([v, t]) => `<label><input type="radio" name="${name}" value="${v}" ${v === value ? 'checked' : ''}><span>${t}</span></label>`).join('')}</div>`;
 const NUM = 'inputmode="decimal" autocomplete="off" data-num';
 const amountBox = (name, value, cur, label) => `<label class="big"><span>${label}</span><span class="line"><input name="${name}" value="${esc(value)}" ${NUM} placeholder="0"><b data-cur>${esc(cur)}</b></span></label>`;
 
@@ -56,7 +56,7 @@ const needAccount = (id) => { if (!id) throw new Error('Выбери счёт');
 // Поля, которыми управляет форма. Остальные поля записи правка не трогает.
 const TX_FORM = 'kind date accountId amount note category toAccountId toAmount route loss ruleId ruleDate'.split(' ');
 const RULE_FORM = 'kind name amount currency accountId toAccountId freq interval start end from paused category delay loss index'.split(' ');
-const showIf = (form, sel, on) => form.querySelectorAll(sel).forEach((n) => { n.hidden = !on; });
+export const showIf = (form, sel, on) => form.querySelectorAll(sel).forEach((n) => { n.hidden = !on; });
 
 // ---------- операция ----------
 export const txForm = (app, { tx, kind = 'expense', preset } = {}) => {
@@ -149,14 +149,18 @@ export const txForm = (app, { tx, kind = 'expense', preset } = {}) => {
 export const accountForm = (app, acc) => {
   const now = acc ? D.balances(app.state, app.today)[acc.id] : null;
   const orphans = (s) => D.orphanRules(s, app.today).length;
+  const papers = acc ? D.papersOf(app.state, acc.id).length : 0;
   const lost = acc ? orphans(D.remove(app.state, acc.id)) - orphans(app.state) : 0;
-  sheet({
+  const after = [lost && `Из прогноза ${plural(lost, 'выпадет', 'выпадут', 'выпадут')} ${lost} ${plural(lost, 'запись', 'записи', 'записей')} плана`,
+    papers && `${lost ? 'удалятся' : 'Удалятся'} условия и документы: ${papers}`].filter(Boolean).join(', ');
+  const s = sheet({
     title: acc ? 'Счёт' : 'Новый счёт',
     focus: acc ? null : '[name=name]',
     body: `${input('Название', 'name', acc?.name, 'required maxlength="40" autocomplete="off" placeholder="Банк, кошелёк или наличные"')}
       ${acc ? `<p class="note">Валюта счёта: ${esc(acc.currency)}</p>` : select('Валюта', 'currency', D.currencies(app.state).map((c) => [c, c]), 'USD')}
       ${input('Сейчас на счёте', 'balance', acc ? field(now) : '', `inputmode="text" autocomplete="off" data-num placeholder="0"`, acc ? 'Если сумма разошлась с банком, просто впиши верную.' : '')}
-      ${check('Деньги трудно вывести', 'locked', acc?.locked, 'Счёт войдёт в общую сумму, но не в «доступно».')}`,
+      ${check('Деньги трудно вывести', 'locked', acc?.locked, 'Счёт войдёт в общую сумму, но не в «доступно».')}
+      ${acc ? `<button type="button" class="btn ghost" data-papers>Условия и документы${papers ? `: ${papers}` : ''}</button>` : ''}`,
     onSave: (v) => {
       const name = v.name.trim();
       if (!name) throw new Error('Дай счёту название');
@@ -166,9 +170,10 @@ export const accountForm = (app, acc) => {
       const opening = acc ? (v.balance === field(now) ? acc.opening : acc.opening + bal - now) : bal;
       app.commit((s) => D.put(s, { ...acc, id: acc?.id ?? uid(), type: 'account', name, currency: acc?.currency ?? v.currency, opening, locked: !!v.locked }), 'Счёт сохранён');
     },
-    onDelete: acc && (() => app.commit((s) => D.remove(s, acc.id), 'Счёт удалён')),
-    sure: lost ? `Точно удалить? Из прогноза ${plural(lost, 'выпадет', 'выпадут', 'выпадут')} ${lost} ${plural(lost, 'запись', 'записи', 'записей')} плана` : undefined,
+    onDelete: acc && (() => app.commit((s) => D.removeAccount(s, acc.id), 'Счёт удалён')),
+    sure: after ? `Точно удалить? ${after}` : undefined,
   });
+  if (acc) s.form.querySelector('[data-papers]').onclick = () => app.papers(acc.id);
 };
 
 // ---------- правило плана ----------

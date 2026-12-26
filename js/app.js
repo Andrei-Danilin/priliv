@@ -8,6 +8,7 @@ import { esc, field, day } from './format.js';
 import { home, plan, forecastView, chartData, operations } from './views.js';
 import { drawChart } from './chart.js';
 import { sheet, input, select, check, txForm, accountForm, ruleForm, confirmDue, dueSheet } from './forms.js';
+import { papersSheet } from './papers.js';
 import { demoState } from './demo.js';
 
 const $ = (s) => document.querySelector(s);
@@ -25,6 +26,7 @@ const app = {
     render(); persist(); scheduleSync();
     if (message) app.toast(message);
   },
+  papers: (id) => papersSheet(app, id),
   toast(text) {
     const t = $('#toast');
     t.textContent = text; t.classList.add('on');
