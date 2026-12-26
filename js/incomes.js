@@ -6,7 +6,7 @@ import { sheet, input, select, txForm, uid } from './forms.js';
 import { fresh, filled } from './papers.js';
 import { CHECK } from './catalog.js';
 
-const LAW_FORM = 'name kind country scope due source checkedOn checkAgain'.split(' ');
+const LAW_FORM = 'name kind country scope currency due source checkedOn checkAgain'.split(' ');
 const STATE = { filed: ['', 'подана'], late: ['bad', 'срок прошёл, подача не отмечена'], soon: ['bad', 'срок скоро'], later: ['soft', 'ещё не подана'] };
 const GAP = { origin: 'происхождение', proof: 'подтверждение', declarations: 'декларация' };
 const incomeName = (t) => t.note || TYPES.tx.fields.origin.options[t.origin] || 'Доход';
@@ -48,10 +48,11 @@ export const incomesSheet = (app, year) => {
 export const filingSheet = (app, lawId, year) => {
   const d = D.declarations(app.state, app.today).find((x) => x.law.id === lawId && x.year === year);
   if (!d) return;
-  sheet({
+  const s = sheet({
     title: d.law.name,
     body: `<p class="note">За ${year} год, подать до ${dayYear(d.date)}. ${d.n ? `Отмечено доходов: ${d.n}, на сумму ${esc(sumText(d.sums))}.` : 'Ни один доход не отмечен.'}</p>
-      ${input('Когда подана', 'date', d.filing?.date ?? app.today, 'type="date" required')}`,
+      ${input('Когда подана', 'date', d.filing?.date ?? app.today, 'type="date" required')}
+      <button type="button" class="btn ghost" data-report>Отчёт за год: PDF и таблица</button>`,
     save: 'Подана',
     onSave: (v) => {
       app.commit((s) => D.put(s, fresh({ ...d.filing, id: d.filing?.id ?? uid(), type: 'filing', lawId, year, ...filled({ date: v.date }) })), 'Отмечено');
@@ -60,6 +61,7 @@ export const filingSheet = (app, lawId, year) => {
     onDelete: d.filing && (() => { app.commit((s) => D.remove(s, d.filing.id), 'Отметка снята'); incomesSheet(app, year); return false; }),
     sure: 'Точно снять отметку о подаче?',
   });
+  s.form.querySelector('[data-report]').onclick = () => app.module('year-report', { law: lawId, year });
 };
 
 // ---------- виды деклараций ----------
@@ -81,6 +83,7 @@ const lawForm = (app, law) => {
     body: `${input('Название', 'name', l.name, 'maxlength="60" autocomplete="off"')}
       ${select('Страна', 'country', [['', 'Выбери'], ...countries()], l.country ?? '')}
       ${select('Чего касается', 'scope', Object.entries(TYPES.law.fields.scope.options), l.scope)}
+      ${select('Валюта декларации', 'currency', [['', 'Не указана'], ...[...new Set([...D.currencies(app.state), ...(l.currency ? [l.currency] : [])])].map((c) => [c, c])], l.currency ?? '')}
       ${rows.map((r, i) => `<div class="two even">${input('За год', `year${i}`, r.year, 'inputmode="numeric" maxlength="4" autocomplete="off"')}${input('Подать до', `date${i}`, r.date ?? '', 'type="date"')}</div>`).join('')}
       <p class="note">Год без даты не сохранится. Следующий появится после сохранения.</p>
       ${input('Источник', 'source', l.source, 'maxlength="300" autocomplete="off" placeholder="Ссылка или описание"')}
@@ -91,7 +94,7 @@ const lawForm = (app, law) => {
       if (new Set(list.map((r) => r.year)).size < list.length) throw new Error('Один год указан дважды');
       if (!list.length) throw new Error('Укажи хотя бы один срок подачи');
       const item = { ...carry(law, LAW_FORM), id: law?.id ?? uid(), type: 'law', kind: 'declaration', due: list,
-        ...filled({ name: v.name.trim(), country: v.country, scope: v.scope, source: v.source.trim(), checkedOn: v.checkedOn, checkAgain: v.checkAgain }) };
+        ...filled({ name: v.name.trim(), country: v.country, scope: v.scope, currency: v.currency, source: v.source.trim(), checkedOn: v.checkedOn, checkAgain: v.checkAgain }) };
       return back((s) => D.put(s, fresh(item)), 'Декларация сохранена');
     },
     onDelete: law && (() => back((s) => D.removeLaw(s, law.id), 'Декларация удалена')),
