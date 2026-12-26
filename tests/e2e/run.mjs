@@ -231,6 +231,7 @@ const CASES = {
     await p.click('#sheet [data-id]'); assert.equal(await p.inputValue('#sheet [name=year1]'), '2027'); await p.click('[data-close]');
     assert.match(await p.locator('.alert.warn').innerText(), /Отчёт <b> за 2026 год: подать до 15 янв/);
     // доход с подтверждением и без
+    await p.click('[data-act=add]'); assert.ok(!(await p.locator('#sheet [data-i]').isVisible())); await p.click('[data-close]'); // происхождение есть только у дохода
     await income('300'); await p.click('#sheet [data-i] summary'); await p.selectOption('#sheet [name=origin]', 'contract'); await p.fill('#sheet [name=proof]', 'Папка'); await p.locator('#sheet .check', { hasText: 'Отчёт <b>' }).click(); await save(p);
     await income('100'); await save(p);
     await p.click('nav [data-go=ops]'); await p.locator('[data-k=income]').click(); await p.click('main [data-act=incomes]');

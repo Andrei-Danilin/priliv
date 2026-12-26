@@ -291,7 +291,7 @@ export const txForm = (app, { tx, kind = 'expense', preset, due, sample } = {}) 
         v.amount = form.elements.amount.value = sum === null ? '' : field(tidy(sum));
       }
       if (via) exchange.update(v, form, target);
-      showIf(form, '[data-t]', v.kind === 'transfer');
+      showIf(form, '[data-t]', v.kind === 'transfer'); showIf(form, '[data-i]', v.kind === 'income');
       showIf(form, '[data-e]', v.kind === 'expense');
       const legend = form.querySelector('[name=accountId]').closest('fieldset').querySelector('legend');
       legend.textContent = { expense: via ? 'Оплатил со счёта' : 'Со счёта', transfer: 'Со счёта', income: 'На счёт' }[v.kind];
