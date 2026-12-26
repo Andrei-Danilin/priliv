@@ -143,6 +143,35 @@ export const TYPES = {
       index: { t: 'index', label: 'Индексация', hint: '{ pct, every, next }: рост в %, раз в сколько месяцев, ближайшее повышение' },
     },
   },
+  doc: {
+    label: 'Документ', order: [Object.keys(PERIOD)],
+    fields: {
+      name: NAME,
+      kind: pick('Вид', { terms: 'Условия', statement: 'Выписка', other: 'Другое' }, { req: true }),
+      serviceId: ref('service', 'Сервис'), accountId: ref('account', 'Счёт'),
+      date: date('Дата документа', { kinds: ['terms', 'other'], req: true }),
+      from: date('Начало периода', { kinds: ['statement'], req: true }), to: date('Конец периода', { kinds: ['statement'], req: true }),
+      original: text('Где лежит оригинал', { private: true, hint: 'Папка или ссылка. Сам файл в приложении не хранится' }),
+      hash: text('Отпечаток файла', { hint: 'Ставит приложение при загрузке, чтобы не принять файл дважды' }),
+    },
+    check: (i) => (!i.serviceId && !i.accountId ? 'Укажи сервис или счёт' : ''),
+  },
+  term: {
+    label: 'Условие', order: [Object.keys(PERIOD), ['min', 'max']],
+    fields: {
+      kind: pick('Вид', { transfer: 'Комиссия за перевод', conversion: 'Конвертация', upkeep: 'Обслуживание', withdrawal: 'Снятие', limit: 'Лимит', deadline: 'Срок', interest: 'Процент на остаток', restriction: 'Ограничение', other: 'Другое' }, { req: true }),
+      serviceId: ref('service', 'Сервис'), accountId: ref('account', 'Счёт'),
+      value: num('Значение', { req: (i) => i.kind !== 'restriction' && i.kind !== 'other', hint: 'Можно 0' }),
+      unit: pick('Единица', { pct: '%', sum: 'Сумма', days: 'Дни' }, { req: (i) => !empty(i.value) }),
+      min: num('Не меньше'), max: num('Не больше'),
+      currency: currency('Валюта', { req: (i) => i.unit === 'sum' || !empty(i.min) || !empty(i.max), hint: 'Для суммы, минимума и максимума' }),
+      text: text('Когда действует', { req: (i) => empty(i.value), hint: 'Своими словами, например «только для SWIFT»' }),
+      ...PERIOD,
+      docId: ref('doc', 'Документ', { agent: true }), page: num('Страница', { agent: true, min: 1 }), quote: text('Цитата', { agent: true }),
+      confirmed: bool('Проверено владельцем', { hint: 'Непроверенное условие в расчёты не входит' }),
+    },
+    check: (i) => (!i.serviceId && !i.accountId ? 'Укажи сервис или счёт' : ''),
+  },
   settings: {
     label: 'Общие настройки',
     fields: {
@@ -200,7 +229,7 @@ export const problems = (item, { by } = {}) => {
       if ((typeof f.req === 'function' ? f.req(item) : f.req) || (by === 'agent' && f.agent)) out.push({ field, text: `${f.label}: не заполнено` });
     } else if (!OK[f.t](v, f)) out.push({ field, text: `${f.label}: неверное значение` });
   }
-  for (const [a, b] of type.order ?? []) if (!empty(item[a]) && !empty(item[b]) && item[a] > item[b]) out.push({ field: b, text: `${type.fields[b].label}: меньше начала` });
+  for (const [a, b] of type.order ?? []) if (!empty(item[a]) && !empty(item[b]) && item[a] > item[b]) out.push({ field: b, text: `${type.fields[b].label}: раньше или меньше, чем «${type.fields[a].label}»` });
   const extra = type.check?.(item);
   if (extra) out.push({ field: 'kind', text: extra });
   return out;

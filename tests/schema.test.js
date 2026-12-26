@@ -64,3 +64,19 @@ test('списки: свои вместо начальных, используе
 test('docs/fields.md собран из текущего описания', () => {
   assert.equal(fs.readFileSync(path.resolve(import.meta.dirname, '../docs/fields.md'), 'utf8'), fieldsDoc(), 'выполни npm run fields');
 });
+test('условие и документ: к чему относятся, единицы, источник', () => {
+  const term = { type: 'term', kind: 'transfer', accountId: 'a', value: 1, unit: 'pct' };
+  assert.deepEqual(bad(term), []);
+  assert.deepEqual(bad({ ...term, accountId: undefined }), ['kind']); assert.deepEqual(bad({ ...term, accountId: undefined, serviceId: 's' }), []);
+  assert.deepEqual(bad({ ...term, min: 10 }), ['currency']); assert.deepEqual(bad({ ...term, unit: 'sum' }), ['currency']);
+  assert.deepEqual(bad({ ...term, value: undefined, unit: undefined }), ['value', 'text']);
+  assert.deepEqual(bad({ type: 'term', kind: 'restriction', accountId: 'a', text: 'Нет переводов за границу' }), []);
+  assert.deepEqual(bad(term, { by: 'agent' }), ['docId', 'page', 'quote']);
+  assert.deepEqual(bad({ type: 'doc', kind: 'terms', name: 'Тарифы', accountId: 'a' }), ['date']);
+  assert.deepEqual(bad({ type: 'doc', kind: 'statement', name: 'Декабрь', accountId: 'a', from: '2026-12-01', to: '2026-11-01' }), ['to']);
+});
+test('вместе со счётом удаляются его документы и условия, чужие остаются', () => {
+  const s = [{ id: 'a', type: 'account' }, { id: 'd', type: 'doc', accountId: 'a' }, { id: 't', type: 'term', accountId: 'a' }, { id: 'o', type: 'term', accountId: 'b' }, { id: 'x', type: 'tx', accountId: 'a' }].reduce((x, i) => D.put(x, i, 1), D.emptyState());
+  const next = D.removeAccount(s, 'a', 2);
+  assert.deepEqual(Object.values(next.items).filter((i) => !i.deleted).map((i) => i.id), ['o', 'x']);
+});

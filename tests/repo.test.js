@@ -21,7 +21,7 @@ test('CSP не ослаблена, список внешних адресов п
 
 test('нет зависимостей в рантайме', () => {
   assert.deepEqual(Object.keys(JSON.parse(read('package.json')).dependencies ?? {}), []);
-  for (const f of modules) for (const [, from] of read(`js/${f}`).matchAll(/(?:\bfrom|\bimport)\s*\(?\s*['"]([^'"]+)['"]/g)) assert.match(from, /^\.\//, `${f}: ${from}`);
+  for (const f of modules) for (const [, from] of read(`js/${f}`).matchAll(/(?<!['"])(?:\bfrom|\bimport)\s*\(?\s*['"]([^'"]+)['"]/g)) assert.match(from, /^\.\//, `${f}: ${from}`);
 });
 
 test('в коде нет var', () => {
