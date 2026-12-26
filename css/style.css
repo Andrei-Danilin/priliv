@@ -190,3 +190,6 @@ dialog header .link { white-space: nowrap; }
   @keyframes up { from { transform: translateY(40px); opacity: 0; } }
 }
 @media (max-width: 380px) { .now h1 { font-size: 38px; } .table { font-size: 15px; } .tr { padding: 12px 10px; } }
+.rival { display: block; margin-top: 8px; padding: 10px 0 2px 12px; border-left: 3px solid var(--bad); }
+.rival p { margin: 0 0 8px; }
+.rival .chips label { max-width: 100%; } .rival .chips label span { white-space: normal; font-size: 15px; }
