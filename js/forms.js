@@ -54,7 +54,7 @@ const accOpts = (state) => D.accountGroups(state).flatMap((g) => g.accounts).map
 const withGone = (state, id) => (id && !D.get(state, id) ? [[id, 'Удалённый счёт']] : []);
 const needAccount = (id) => { if (!id) throw new Error('Выбери счёт'); };
 // Поля, которыми управляет форма. Остальные поля записи правка не трогает.
-const TX_FORM = 'kind date accountId amount note category toAccountId toAmount route routeId loss fee feeCurrency feeAccountId origin proof declarationIds ruleId ruleDate'.split(' ');
+const TX_FORM = 'kind date accountId amount note category toAccountId toAmount route routeId loss fee feeCurrency feeAccountId exchangeId origin proof declarationIds ruleId ruleDate'.split(' ');
 const RULE_FORM = 'kind name amount currency accountId toAccountId freq interval start end from paused category delay loss index'.split(' ');
 export const showIf = (form, sel, on) => form.querySelectorAll(sel).forEach((n) => { n.hidden = !on; });
 
@@ -75,8 +75,100 @@ export const nextRepeat = (rule, today) => {
   return D.occurrences(rule, from, D.addMonths(from, 13))[0];
 };
 
+// ---------- оплата через обмен ----------
+const NEW = 'new'; // счёт наличных, которого ещё нет: появится вместе с операцией
+const rateText = (v) => (v > 0 ? String(Number(v.toPrecision(7))).replace('.', ',') : '');
+/**
+ * Блок «Сначала обменял» в форме расхода: откуда, сколько отдал, курс, сколько получил. Меняешь одно число, остальные пересчитываются.
+ * linked — уже записанный обмен этой операции, sample — обмен прошлой оплаты: из него берутся только счёт и способ, но не курс.
+ */
+const exchangeBlock = (state, { linked, sample, cur, nameOf }) => {
+  const rates = D.ratesOf(state);
+  const accounts = D.list(state, 'account');
+  const past = D.list(state, 'tx').sort((a, b) => b.updatedAt - a.updatedAt).map((t) => D.exchangeOf(state, t)).find((x) => x && D.get(state, x.accountId));
+  const like = linked ?? sample ?? past;
+  const from = like?.accountId ?? (accounts.length === 1 ? accounts[0].id : undefined);
+  const names = [...new Set([...D.routeNames(state), ...(linked?.route ? [linked.route] : [])])];
+  const x = linked ? { sent: linked.amount, got: linked.toAmount, rate: linked.toAmount / linked.amount } : { sent: NaN, got: NaN, rate: NaN };
+  const typed = new Set(linked ? ['sent', 'got'] : []);
+  let pair = null;
+  // Курс показываем числом больше единицы: «1 480 ARS за 1 USDT», а не «0,0007 USDT за 1 ARS»
+  const flipped = (a, b) => { const fair = D.convert(1, a, b, rates); return fair !== null && fair < 1; };
+  const html = `<div data-x>${check('Сначала обменял', 'via', linked || sample, 'P2P, обменник или снятие. Запишутся обмен и оплата, сдача останется на счёте.')}
+    <div data-xf>${chips('Обменял со счёта', 'exFrom', [...accOpts(state), ...withGone(state, linked?.accountId)], from)}
+      <div class="two even">${input('<i data-l="sent"></i>', 'exSent', '', 'inputmode="decimal" autocomplete="off" placeholder="0"')}${input('<i data-l="rate"></i>', 'exRate', '', 'inputmode="decimal" autocomplete="off" placeholder="0"')}</div>
+      ${input('<i data-l="got"></i>', 'exGot', '', 'inputmode="decimal" autocomplete="off" placeholder="0"')}
+      <p class="note" data-xnote></p>
+      ${select('Как менял', 'exRoute', names.map((n) => [n, n]), like?.route ?? names.find((n) => n === 'Обмен') ?? names[0])}</div></div>`;
+
+  const update = (v, form, target) => {
+    const a = cur(v.exFrom); const b = cur(v.accountId);
+    const next = `${a}|${b}`;
+    if (pair !== null && pair !== next) { // другая валюта: прежние числа к ней не относятся
+      const [a0, b0] = pair.split('|');
+      if (a0 !== a) { typed.delete('sent'); x.sent = NaN; }
+      if (b0 !== b) { typed.delete('got'); x.got = NaN; }
+      x.rate = NaN;
+    }
+    if (a && a === b && !(x.rate > 0)) x.rate = 1;
+    pair = next;
+    const flip = flipped(a, b);
+    const key = { exSent: 'sent', exRate: 'rate', exGot: 'got' }[target?.name];
+    if (key) {
+      const n = D.parseNum(target.value, { thousands: key !== 'rate' });
+      x[key] = key === 'rate' && flip ? 1 / n : n;
+      if (n > 0) typed.add(key); else typed.delete(key);
+      if (key === 'rate' && typed.has('sent')) typed.delete('got');
+    }
+    const pay = D.parseNum(v.amount);
+    if (target || !linked) Object.assign(x, D.solveExchange({ ...x, pay }, key ?? 'pay', [...typed]));
+    const put = (name, text) => { if (target?.name !== name) form.elements[name].value = text; };
+    put('exSent', field(x.sent)); put('exGot', field(x.got)); put('exRate', rateText(flip ? 1 / x.rate : x.rate));
+    const fair = a && b ? D.convert(1, a, b, rates) : null;
+    form.elements.exRate.placeholder = fair ? rateText(flip ? 1 / fair : fair) : '0';
+    const label = (k, text) => { form.querySelector(`[data-l=${k}]`).textContent = text; };
+    label('sent', a ? `Отдал, ${a}` : 'Отдал'); label('got', b ? `Получил, ${b}` : 'Получил');
+    label('rate', a && b ? `Курс, ${flip ? `${a} за 1 ${b}` : `${b} за 1 ${a}`}` : 'Курс');
+    const parts = [];
+    if (x.sent > 0 && x.got > 0 && a && b) {
+      const loss = D.transferLoss(x.sent, a, x.got, b, rates);
+      if (loss !== null && Math.abs(loss) >= 0.05) parts.push(loss > 0 ? `Потери ${pct(loss)}.` : `Выгоднее курса на ${pct(-loss)}.`);
+      const rest = x.got - pay;
+      if (rest > 0.005) parts.push(`Сдача ${num(rest)} ${b} останется на счёте «${nameOf(v.accountId)}».`);
+      if (rest < -0.005) parts.push(`Ещё ${num(-rest)} ${b} спишется с остатка счёта «${nameOf(v.accountId)}».`);
+    }
+    form.querySelector('[data-xnote]').textContent = parts.join(' ');
+  };
+
+  /** Запись перевода для этой оплаты. */
+  const read = (v, accountId) => {
+    if (!v.exFrom) throw new Error('Выбери, с какого счёта обменял');
+    if (v.exFrom === v.accountId) throw new Error('Обмен: выбери два разных счёта');
+    const { sent, got } = x;
+    if (!(sent > 0 && got > 0)) throw new Error('Обмен: укажи курс или сколько отдал и получил');
+    const amount = linked?.amount === sent ? sent : Math.round(sent * 100) / 100;
+    const toAmount = linked?.toAmount === got ? got : Math.round(got * 100) / 100;
+    if (!(amount > 0 && toAmount > 0)) throw new Error('Обмен: сумма слишком маленькая');
+    const sameFrom = linked?.accountId === v.exFrom;
+    const sameWay = sameFrom && linked.toAccountId === accountId;
+    const { loss, routeId, fee, feeCurrency, feeAccountId, ...rest } = linked ?? {};
+    const out = { ...rest, id: linked?.id ?? uid(), type: 'tx', kind: 'transfer', date: v.date, accountId: v.exFrom, toAccountId: accountId, amount, toAmount, route: v.exRoute };
+    // Комиссия, внесённая в самом переводе, остаётся, пока счёт отправки тот же
+    if (sameFrom && fee) Object.assign(out, { fee, ...(feeCurrency && { feeCurrency }), ...(feeAccountId && { feeAccountId }) });
+    const tariff = sameWay && linked.route === v.exRoute ? routeId : D.matchRoute(state, v.exRoute, v.exFrom, accountId)?.id;
+    if (tariff) out.routeId = tariff;
+    const a = cur(v.exFrom); const b = cur(v.accountId);
+    const now = sameWay && linked.amount === amount && linked.toAmount === toAmount ? loss
+      : a && b ? D.transferLoss(amount, a, toAmount, b, rates, out.fee ? D.convert(out.fee, out.feeCurrency ?? a, a, rates) : 0) : null;
+    if (now != null) out.loss = now;
+    return out;
+  };
+  return { html, update, read };
+};
+
 // ---------- операция ----------
-export const txForm = (app, { tx, kind = 'expense', preset } = {}) => {
+/** due — сумма по плану { amount, currency }: пока её не поправили, она пересчитывается в валюту выбранного счёта. sample — обмен прошлой такой оплаты. */
+export const txForm = (app, { tx, kind = 'expense', preset, due, sample } = {}) => {
   const { state } = app;
   const accounts = D.list(state, 'account');
   if (!accounts.length) return accountForm(app);
@@ -84,7 +176,7 @@ export const txForm = (app, { tx, kind = 'expense', preset } = {}) => {
   const lastOf = (k) => recent.find((t) => t.kind === k && D.get(state, t.accountId));
   const t = tx ?? { kind, date: app.today, ...preset };
   const last = lastOf(t.kind);
-  const from = t.accountId ?? last?.accountId ?? accounts[0].id;
+  const from = t.accountId ?? (due ? undefined : last?.accountId ?? accounts[0].id);
   const to = t.toAccountId ?? (last?.toAccountId !== from ? last?.toAccountId : null) ?? accounts.find((a) => a.id !== from)?.id;
   // Частые категории первыми: быстрее попасть пальцем
   const freq = recent.slice(0, 200).reduce((m, x) => { if (x.category) m[x.category] = (m[x.category] || 0) + 1; return m; }, {});
@@ -92,7 +184,14 @@ export const txForm = (app, { tx, kind = 'expense', preset } = {}) => {
   const kinds = [['expense', 'Расход'], ['transfer', 'Перевод'], ['income', 'Доход']].filter(([k]) => k !== 'transfer' || t.kind === k || accounts.length > 1);
   const rates = D.ratesOf(state);
   const canRepeat = !tx && !t.ruleId; // у события плана повтор уже есть
-  const cur = (id) => D.get(state, id)?.currency ?? '';
+  const linked = D.exchangeOf(state, tx);
+  // Платил наличными впервые: счёт наличных можно завести прямо здесь
+  const cash = due && accounts.find((a) => a.currency === due.currency && (D.isCash(state, a) || /налич/i.test(a.name)));
+  const purse = D.list(state, 'service').find((x) => x.kind === 'cash') ?? { id: uid(), type: 'service', name: 'Наличные', kind: 'cash' };
+  const newCash = due && t.kind === 'expense' && !cash ? { id: uid(), name: D.bankAccountName(purse.name, due.currency), currency: due.currency, opening: 0 } : null;
+  const cur = (id) => (id === NEW ? newCash?.currency : D.get(state, id)?.currency) ?? '';
+  const exchange = exchangeBlock(state, { linked, sample, cur, nameOf: (id) => (id === NEW ? newCash.name : D.get(state, id)?.name ?? 'удалённый счёт') });
+  let amountTouched = !due;
   // Откуда списана отдельная комиссия: '' — счёт отправки, 'a:id' — другой счёт, 'c:SOL' — счёт неизвестен
   const feeFrom = t.feeAccountId ? `a:${t.feeAccountId}` : t.feeCurrency && t.feeCurrency !== cur(t.accountId) ? `c:${t.feeCurrency}` : '';
   const feeText = t.fee ? String(t.fee).replace('.', ',') : '';
@@ -121,7 +220,7 @@ export const txForm = (app, { tx, kind = 'expense', preset } = {}) => {
     focus: tx || t.amount ? null : '[name=amount]',
     body: `${seg('kind', kinds, t.kind)}
       ${amountBox('amount', field(t.amount), '', 'Сумма')}
-      ${chips('Счёт', 'accountId', [...accOpts(state), ...withGone(state, tx?.accountId)], from)}
+      ${chips('Счёт', 'accountId', [...accOpts(state), ...withGone(state, tx?.accountId), ...(newCash ? [[NEW, `${newCash.name}, новый счёт`]] : [])], from)}
       <div data-t>${chips('На счёт', 'toAccountId', [...accOpts(state), ...withGone(state, tx?.toAccountId)], to)}
         ${amountBox('toAmount', field(t.toAmount), '', 'Пришло')}
         <p class="note" data-loss></p>
@@ -135,18 +234,33 @@ export const txForm = (app, { tx, kind = 'expense', preset } = {}) => {
         ${select('Происхождение', 'origin', [['', 'Не указано'], ...Object.entries(TYPES.tx.fields.origin.options)], t.origin ?? '')}
         ${input('Подтверждение', 'proof', t.proof, 'maxlength="200" autocomplete="off" placeholder="Договор, папка на диске"', 'Где лежит документ.')}
         ${laws.map((l, i) => check(esc(`Входит в «${l.name}»`), `law${i}`, t.declarationIds?.includes(l.id))).join('') || '<p class="note">Виды деклараций добавляются в настройках, в разделе «Справочники».</p>'}</details></div>
+      ${exchange.html}
       <div data-e>${chips('Категория', 'category', cats.map((c) => [c, c]), t.category)}</div>
       ${input('Дата', 'date', t.date, 'type="date" required')}
       ${canRepeat ? `<div data-r>${select('Повторять', 'repeat', REPEAT, '')}<p class="note" data-next></p></div>` : ''}
       ${input('Заметка', 'note', t.note, 'maxlength="120" autocomplete="off"')}`,
-    onInput: (v, form) => {
+    onInput: (v, form, target) => {
+      const via = v.kind === 'expense' && !!v.via;
+      showIf(form, '[data-x]', v.kind === 'expense'); showIf(form, '[data-xf]', via);
+      const pickAccount = (id) => { for (const el of form.querySelectorAll('[name=accountId]')) el.checked = el.value === id; v.accountId = id; };
+      if (newCash) {
+        form.querySelector(`[name=accountId][value=${NEW}]`).closest('label').hidden = !via;
+        if (target?.name === 'via' && via && cur(v.accountId) !== due.currency) pickAccount(NEW);
+        if (!via && v.accountId === NEW) pickAccount(undefined);
+      } else if (cash && target?.name === 'via' && via && cur(v.accountId) !== due.currency) pickAccount(cash.id);
+      if (target?.name === 'amount') amountTouched = true;
+      if (!amountTouched && target) {
+        const sum = D.convert(due.amount, due.currency, cur(v.accountId) || due.currency, rates);
+        v.amount = form.elements.amount.value = sum === null ? '' : field(sum);
+      }
+      if (via) exchange.update(v, form, target);
       showIf(form, '[data-t]', v.kind === 'transfer');
       showIf(form, '[data-e]', v.kind === 'expense');
       const legend = form.querySelector('[name=accountId]').closest('fieldset').querySelector('legend');
-      legend.textContent = { expense: 'Со счёта', transfer: 'Со счёта', income: 'На счёт' }[v.kind];
+      legend.textContent = { expense: via ? 'Оплатил со счёта' : 'Со счёта', transfer: 'Со счёта', income: 'На счёт' }[v.kind];
       form.querySelector('[name=amount]').closest('.big').querySelector('span').textContent = v.kind === 'transfer' ? 'Отправлено' : 'Сумма';
       const [c1, c2] = form.querySelectorAll('[data-cur]');
-      c1.textContent = cur(v.accountId); c2.textContent = cur(v.toAccountId);
+      c1.textContent = cur(v.accountId) || (due?.currency ?? ''); c2.textContent = cur(v.toAccountId);
       if (canRepeat) {
         showIf(form, '[data-r]', v.kind !== 'transfer');
         const next = v.repeat && v.date ? nextRepeat({ ...schedule(v.repeat), start: v.date }, app.today) : null;
@@ -176,7 +290,11 @@ export const txForm = (app, { tx, kind = 'expense', preset } = {}) => {
       needAccount(v.accountId);
       if (v.kind === 'transfer') needAccount(v.toAccountId);
       const amount = positive(v.amount);
-      const next = { ...carry(tx, TX_FORM, v.kind), id: tx?.id ?? uid(), type: 'tx', kind: v.kind, date: v.date, accountId: v.accountId, amount };
+      const added = v.accountId === NEW;
+      const accountId = added ? newCash.id : v.accountId;
+      const next = { ...carry(tx, TX_FORM, v.kind), id: tx?.id ?? uid(), type: 'tx', kind: v.kind, date: v.date, accountId, amount };
+      const swap = v.kind === 'expense' && v.via ? exchange.read(v, accountId) : null;
+      if (swap) next.exchangeId = swap.id;
       if (v.note.trim()) next.note = v.note.trim();
       if (t.ruleId) { next.ruleId = t.ruleId; next.ruleDate = t.ruleDate; }
       if (v.kind === 'expense') next.category = v.category || 'Другое';
@@ -205,15 +323,19 @@ export const txForm = (app, { tx, kind = 'expense', preset } = {}) => {
         const loss = same ? tx.loss : v.toAmount.trim() && cur(v.accountId) && cur(v.toAccountId) ? D.transferLoss(amount, cur(v.accountId), next.toAmount, cur(v.toAccountId), rates, inSent) : null;
         if (loss != null) next.loss = loss;
       }
-      if (v.repeat && v.kind !== 'transfer') {
-        const rule = repeatRule(next, v.repeat, cur(v.accountId), app.today, uid());
-        Object.assign(next, { ruleId: rule.id, ruleDate: next.date });
-        app.commit((s) => D.put(D.put(s, rule), next), 'Записано, повтор добавлен в план');
-        return;
-      }
-      app.commit((s) => D.put(s, next), 'Записано');
+      const rule = v.repeat && v.kind !== 'transfer' ? repeatRule(next, v.repeat, cur(v.accountId), app.today, uid()) : null;
+      if (rule) Object.assign(next, { ruleId: rule.id, ruleDate: next.date });
+      // Отметку «Сначала обменял» сняли — обмена не было, его запись убираем
+      const unused = linked && v.kind === 'expense' && !swap;
+      app.commit((x) => {
+        let out = unused ? D.remove(x, linked.id) : x;
+        if (added) out = D.saveBank(out, { service: purse, add: [newCash] });
+        return [swap, rule, next].filter(Boolean).reduce((y, i) => D.put(y, i), out);
+      },
+        rule ? 'Записано, повтор добавлен в план' : swap ? 'Записаны обмен и оплата' : 'Записано');
     },
-    onDelete: tx && (() => app.commit((s) => D.remove(s, tx.id), 'Удалено')),
+    onDelete: tx && (() => app.commit((s) => D.removeTx(s, tx.id), 'Удалено')),
+    sure: linked ? 'Точно удалить? Обмен тоже удалится' : undefined,
   });
   const origin = s.form.querySelector('[data-money]');
   if (origin) origin.onclick = () => app.money({ tx });
@@ -277,7 +399,7 @@ export const ruleForm = (app, { rule, kind = 'expense', preset } = {}) => {
   if (!accounts.length) return accountForm(app);
   const r = rule ?? { kind, freq: 'month', interval: 1, start: app.today, ...preset };
   if (!rule && r.kind === 'transfer' && accounts.length < 2) return app.toast('Для перевода нужны два счёта');
-  const accountId = r.accountId ?? accounts.find((a) => a.id !== r.toAccountId).id;
+  const accountId = rule && D.paidLater(rule) ? '' : r.accountId ?? accounts.find((a) => a.id !== r.toAccountId).id;
   const toId = r.toAccountId ?? accounts.find((a) => a.id !== accountId)?.id;
   const currency = r.currency ?? D.get(state, accountId)?.currency ?? 'USD';
   const names = { income: 'Доход', expense: 'Расход', transfer: 'Перевод' };
@@ -290,7 +412,8 @@ export const ruleForm = (app, { rule, kind = 'expense', preset } = {}) => {
     focus: rule || preset ? null : '[name=name]',
     body: `${input('Название', 'name', r.name, `required maxlength="60" autocomplete="off" placeholder="${{ income: 'Зарплата, контракт', expense: 'Аренда, школа, еда', transfer: 'Пополнение счёта' }[r.kind]}"`)}
       <div class="two">${input('Сумма', 'amount', field(r.amount), `${NUM} placeholder="0"`)}${select('Валюта', 'currency', D.currencies(state).map((c) => [c, c]), currency)}</div>
-      ${chips(r.kind === 'income' ? 'На счёт' : 'Со счёта', 'accountId', accOpts(state), accountId)}
+      ${chips(r.kind === 'income' ? 'На счёт' : 'Со счёта', 'accountId', [...accOpts(state), ...(r.kind === 'expense' ? [['', 'Решу при оплате']] : [])], accountId)}
+      <p class="note" data-later>В прогнозе сумма уменьшит общий остаток. Счёт выберешь, когда отметишь оплату.</p>
       ${r.kind === 'transfer' ? chips('На счёт', 'toAccountId', accOpts(state), toId) : ''}
       ${r.kind === 'expense' ? select('Категория', 'category', cats.map((c) => [c, c]), r.category ?? (cats.includes('Другое') ? 'Другое' : cats[0])) : ''}
       ${select('Как часто', 'freq', freqs, r.freq === 'month' || r.freq === 'week' ? r.freq + (r.interval || 1) : r.freq)}
@@ -306,6 +429,7 @@ export const ruleForm = (app, { rule, kind = 'expense', preset } = {}) => {
       </details>`,
     onInput: (v, form, target) => {
       showIf(form, '[data-budget]', v.freq === 'budget');
+      showIf(form, '[data-later]', v.accountId === '');
       form.querySelector('[data-start]').textContent = v.freq === 'once' ? 'Дата' : v.freq === 'budget' ? 'Считать с' : 'Ближайшая дата';
       if (target?.name === 'currency') curTouched = true;
       if (target?.name === 'category') catTouched = true;
@@ -314,16 +438,16 @@ export const ruleForm = (app, { rule, kind = 'expense', preset } = {}) => {
         const hit = cats.find((c) => v.name.toLowerCase().includes(c.toLowerCase()));
         if (hit) form.elements.category.value = hit;
       }
-      if (target?.name === 'accountId' && !curTouched) form.elements.currency.value = D.get(state, v.accountId).currency;
+      if (target?.name === 'accountId' && v.accountId && !curTouched) form.elements.currency.value = D.get(state, v.accountId).currency;
     },
     onSave: (v) => {
       const name = v.name.trim();
       if (!name) throw new Error('Дай название');
       if (!v.start) throw new Error('Укажи дату');
-      needAccount(v.accountId);
+      if (v.accountId !== '') needAccount(v.accountId);
       if (r.kind === 'transfer') needAccount(v.toAccountId);
       const amount = positive(v.amount);
-      const next = { ...carry(rule, RULE_FORM), id: rule?.id ?? uid(), type: 'rule', kind: r.kind, name, amount, currency: v.currency, accountId: v.accountId, ...schedule(v.freq), start: v.start };
+      const next = { ...carry(rule, RULE_FORM), id: rule?.id ?? uid(), type: 'rule', kind: r.kind, name, amount, currency: v.currency, ...(v.accountId && { accountId: v.accountId }), ...schedule(v.freq), start: v.start };
       if (r.kind === 'expense') next.category = v.category;
       const p = (s, what, max) => { if (!s?.trim()) return 0; const x = D.parseNum(s, { thousands: false }); if (!(x >= 0 && x <= max)) throw new Error(`${what}: число от 0 до ${max}`); return x; };
       if (r.kind === 'income') next.delay = Math.round(p(v.delay, 'Задержка', 60));
@@ -346,18 +470,20 @@ export const ruleForm = (app, { rule, kind = 'expense', preset } = {}) => {
   });
 };
 
-/** Подтвердить ожидаемое событие: та же форма операции, уже заполненная. */
+/** Подтвердить ожидаемое событие: та же форма операции, уже заполненная. Счёт и способ — как в прошлый раз, если в плане их нет. */
 export const confirmDue = (app, rule, date) => {
+  const { state } = app;
   const amount = D.amountAt(rule, date);
-  const rates = D.ratesOf(app.state);
-  const acc = D.get(app.state, rule.accountId);
-  const inAcc = D.convert(amount, rule.currency, acc.currency, rates);
-  const preset = { kind: rule.kind, date: app.today, accountId: acc.id, amount: inAcc === null ? undefined : Math.round(inAcc * 100) / 100, note: rule.name, category: rule.category, ruleId: rule.id, ruleDate: date };
+  const before = rule.kind === 'transfer' ? null : D.list(state, 'tx').filter((t) => t.ruleId === rule.id && t.kind === rule.kind && D.get(state, t.accountId)).sort((x, y) => y.date.localeCompare(x.date) || y.updatedAt - x.updatedAt)[0];
+  const swap = D.exchangeOf(state, before);
+  const sample = swap && D.get(state, swap.accountId) ? swap : null;
+  const acc = D.get(state, sample ? before.accountId : rule.accountId ?? before?.accountId);
+  const inAcc = D.convert(amount, rule.currency, acc?.currency ?? rule.currency, D.ratesOf(state));
+  const preset = { kind: rule.kind, date: app.today, accountId: acc?.id, amount: inAcc === null ? undefined : Math.round(inAcc * 100) / 100, note: rule.name, category: rule.category, ruleId: rule.id, ruleDate: date };
   // Происхождение и декларации — как в прошлый раз, документ у каждого поступления свой
-  const past = rule.kind === 'income' && D.list(app.state, 'tx').filter((t) => t.ruleId === rule.id).sort((a, b) => (a.date < b.date ? 1 : -1))[0];
-  if (past) Object.assign(preset, { origin: past.origin, declarationIds: past.declarationIds });
+  if (rule.kind === 'income' && before) Object.assign(preset, { origin: before.origin, declarationIds: before.declarationIds });
   if (rule.kind === 'transfer') preset.toAccountId = rule.toAccountId;
-  txForm(app, { kind: rule.kind, preset });
+  txForm(app, { kind: rule.kind, preset, due: { amount, currency: rule.currency }, sample });
 };
 export const dueSheet = (app, rule, date) => {
   const verb = { income: 'Пришло', expense: 'Оплачено', transfer: 'Переведено' }[rule.kind];

@@ -16,7 +16,7 @@ const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const show = (v, f, find) => {
   if (v == null || v === '') return 'пусто';
   if (Array.isArray(v)) return v.length ? v.map((x) => show(x, { t: f?.of, to: f?.to }, find)).join(', ') : 'пусто';
-  if (f?.t === 'ref') return find(v)?.name ?? 'удалённая запись';
+  if (f?.t === 'ref') { const x = find(v); return x ? nameOf(x) || TYPES[x.type]?.label || 'запись' : 'удалённая запись'; }
   if (f?.t === 'enum') return Object.hasOwn(f.options, v) ? f.options[v] : String(v);
   if (typeof v === 'boolean') return v ? 'да' : 'нет';
   if (typeof v === 'number') return String(v).replace('.', ','); // без округления: видно ровно то, что запишется
