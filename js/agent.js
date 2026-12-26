@@ -28,19 +28,23 @@ const about = (f) => ({
   ...(f.req && { required: typeof f.req === 'function' ? 'иногда' : true }), ...(f.agent && { agent: true }), ...(f.owner && { owner: true }), ...(f.hint && { hint: f.hint }),
 });
 
-/** Незашифрованная выгрузка. Личные поля попадают в неё только с priv: true, незнакомые приложению — никогда. */
-export const forAgent = (state, { today, priv = false }) => {
-  const types = Object.keys(TYPES).filter((t) => visible(t, priv).length);
+/**
+ * Незашифрованная выгрузка. Личные поля попадают в неё только с priv: true, незнакомые приложению — никогда.
+ * notes: true — вместе с записями базы знаний: только для файла, который владелец сохраняет сам.
+ */
+export const forAgent = (state, { today, priv = false, notes = false }) => {
+  const open = (t) => priv || (notes && t === 'note');
+  const types = Object.keys(TYPES).filter((t) => visible(t, open(t)).length);
   const items = types.flatMap((type) => D.list(state, type).map((i) => ({
     id: i.id, type, updatedAt: i.updatedAt,
-    ...Object.fromEntries(visible(type, priv).filter(([k]) => i[k] !== undefined).map(([k]) => [k, i[k]])),
+    ...Object.fromEntries(visible(type, open(type)).filter(([k]) => i[k] !== undefined).map(([k]) => [k, i[k]])),
   })));
-  const hidden = Object.entries(TYPES).filter(([, t]) => !t.system).flatMap(([type, t]) => (priv ? [] : t.private ? [type] : Object.keys(t.fields).filter((k) => t.fields[k].private).map((k) => `${type}.${k}`)));
+  const hidden = Object.entries(TYPES).filter(([, t]) => !t.system).flatMap(([type, t]) => (open(type) ? [] : t.private ? [type] : Object.keys(t.fields).filter((k) => t.fields[k].private).map((k) => `${type}.${k}`)));
   return {
     format: 'priliv-data', v: 1, today, guide: GUIDE,
     lists: { currencies: D.currencies(state), categories: D.categories(state), routes: D.routes(state) },
     balances: D.balances(state, today), hidden,
-    fields: Object.fromEntries(types.map((t) => [t, { label: TYPES[t].label, fields: Object.fromEntries(visible(t, priv).map(([k, f]) => [k, about(f)])) }])),
+    fields: Object.fromEntries(types.map((t) => [t, { label: TYPES[t].label, fields: Object.fromEntries(visible(t, open(t)).map(([k, f]) => [k, about(f)])) }])),
     items,
   };
 };

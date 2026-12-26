@@ -31,8 +31,8 @@ small { display: block; font-size: 14px; color: var(--soft); }
 .sync.ok i { background: var(--s2); border-color: var(--s2); }
 .sync.error { color: var(--bad); } .sync.error i { background: var(--bad); border-color: var(--bad); }
 .sync.busy i, .sync.wait i { background: var(--soft); }
-.gear { width: 44px; height: 44px; margin-right: -10px; display: grid; place-items: center; }
-.gear svg { width: 24px; }
+.gear, .book { width: 44px; height: 44px; display: grid; place-items: center; } .gear { margin-right: -10px; } .book { margin-left: auto; }
+.gear svg, .book svg { width: 24px; }
 
 .now { padding: 8px 0 20px; }
 .now h1 { font-size: 44px; line-height: 1.05; font-weight: 600; letter-spacing: -.02em; }

@@ -70,7 +70,7 @@ export const lawsSheet = (app) => {
   const s = sheet({ title: 'Декларации', body: `${laws.length ? `<ul class="rows">${laws.map(row).join('')}</ul>` : '<p class="note">Запиши, какие декларации подаёшь и до какого числа. Приложение напомнит за месяц.</p>'}<button type="button" class="btn ghost" data-new>Добавить декларацию</button>` });
   s.form.addEventListener('click', (e) => { const b = e.target.closest('[data-id],[data-new]'); if (b) lawForm(app, D.get(app.state, b.dataset.id)); });
 };
-const lawForm = (app, law) => {
+export const lawForm = (app, law) => {
   const l = law ?? { scope: 'income' };
   const due = [...(l.due ?? [])].sort((a, b) => a.year - b.year);
   const next = due.length ? due.at(-1).year + 1 : +app.today.slice(0, 4);

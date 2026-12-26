@@ -95,7 +95,7 @@ const actions = (app, item, managed, build, done) => ({
   onDelete: item && (() => { app.commit((s) => D.remove(s, item.id), 'Удалено'); done(); return false; }),
 });
 const CHECKED = 'from to source checkedOn checkAgain'.split(' ');
-const FORMS = {
+export const FORMS = {
   status: (app, item) => sheet({
     title: item ? 'Гражданство или резидентство' : 'Новая запись',
     body: `${select('Вид', 'kind', Object.entries(TYPES.status.fields.kind.options), item?.kind ?? 'residency')}${land('Страна', 'country', item?.country)}${dates(item ?? {})}

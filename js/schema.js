@@ -4,6 +4,7 @@
 // Поле: { t — вид значения, label, hint, req, kinds, def, agent, private }
 //   req      true или функция от записи
 //   kinds    поле есть только у записей этих видов (item.kind)
+//   max      у текста — сколько знаков принимает правка агента
 //   def      начальное значение, если поле пустое
 //   agent    агент обязан заполнить, человек может оставить пустым
 //   owner    ставит только приложение или владелец, правки агента это поле не меняют
@@ -99,10 +100,20 @@ export const TYPES = {
       serviceId: ref('service', 'Сервис', { kinds: ['limit'] }), routeId: ref('route', 'Способ перевода', { kinds: ['limit'] }),
       amount: num('Сумма', { kinds: ['limit'], req: true, above: 0 }), currency: currency('Валюта', { kinds: ['limit', 'declaration'], req: (i) => i.kind === 'limit', hint: 'У декларации — в какой валюте её подают' }),
       period: pick('Период', { day: 'День', month: 'Месяц', year: 'Год' }, { kinds: ['limit'], req: true }),
-      text: text('Текст', { kinds: ['note'], req: true, hint: 'В расчётах не участвует' }),
+      text: text('Текст', { kinds: ['note'], req: true, hint: 'Вид прежних версий. Для новых заметок есть запись note' }),
       ...CHECKED,
     },
     check: (i) => (i.kind === 'limit' && !i.serviceId && !i.routeId && !i.country ? 'Лимит: укажи сервис, способ перевода или страну' : ''),
+  },
+  note: {
+    label: 'Запись базы знаний', private: true, order: [Object.keys(PERIOD)],
+    fields: {
+      name: text('Заголовок', { req: true }), text: text('Текст', { req: true, max: 4000, hint: 'До 4000 знаков, своими словами или выжимка из документа. В расчётах не участвует' }),
+      topic: text('Тема', { hint: 'Например «Переводы», «Комиссии», «Банк», «Налоги», «ИП», «Гражданство» или своя' }),
+      country: country('Страна'), serviceId: ref('service', 'Сервис'), accountId: ref('account', 'Счёт'),
+      docId: ref('doc', 'Документ'), page: num('Страница', { min: 1 }), quote: text('Цитата', { hint: 'Место в документе, на котором основана запись. Без номеров счетов и документов' }),
+      ...CHECKED, from: date('Верно с'), to: date('Верно до', { hint: 'Последний день, когда это верно' }),
+    },
   },
   filing: {
     label: 'Подача декларации', private: true,
