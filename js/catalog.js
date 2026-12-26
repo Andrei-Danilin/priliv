@@ -4,6 +4,7 @@ import { TYPES, carry } from './schema.js';
 import { esc, num, pct, about, fine, dayYear, plural, countries, countryName } from './format.js';
 import { sheet, input, select, check, showIf, uid } from './forms.js';
 import { raw, fresh, filled } from './papers.js';
+import { askGemini, pageUrl, tariffTask, tariffValues } from './gemini.js';
 
 const SERVICE_FORM = 'name kind country residencies docsUntil'.split(' ');
 const ROUTE_FORM = 'name fromServiceId toServiceId fromCurrency toCurrency feePct feeFixed feeCurrency markupPct min max daysMin daysMax network source checkedOn checkAgain'.split(' ');
@@ -72,7 +73,7 @@ const tariffForm = (app, route) => {
   const curs = [...new Set([...D.currencies(state), r.fromCurrency, r.toCurrency, r.feeCurrency].filter(Boolean))].map((c) => [c, c]);
   const services = [['', 'Любой'], ...D.list(state, 'service').sort(byName).map((x) => [x.id, x.name])];
   const box = (label, name, ph = '0', hint = '') => input(label, name, start[name], `${DEC} placeholder="${ph}"`, hint);
-  sheet({
+  const { form, complain } = sheet({
     title: route ? 'Тариф перевода' : 'Новый тариф', focus: route ? null : '[name=name]',
     body: `${input('Способ', 'name', r.name, 'list="ways" maxlength="40" autocomplete="off" placeholder="SWIFT, USDT, обменник"')}<datalist id="ways">${D.routeNames(state).map((n) => `<option value="${esc(n)}"></option>`).join('')}</datalist>
       <div class="two even">${select('Отправляешь', 'fromCurrency', curs, r.fromCurrency ?? curs[0][0])}${select('Получаешь', 'toCurrency', curs, r.toCurrency ?? (curs[1] ?? curs[0])[0])}</div>
@@ -85,6 +86,7 @@ const tariffForm = (app, route) => {
         <div class="two even">${box('Дней от', 'daysMin', '')}${box('Дней до', 'daysMax', '')}</div>
         ${input('Сеть', 'network', r.network, 'maxlength="40" autocomplete="off"', 'Для криптовалют.')}</details>
       ${input('Источник', 'source', r.source, 'maxlength="300" autocomplete="off" placeholder="Ссылка или описание"')}
+      ${app.ai ? '<button type="button" class="btn ghost" data-fill>Заполнить по ссылке</button><p class="note" data-hint role="status">Gemini откроет страницу из поля «Источник» и найдёт на ней тариф. Уйдут ссылка, способ, сеть и валюты.</p>' : ''}
       <div class="two even">${input('Проверено', 'checkedOn', route ? r.checkedOn ?? '' : app.today, 'type="date"')}${input('Проверить снова', 'checkAgain', r.checkAgain ?? '', 'type="date"')}</div>`,
     onSave: (v) => {
       const read = (k) => {
@@ -104,6 +106,23 @@ const tariffForm = (app, route) => {
     onDelete: route && (() => back(app, tariffsSheet, (s) => D.remove(s, route.id), 'Тариф удалён')),
     sure: 'Точно удалить? Переводы останутся',
   });
+  const fill = form.querySelector('[data-fill]');
+  if (fill) fill.onclick = async () => {
+    const hint = form.querySelector('[data-hint]');
+    const v = Object.fromEntries(new FormData(form));
+    form.querySelector('.err').hidden = true; fill.disabled = true;
+    try {
+      const url = pageUrl(v.source);
+      hint.textContent = 'Gemini читает страницу. Это может занять минуту.';
+      const got = await askGemini(app.ai, tariffTask({ name: v.name.trim(), network: v.network.trim(), from: v.fromCurrency, to: v.toCurrency }), { url });
+      const { values, quote } = tariffValues(got, curs.map(([c]) => c));
+      if (!form.isConnected) return;
+      for (const [k, x] of Object.entries(values)) form.elements[k].value = k === 'feeCurrency' ? x : raw(x);
+      form.elements.checkedOn.value = app.today;
+      if (['min', 'max', 'daysMin', 'daysMax'].some((k) => k in values)) form.querySelector('details').open = true;
+      hint.textContent = `Заполнено: ${Object.keys(values).filter((k) => NUMS[k]).map((k) => NUMS[k].toLowerCase()).join(', ')}. На странице: «${quote}». Сверь числа и сохрани.`;
+    } catch (e) { hint.textContent = ''; if (form.isConnected) complain(e); } finally { fill.disabled = false; }
+  };
 };
 
 // ---------- сравнение ----------
