@@ -1,8 +1,8 @@
 // Сначала сеть (свежая версия), без сети — сохранённая копия. Чужие адреса не трогаем.
-const CACHE = 'priliv-v12';
+const CACHE = 'priliv-v13';
 const MODULES = ['index', 'ops-csv/module'];
 const FILES = ['./', 'css/style.css', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-180.png',
-  ...['agent', 'app', 'catalog', 'changes', 'chart', 'crypto', 'demo', 'domain', 'format', 'forms', 'gemini', 'incomes', 'import', 'inbox', 'modules', 'papers', 'rates', 'reader', 'review', 'schema', 'snapshot', 'statement', 'store', 'sync', 'views', 'visibility'].map((f) => `js/${f}.js`),
+  ...['agent', 'app', 'banks', 'catalog', 'changes', 'chart', 'crypto', 'demo', 'domain', 'format', 'forms', 'gemini', 'incomes', 'import', 'inbox', 'modules', 'papers', 'rates', 'reader', 'review', 'schema', 'snapshot', 'statement', 'store', 'sync', 'views', 'visibility'].map((f) => `js/${f}.js`),
   ...MODULES.map((f) => `modules/${f}.js`)];
 self.addEventListener('install', (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys()

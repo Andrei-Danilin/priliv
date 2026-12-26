@@ -17,6 +17,7 @@ const bool = (label, o) => ({ t: 'bool', label, ...o });
 const country = (label, o) => ({ t: 'country', label, ...o });
 const currency = (label, o) => ({ t: 'currency', label, ...o });
 const ref = (to, label, o) => ({ t: 'ref', to, label, ...o });
+const url = (label, o) => ({ t: 'url', label, ...o });
 const pick = (label, options, o) => ({ t: 'enum', label, options, ...o });
 const list = (of, label, o) => ({ t: 'list', of, label, ...o });
 
@@ -127,6 +128,7 @@ export const TYPES = {
       origin: pick('Происхождение', { salary: 'Зарплата', contract: 'Контракт', sale: 'Продажа', gift: 'Подарок', other: 'Другое' }, { kinds: ['income'] }),
       proof: text('Подтверждение', { kinds: ['income'], private: true, hint: 'Где лежит документ' }),
       declarationIds: list('ref', 'В какие декларации входит', { to: 'law', kinds: ['income'], private: true }),
+      exchangeId: ref('tx', 'Обмен перед оплатой', { kinds: ['expense'], hint: 'Перевод на счёт оплаты, внесённый вместе с этим расходом' }),
       ruleId: ref('rule', 'Запись плана'), ruleDate: date('Дата по плану'),
       docId: ref('doc', 'Выписка', { owner: true, hint: 'Из какой выписки загружена операция' }),
     },
@@ -136,12 +138,14 @@ export const TYPES = {
     fields: {
       kind: pick('Вид', { income: 'Доход', expense: 'Расход', transfer: 'Перевод' }, { req: true }),
       name: NAME, amount: num('Сумма', { req: true, above: 0 }), currency: currency('Валюта', { req: true }),
-      accountId: ref('account', 'Счёт', { req: true }), toAccountId: ref('account', 'На счёт', { kinds: ['transfer'], req: true }),
+      accountId: ref('account', 'Счёт', { req: (i) => i.kind !== 'expense', hint: 'У расхода можно не указывать: счёт выбирают при оплате' }), toAccountId: ref('account', 'На счёт', { kinds: ['transfer'], req: true }),
       freq: pick('Как часто', { once: 'Один раз', week: 'По неделям', month: 'По месяцам', budget: 'Понемногу весь месяц' }, { req: true }),
       interval: num('Раз в сколько недель или месяцев', { min: 1, def: 1 }),
       start: date('Ближайшая дата', { req: true }), end: date('Последняя дата'), paused: bool('На паузе'),
       from: date('Расписание действует с', { hint: 'Ставит приложение при смене расписания' }), skips: list('date', 'Пропущенные даты'),
-      category: text('Категория', { kinds: ['expense'] }), delay: num('Может задержаться, дней', { kinds: ['income'] }),
+      category: text('Категория', { kinds: ['expense'], hint: 'Регулярные расходы с категорией «Подписки» приложение показывает отдельным списком' }),
+      url: url('Адрес сервиса', { kinds: ['expense'], hint: 'Полный адрес с https://, без логина и пароля' }), note: text('Заметка'),
+      delay: num('Может задержаться, дней', { kinds: ['income'] }),
       loss: num('Потери на переводе, %', { kinds: ['transfer'], max: 99 }),
       index: { t: 'index', label: 'Индексация', hint: '{ pct, every, next }: рост в %, раз в сколько месяцев, ближайшее повышение' },
     },
@@ -212,7 +216,22 @@ const isDate = (v) => {
 };
 export const isCurrency = (v) => typeof v === 'string' && /^[A-Z][A-Z0-9]{1,9}$/.test(v);
 
+/**
+ * Адрес сайта для ссылки или '' — если это не http(s). Без схемы подставляется https.
+ * Ссылку строить только через эту функцию: запись могла прийти из копии или от агента.
+ */
+export const webUrl = (s) => {
+  const raw = String(s ?? '').trim();
+  const full = /^[a-z][a-z\d+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`;
+  if (/\s/.test(full)) return '';
+  try {
+    const u = new URL(full);
+    return /^https?:$/.test(u.protocol) && u.hostname.includes('.') && !u.username && !u.password ? full : '';
+  } catch { return ''; }
+};
+
 const OK = {
+  url: (v) => typeof v === 'string' && !!v && webUrl(v) === v,
   text: (v) => typeof v === 'string',
   num: (v, f) => isNum(v) && v >= (f.min ?? -Infinity) && v <= (f.max ?? Infinity) && !(v <= f.above),
   date: isDate,

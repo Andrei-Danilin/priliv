@@ -1,0 +1,31 @@
+// Проверка самой проверки: ответы Gemini придуманы, ключ настоящим не бывает.
+import test from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs'; import path from 'node:path';
+import { check, CASES } from './live/gemini.mjs';
+const flows = path.resolve(import.meta.dirname, '../.github/workflows');
+
+const term = (o) => ({ kind: 'transfer', unit: 'pct', min: null, max: null, currency: 'USD', text: 'Условие', page: 1, quote: 'цитата', ...o });
+const good = (body) => {
+  const text = JSON.stringify(body);
+  if (text.includes('application/pdf')) return { name: 'Тарифы', date: '2026-03-01', terms: [term({ value: 1.5, min: 25, max: 180 }), term({ value: 4.5, unit: 'sum' }), term({ value: 2 })] };
+  if (text.includes('image/jpeg')) return { opening: 1000, closing: 1603.2, rows: [['2026-11-03', -42.3], ['2026-11-10', 1250], ['2026-11-12', -600], ['2026-11-28', -4.5]].map(([date, amount]) => ({ date, amount, text: 'x', currency: 'USD' })) };
+  return text.includes('Solana') ? { found: true, feeFixed: 0.8, feeCurrency: 'USDT', min: 15, quote: '0,8 USDT' } : { found: false };
+};
+const run = async (reply) => {
+  const real = globalThis.fetch; const out = [];
+  globalThis.fetch = async (url, init) => reply(JSON.parse(init.body));
+  try { return [await check({ key: 'СЕКРЕТ' }, (s) => out.push(s)), out.join('\n')]; } finally { globalThis.fetch = real; }
+};
+const answer = (got) => new Response(JSON.stringify({ steps: [{ type: 'model_output', content: [{ type: 'text', text: JSON.stringify(got) }] }] }));
+
+test('верные ответы проходят, неверные считаются, лишнее в журнал не попадает', async () => {
+  const [ok, out] = await run((b) => answer(good(b))); assert.equal(ok, 0, out);
+  const [bad, log] = await run(() => answer({ found: true, quote: 'УТЕЧКА', feeFixed: 1, feeCurrency: 'УТЕЧКА', terms: [term({ value: 9, quote: 'УТЕЧКА' })], rows: [{ date: 'УТЕЧКА', amount: 1 }] }));
+  assert.ok(bad >= Object.keys(CASES).length); assert.ok(!/УТЕЧКА|СЕКРЕТ/.test(log), log);
+  const [, denied] = await run(() => new Response('{"error":{"message":"СЕКРЕТ"}}', { status: 403 })); assert.match(denied, /У ключа нет доступа/); assert.ok(!denied.includes('СЕКРЕТ'));
+});
+test('ключ Gemini виден одному workflow, и тот запускается только вручную', () => {
+  const using = fs.readdirSync(flows).filter((f) => fs.readFileSync(path.join(flows, f), 'utf8').includes('secrets.'));
+  assert.deepEqual(using, ['gemini.yml']);
+  const yml = fs.readFileSync(path.join(flows, 'gemini.yml'), 'utf8');
+  assert.match(yml, /\non:\n  workflow_dispatch:\n\npermissions:\n  contents: read\n/); assert.match(yml, /environment: gemini-test/); assert.match(yml, /if: github\.ref == 'refs\/heads\/dev'/);
+});

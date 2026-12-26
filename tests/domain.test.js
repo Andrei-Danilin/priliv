@@ -213,6 +213,23 @@ test('удаление сервиса убирает его тарифы и от
   assert.equal('serviceId' in D.get(s, 'u'), false); assert.equal(D.get(s, 'a').serviceId, 'b2');
 });
 
+test('подписки: отдельный список, стоимость в месяц и место в прогнозе', () => {
+  const now = '2026-12-26';
+  const sub = (id, amount, o = {}) => ({ id, type: 'rule', kind: 'expense', name: id, amount, currency: 'USD', accountId: 'u', freq: 'month', interval: 1, start: '2027-01-10', category: 'Подписки', ...o });
+  const items = [{ id: 'u', type: 'account', name: 'Счёт', currency: 'USD', opening: 1000 },
+    sub('месяц', 10), sub('год', 120, { interval: 12, start: '2027-01-05' }), sub('пауза', 50, { paused: true }), sub('конец', 50, { start: '2026-01-10', end: '2026-12-01' }),
+    sub('без курса', 5, { currency: 'BRL', start: '2027-02-01' }), sub('еда', 300, { category: 'Еда' }), sub('бюджет', 70, { freq: 'budget' }), sub('разово', 70, { freq: 'once' })];
+  const s = items.reduce((x, i) => D.put(x, i, 1), D.emptyState());
+  assert.deepEqual(D.subscriptions(s, now).map((x) => [x.rule.id, x.next]).slice(0, 3), [['год', '2027-01-05'], ['месяц', '2027-01-10'], ['без курса', '2027-02-01']]);
+  assert.deepEqual(D.subscriptions(s, now).slice(3).map((x) => x.next), [null, null]);
+  assert.deepEqual(D.monthlyTotal(s, D.subscriptions(s, now).filter((x) => x.next).map((x) => x.rule), now), { month: 20, base: 'USD', missing: ['BRL'] });
+  // подтверждённое списание уходит, следующим становится другое
+  const paid = D.put(s, { id: 't', type: 'tx', kind: 'expense', date: now, accountId: 'u', amount: 120, category: 'Подписки', ruleId: 'год', ruleDate: '2027-01-05' }, 1);
+  assert.equal(D.subscriptions(paid, now).find((x) => x.rule.id === 'год').next, '2028-01-05');
+  const only = [items[0], items[1], items[2]].reduce((x, i) => D.put(x, i, 1), D.emptyState());
+  assert.equal(D.forecast(only, now, 2).accounts.u.series.at(-1), 860);
+});
+
 // ---------- доходы и декларации ----------
 const inc = (id, date, amount, o = {}) => ({ id, type: 'tx', kind: 'income', date, accountId: 'u', amount, ...o });
 const law = (o) => ({ id: 'l1', type: 'law', kind: 'declaration', name: 'Годовая', country: 'US', scope: 'income', due: [{ year: 2026, date: '2027-06-15' }, { year: 2025, date: '2026-06-15' }], ...o });
@@ -316,4 +333,72 @@ test('бюджет: трата в валюте без курса не счита
   assert.deepEqual(D.budgetMonth(s, b, '2026-12', '2026-12-26').missing, ['GBP']);
   assert.ok(D.forecast(s, '2026-12-26', 1).missing.includes('GBP'));
   assert.deepEqual(D.budgetMonth(build(usd, b), b, '2026-12', '2026-12-26').missing, []);
+});
+
+// ---------- расход без счёта ----------
+const school = rule({ id: 's', kind: 'expense', name: 'Школа', currency: 'ARS', amount: 300000, start: '2027-01-10', category: 'Школа' });
+test('расход без счёта входит в общий прогноз и не трогает счета', () => {
+  const s = build(rates, usd, ars, rub, school);
+  const f = D.forecast(s, '2026-12-26', 2);
+  const at = (a, d) => a[f.dates.indexOf(d)];
+  near(at(f.total, '2027-01-09'), f.startTotal); near(at(f.total, '2027-01-10'), f.startTotal - 300);
+  near(f.total.at(-1), f.startTotal - 600); near(f.free.at(-1), f.startFree - 600);
+  assert.equal(f.accounts.a.series.at(-1), 500000); assert.deepEqual(f.accounts.a.topups, []);
+  assert.deepEqual(f.unassigned, [{ date: '2027-01-10', currency: 'ARS', amount: 300000, names: ['Школа'] }, { date: '2027-02-10', currency: 'ARS', amount: 300000, names: ['Школа'] }]);
+  assert.deepEqual(D.orphanRules(s, '2026-12-26'), []); assert.equal(f.lack, null);
+  let start = f.startTotal;
+  for (const m of f.months) { near(start + m.income - m.expense - m.loss, m.end); start = m.end; }
+});
+test('расход без счёта: бюджет, просрочка, нехватка и валюта без курса', () => {
+  const food = rule({ id: 'f', kind: 'expense', name: 'Еда', amount: 310, freq: 'budget', start: '2027-01-01', category: 'Еда' });
+  const f = D.forecast(build(rates, usd, food, { ...school, start: '2026-12-20', freq: 'once' }), '2026-12-26', 1);
+  near(f.total[0], 700); near(f.total.at(-1), 390); near(f.months[1].expense, 310); near(f.months[1].end, 390);
+  assert.deepEqual(f.unassigned.map((x) => [x.date, x.amount]), [['2026-12-26', 300000], ['2027-01-01', 310]]);
+  const poor = D.forecast(build(rates, usd, { ...school, amount: 700000 }), '2026-12-26', 2);
+  assert.equal(poor.lack.date, '2027-02-10'); near(poor.lack.amount, 400); assert.deepEqual(poor.accounts.u.topups, []);
+  assert.deepEqual(D.forecast(build(usd, school), '2026-12-26', 1).missing, ['ARS']);
+  // счёт в минусе сам по себе: о нём говорит topups, lack — только о расходах без счёта
+  const debt = rule({ id: 'd', kind: 'expense', name: 'Аренда', accountId: 'u', amount: 1500, start: '2027-01-05', freq: 'once' });
+  assert.equal(D.forecast(build(rates, usd, debt, { ...school, start: '2027-02-10' }), '2026-12-26', 1).lack, null);
+  const both = D.forecast(build(rates, usd, debt, school), '2026-12-26', 1); assert.equal(both.lack.date, '2027-01-10'); near(both.lack.amount, 300);
+});
+test('расход без счёта подтверждается операцией с любого счёта, удалённый счёт — по-прежнему ошибка', () => {
+  const s = build(rates, usd, ars, school, { id: 't', type: 'tx', kind: 'expense', date: '2027-01-09', accountId: 'u', amount: 300, category: 'Школа', ruleId: 's', ruleDate: '2027-01-10' });
+  assert.deepEqual(D.pending(s, '2026-12-26', '2027-02-28').map((p) => p.date), ['2027-02-10']);
+  assert.deepEqual(D.risks(s, '2026-12-26').filter((r) => r.kind === 'blocked'), []);
+  assert.equal(D.orphanRules(build(rates, usd, { ...school, accountId: 'нет' }), '2026-12-26').length, 1);
+  assert.equal(D.orphanRules(build(rates, usd, { ...school, kind: 'income' }), '2026-12-26').length, 1);
+});
+
+// ---------- оплата через обмен ----------
+test('обмен: отдал × курс = получил', () => {
+  const x = (v, c, t) => { const r = D.solveExchange(v, c, t); return [r.sent, r.rate, r.got]; };
+  assert.deepEqual(x({ rate: 1500, pay: 300000 }, 'rate'), [200, 1500, 300000]); // без сдачи
+  assert.deepEqual(x({ sent: 250, rate: 1500, got: 300000, pay: 300000 }, 'sent', ['rate']), [250, 1500, 375000]); // со сдачей
+  assert.deepEqual(x({ sent: 250, rate: 1500, got: 374000, pay: 300000 }, 'got', ['rate', 'sent']), [250, 1496, 374000]); // обменник округлил
+  assert.deepEqual(x({ sent: 250, rate: 1600, got: 375000, pay: 300000 }, 'rate', ['sent', 'got']), [250, 1600, 400000]);
+  assert.deepEqual(x({ sent: 200, rate: 1500, got: 300000, pay: 330000 }, 'pay', ['rate']), [220, 1500, 330000]);
+  assert.deepEqual(x({ sent: 250, rate: 1500, got: 375000, pay: 330000 }, 'pay', ['rate', 'sent']), [250, 1500, 375000]);
+  assert.ok(Number.isNaN(D.solveExchange({ sent: 250, rate: NaN, pay: 300000 }, 'sent').got)); // курс угадывать нельзя
+  near(D.solveExchange({ rate: 100000, pay: 50 }, 'rate').sent, 0.0005, 1e-9); // малые суммы не превращаются в ноль
+  assert.ok(Number.isNaN(D.solveExchange({ rate: NaN, pay: 300000 }, 'pay').sent));
+});
+test('обмен: запись перевода, правка сохраняет комиссию и потери', () => {
+  const s = build(rates, usd, ars);
+  const o = { id: 'x', date: '2026-12-26', accountId: 'u', toAccountId: 'a', toCurrency: 'ARS', amount: 100, toAmount: 90000, route: 'P2P' };
+  const one = D.exchangeTx(s, null, o); near(one.loss, 10); assert.equal(one.id, 'x'); assert.equal('routeId' in one, false);
+  const prev = { ...one, loss: 7, fee: 5, future: 'y' };
+  const same = D.exchangeTx(s, prev, { ...o, id: 'новый', date: '2026-12-25' }); assert.deepEqual([same.id, same.loss, same.fee, same.future], ['x', 7, 5, 'y']);
+  near(D.exchangeTx(s, prev, { ...o, toAmount: 105000 }).loss, 0); // комиссия входит в потери
+  const other = D.exchangeTx(build(rates, usd, ars, rub), prev, { ...o, accountId: 'r', amount: 8000 }); assert.equal('fee' in other, false); near(other.loss, 10);
+  assert.equal('loss' in D.exchangeTx(build(usd, ars), null, o), false); // нет курса — потери неизвестны
+});
+test('обмен: удаляется вместе с оплатой, чужой перевод не трогаем', () => {
+  const pay = { id: 'p', type: 'tx', kind: 'expense', date: '2026-12-26', accountId: 'a', amount: 300000, category: 'Школа', exchangeId: 'x' };
+  const ex = { id: 'x', type: 'tx', kind: 'transfer', date: '2026-12-26', accountId: 'u', toAccountId: 'a', amount: 250, toAmount: 375000 };
+  const s = build(rates, usd, ars, ex, pay);
+  assert.deepEqual(D.balances(s), { u: 750, a: 575000 }); // сдача осталась
+  assert.deepEqual(D.balances(D.removeTx(s, 'p')), { u: 1000, a: 500000 });
+  const moved = D.put(s, { ...ex, toAccountId: 'r' }); assert.equal(D.exchangeOf(moved, pay), null); assert.ok(D.get(D.removeTx(moved, 'p'), 'x'));
+  assert.equal(D.exchangeOf(D.remove(s, 'x'), pay), null);
 });
