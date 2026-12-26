@@ -144,7 +144,7 @@ dialog header h2 { font-size: 17px; margin: 0; text-align: center; max-width: 46
 dialog header .link { white-space: nowrap; }
 .link { color: var(--main); min-height: 48px; } .link.strong { font-weight: 650; text-align: right; }
 .body { overflow-y: auto; overscroll-behavior: contain; padding: 16px 16px calc(28px + env(safe-area-inset-bottom)); }
-.body > * + *, .body [data-t] > * + *, .more > * + * { margin-top: 18px; }
+.body > * + *, .body [data-t] > * + *, .body [data-xf] > *, .more > * + * { margin-top: 18px; }
 .body section { margin-top: 28px; } .body section:first-child { margin-top: 0; }
 .body h3 { font-size: 17px; font-weight: 650; margin-bottom: 8px; }
 .body .note { margin-top: 8px; }

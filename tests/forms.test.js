@@ -63,3 +63,16 @@ test('подтверждение перевода: «Пришло» с план�
   // Нет курса — сумму не выдумываем
   assert.equal(duePreset(state, { ...move, currency: 'RUB', loss: 5 }, today, today).amount, undefined);
 });
+test('подтверждение расхода без счёта: сначала валюта плана, потом счёт и обмен прошлого раза', () => {
+  const school = { id: 's', type: 'rule', kind: 'expense', name: 'Школа', currency: 'ARS', amount: 300000, freq: 'month', interval: 1, start: today, category: 'Школа' };
+  const rates = { id: 'rates', type: 'rates', values: { ARS: { v: 1000 } } };
+  const cash = { id: 'c', type: 'account', name: 'Наличные', currency: 'ARS', opening: 0 };
+  const state = [...base, cash, rates, school].reduce((s, i) => D.put(s, i, 1), D.emptyState());
+  const first = duePreset(state, school, today, today);
+  assert.equal(first.accountId, undefined); assert.equal(first.amount, 300000);
+  const paid = D.put(state, pay({ ruleId: 's', ruleDate: today }), 2);
+  assert.deepEqual([duePreset(paid, school, today, today).accountId, duePreset(paid, school, today, today).amount], ['u', 300]);
+  const swap = { id: 'x', type: 'tx', kind: 'transfer', date: today, accountId: 'u', toAccountId: 'c', amount: 300, toAmount: 300000 };
+  const swapped = [swap, pay({ accountId: 'c', amount: 300000, ruleId: 's', ruleDate: today, exchangeId: 'x' })].reduce((s, i) => D.put(s, i, 3), state);
+  assert.equal(duePreset(swapped, { ...school, accountId: 'u' }, today, today).accountId, 'c');
+});

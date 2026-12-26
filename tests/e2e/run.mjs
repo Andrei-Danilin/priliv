@@ -279,6 +279,47 @@ const CASES = {
     await p.click('[data-close]'); await p.waitForTimeout(400); await p.reload(); await p.locator('.now').waitFor(); await papers(); assert.equal(await row.count(), 1); await p.click('[data-close]');
     assert.match(await delAcc(p, 'Один'), /Удалятся условия и документы: 1/);
   },
+  'расход без счёта и оплата через обмен': async () => {
+    for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
+      const p = await fresh(o); await acc(p, 'Банк <b>', '1000');
+      await p.locator('main [data-act=account]').last().click(); await p.fill('#sheet [name=name]', 'Кошелёк'); await p.selectOption('#sheet [name=currency]', 'USDT'); await p.fill('#sheet [name=balance]', '1000'); await save(p);
+      const home = async (n) => { await p.click('nav [data-go=home]'); return (await p.locator('main [data-act=account]', { hasText: n }).innerText()).replace(/\s+/g, ' '); };
+      const fits = async (n) => { await p.setViewportSize({ width: 320, height: 700 }); assert.ok(await p.evaluate(() => { const b = document.querySelector('#sheet[open] .body') ?? document.documentElement; return b.scrollWidth <= b.clientWidth; }), n); await p.setViewportSize({ width: 390, height: 844 }); };
+      const val = (n) => p.inputValue(`#sheet [name=${n}]`);
+      // план без счёта
+      await p.click('nav [data-go=plan]'); await p.click('[data-act=rule][data-kind=expense]'); await p.fill('#sheet [name=name]', 'Школа'); await p.fill('#sheet [name=amount]', '620000'); await p.selectOption('#sheet [name=currency]', 'ARS'); await p.fill('#sheet [name=start]', '2027-01-05'); await p.selectOption('#sheet [name=freq]', 'week2');
+      assert.equal(await p.locator('#sheet [data-later]').isVisible(), false); await pick(p, 'accountId', 'Решу при оплате'); assert.equal(await p.locator('#sheet [data-later]').isVisible(), true); assert.equal(await val('currency'), 'ARS'); await shot(p, `50-later-${k}`); await save(p);
+      assert.match(await main(p), /счёт при оплате/); assert.doesNotMatch(await main(p), /удалённый/);
+      await p.locator('main [data-act=rule][data-id]').click(); assert.equal(await p.locator('#sheet [name=accountId]:checked').getAttribute('value'), ''); await save(p);
+      await p.click('nav [data-go=forecast]'); assert.match(await main(p), /Счёт выберешь при оплате[\s\S]*5 янв[\s\S]*Школа[\s\S]*1\s240\s000/); assert.match(await main(p), /На расходы без счёта не хватит/); await fits('прогноз@320'); await shot(p, `51-later-forecast-${k}`, true);
+      await p.click('nav [data-go=home]'); assert.match(await main(p), /На расходы без счёта не хватит/); assert.equal(await p.locator('.alert', { hasText: 'удалён' }).count(), 0);
+      // счёт выбирают при оплате, сумма пересчитывается в его валюту
+      const tick = () => p.locator('.tick-btn').first().click();
+      await tick(); assert.equal(await val('amount'), '620 000'); assert.equal(await p.locator('#sheet [name=accountId]:checked').count(), 0);
+      await p.click('#sheet [type=submit]'); assert.match(await p.locator('#sheet .err').innerText(), /Выбери счёт/);
+      await pick(p, 'accountId', 'Банк'); assert.equal(await val('amount'), '355,5');
+      // обмен: курс → сколько отдать, больше отдал → сдача
+      await p.locator('#sheet .check', { hasText: 'Сначала обменял' }).click(); assert.equal(await val('amount'), '620 000'); assert.equal(await p.locator('#sheet [name=accountId]:checked').getAttribute('value'), 'new');
+      await p.click('#sheet [type=submit]'); assert.match(await p.locator('#sheet .err').innerText(), /с какого счёта обменял/); await pick(p, 'exFrom', 'Кошелёк');
+      await p.click('#sheet [type=submit]'); assert.match(await p.locator('#sheet .err').innerText(), /укажи курс/);
+      assert.match(await S(p).innerText(), /Курс, ARS за 1 USDT/); await p.fill('#sheet [name=exRate]', '1480'); assert.equal(await val('exSent'), '418,92'); assert.equal(await val('exGot'), '620 000');
+      await p.fill('#sheet [name=exSent]', '500'); assert.equal(await val('exGot'), '740 000'); assert.match(await p.locator('[data-xnote]').innerText(), /Потери 15,1%\. Сдача 120\s000 ARS останется на счёте «Наличные ARS»/);
+      await p.selectOption('#sheet [name=exRoute]', 'P2P'); await p.locator('#sheet [name=exFrom]').first().evaluate((x) => x.closest('[data-x]').scrollIntoView()); await fits('обмен@320'); await shot(p, `52-exchange-${k}`); await save(p);
+      assert.match(await home('Кошелёк'), / 500 USDT/); assert.match(await home('Наличные ARS'), /120 000 ARS/); assert.match(await home('Банк'), /1 000 USD/);
+      await p.click('nav [data-go=ops]'); assert.match(await main(p), /Школа, через обмен|через обмен/); assert.match(await main(p), /P2P, потери 15,1%/); await shot(p, `53-exchange-ops-${k}`, true);
+      // исправить: обменник округлил
+      const open1 = () => p.locator('main [data-act=tx]', { hasText: 'через обмен' }).first().click();
+      await open1(); assert.equal(await val('exRate'), '1480'); await p.fill('#sheet [name=exGot]', '739000'); assert.equal(await val('exRate'), '1478'); await save(p); assert.match(await home('Наличные'), /119 000 ARS/);
+      // следующий платёж помнит счёт и способ, но не курс
+      await tick(); assert.equal(await p.locator('#sheet [name=via]').isChecked(), true); assert.equal(await val('exRate'), ''); assert.equal(await val('exRoute'), 'P2P'); assert.equal(await p.locator('#sheet [name=accountId][value=new]').count(), 0); await p.fill('#sheet [name=exRate]', '1550'); assert.equal(await val('exSent'), '400'); await save(p);
+      assert.match(await home('Кошелёк'), / 100 USDT/); assert.match(await home('Наличные'), /119 000 ARS/);
+      // снять отметку: обмена не было, деньги вернулись в кошелёк
+      await p.click('nav [data-go=ops]'); await open1(); await p.locator('#sheet .check', { hasText: 'Сначала обменял' }).click(); await pick(p, 'accountId', 'Банк'); await p.fill('#sheet [name=amount]', '360'); await save(p); assert.match(await home('Кошелёк'), / 500 USDT/); assert.match(await home('Банк'), /640 USD/);
+      // удалить: возвращается и обмен
+      await p.click('nav [data-go=ops]'); await open1(); await p.click('#sheet [data-del]'); assert.match(await p.locator('#sheet [data-del]').innerText(), /Обмен тоже удалится/); await p.click('#sheet [data-del]'); await S(p).waitFor({ state: 'hidden' });
+      assert.match(await home('Кошелёк'), /1 000 USDT/); assert.match(await home('Наличные'), / 0 ARS/);
+    }
+  },
   'повтор прямо из новой операции': async () => {
     for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
       const p = await fresh(o); await acc(p, 'Один', '5000'); await acc(p, 'Два', '0');

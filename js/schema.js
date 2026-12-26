@@ -128,6 +128,7 @@ export const TYPES = {
       origin: pick('Происхождение', { salary: 'Зарплата', contract: 'Контракт', sale: 'Продажа', gift: 'Подарок', other: 'Другое' }, { kinds: ['income'] }),
       proof: text('Подтверждение', { kinds: ['income'], private: true, hint: 'Где лежит документ' }),
       declarationIds: list('ref', 'В какие декларации входит', { to: 'law', kinds: ['income'], private: true }),
+      exchangeId: ref('tx', 'Обмен перед оплатой', { kinds: ['expense'], hint: 'Перевод на счёт оплаты, внесённый вместе с этим расходом' }),
       ruleId: ref('rule', 'Запись плана'), ruleDate: date('Дата по плану'),
       docId: ref('doc', 'Выписка', { owner: true, hint: 'Из какой выписки загружена операция' }),
     },
@@ -137,7 +138,7 @@ export const TYPES = {
     fields: {
       kind: pick('Вид', { income: 'Доход', expense: 'Расход', transfer: 'Перевод' }, { req: true }),
       name: NAME, amount: num('Сумма', { req: true, above: 0 }), currency: currency('Валюта', { req: true }),
-      accountId: ref('account', 'Счёт', { req: true }), toAccountId: ref('account', 'На счёт', { kinds: ['transfer'], req: true }),
+      accountId: ref('account', 'Счёт', { req: (i) => i.kind !== 'expense', hint: 'У расхода можно не указывать: счёт выбирают при оплате' }), toAccountId: ref('account', 'На счёт', { kinds: ['transfer'], req: true }),
       freq: pick('Как часто', { once: 'Один раз', week: 'По неделям', month: 'По месяцам', budget: 'Понемногу весь месяц' }, { req: true }),
       interval: num('Раз в сколько недель или месяцев', { min: 1, def: 1 }),
       start: date('Ближайшая дата', { req: true }), end: date('Последняя дата'), paused: bool('На паузе'),
