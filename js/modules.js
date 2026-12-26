@@ -2,7 +2,7 @@
 import { MODULES } from '../modules/index.js';
 import { snapshot } from './snapshot.js';
 import { esc } from './format.js';
-import { sheet, input, select } from './forms.js';
+import { sheet, over, input, select } from './forms.js';
 import { makePdf } from './pdf.js';
 
 const font = async (name) => {
@@ -30,7 +30,7 @@ export const modulesSheet = (app) => {
     title: 'Отчёты и выгрузки',
     body: `<ul class="rows">${MODULES.map((m) => `<li><button type="button" class="row" data-module="${esc(m.id)}"><span class="main">${esc(m.title)}<small>${esc(m.about)}</small>${m.private ? '<em class="soft">видит личные поля</em>' : ''}</span></button></li>`).join('')}</ul>`,
   });
-  s.form.addEventListener('click', (e) => { const id = e.target.closest('[data-module]')?.dataset.module; if (id) moduleSheet(app, id); });
+  s.form.addEventListener('click', (e) => { const id = e.target.closest('[data-module]')?.dataset.module; if (id) over(() => moduleSheet(app, id)); });
 };
 
 /** Лист одного модуля. preset — значения параметров, с которыми его открыли из другого места. */

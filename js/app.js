@@ -10,7 +10,7 @@ import { home, plan, forecastView, chartData, operations } from './views.js';
 import { incomesSheet, lawsSheet, filingSheet, moneySheet } from './incomes.js';
 import { watchSheet } from './visibility.js';
 import { drawChart } from './chart.js';
-import { sheet, input, select, check, txForm, accountForm, ruleForm, confirmDue, dueSheet } from './forms.js';
+import { sheet, over, shut, input, select, check, txForm, accountForm, ruleForm, confirmDue, dueSheet } from './forms.js';
 import { bankForm } from './banks.js';
 import { papersSheet } from './papers.js';
 import { servicesSheet, tariffsSheet, compareSheet } from './catalog.js';
@@ -39,15 +39,15 @@ const app = {
   /** Решение по предложению агента: отметка уходит на GitHub вместе с данными. */
   settle(id, result) { app.inbox = settle(app.inbox, id, result); render(); scheduleSync(); },
   saveAi: async (ai) => { app.ai = ai; await saveOwn('ai', ai); },
-  papers: (id) => papersSheet(app, id),
+  papers: (id) => over(() => papersSheet(app, id)),
   bank: (o) => bankForm(app, o),
   /** Переложить наличные: обычный перевод, счета уже выбраны. */
   move: (a) => txForm(app, { kind: 'transfer', preset: { accountId: a.id, toAccountId: D.cashTargets(app.state, a)[0].id, route: 'Свой счёт' } }),
   /** Появилась валюта без курса: не ждать завтрашнего обновления. */
   rates: () => { const { values = {} } = D.get(app.state, 'rates') ?? {}; if (D.ratedCurrencies(app.state).some((c) => !values[c])) updateRates(true); },
-  module: (id, preset) => moduleSheet(app, id, preset),
+  module: (id, preset) => over(() => moduleSheet(app, id, preset)),
   account: (acc) => accountForm(app, acc),
-  money: (what) => moneySheet(app, what),
+  money: (what) => over(() => moneySheet(app, what)),
   toast(text) {
     const t = $('#toast');
     t.textContent = text; t.classList.add('on');
@@ -201,8 +201,19 @@ const settings = () => {
   const area = (label, name, value, hint = '', attrs = '') => `<label class="f"><span>${label}</span><textarea name="${name}" rows="6" ${attrs}>${esc(value)}</textarea>${hint ? `<small>${hint}</small>` : ''}</label>`;
   const rateText = (v) => (v ? String(Math.round(v * 1e4) / 1e4).replace('.', ',') : '');
   const rate = (c) => input(`${esc(c)} за 1 USD`, `rate_${esc(c)}`, rateText(r.values[c]?.v), 'inputmode="decimal" autocomplete="off" placeholder="нет курса"', r.values[c]?.manual ? 'Задан вручную. Очисти поле, чтобы снова брать автоматически.' : '');
+  // Подписи кнопок, которые меняются в листах, открытых из настроек
+  const labels = () => ({ services: `Сервисы: ${D.list(app.state, 'service').length}`, tariffs: `Тарифы переводов: ${D.list(app.state, 'route').length}`,
+    laws: `Декларации: ${D.list(app.state, 'law').filter((l) => l.kind === 'declaration').length}`, gemini: app.ai ? 'Ключ Gemini' : 'Подключить Gemini' });
   const s = sheet({
     title: 'Настройки',
+    back: () => {
+      // Настройки или курсы изменились в открытом листе, например правкой агента: форма показала бы и записала старое
+      if (D.get(app.state, 'settings')?.updatedAt !== st.updatedAt || D.get(app.state, 'rates')?.updatedAt !== r.updatedAt) {
+        if ([...s.form.elements].some((el) => el.defaultValue !== undefined && el.value !== el.defaultValue)) app.toast('Настройки изменились, несохранённое в форме сброшено');
+        return settings();
+      }
+      for (const [x, text] of Object.entries(labels())) { const b = s.form.querySelector(`[data-x=${x}]`); if (b) b.textContent = text; }
+    },
     body: `<section><h3>Синхронизация</h3>
         ${app.demo ? '<p class="note">В примере выключена.</p>' : app.cfg ? `<p class="note">${esc(app.cfg.owner)}/${esc(app.cfg.repo)}. ${esc(app.sync.text || { ok: 'Всё сохранено.', wait: 'Отправится, когда появится связь.', busy: 'Идёт отправка.' }[app.sync.status] || '')}</p><button type="button" class="btn ghost" data-x="now">Синхронизировать</button><button type="button" class="btn ghost" data-x="github">Изменить подключение</button>` : '<p class="note">Данные только на этом устройстве.</p><button type="button" class="btn ghost" data-x="github">Подключить GitHub</button>'}</section>
       <section><h3>Валюты</h3>
@@ -212,16 +223,16 @@ const settings = () => {
         <p class="note">${r.date ? `Обновлены ${day(r.date)}. ` : ''}USDT и USDC считаются равными доллару${app.demo ? '' : ', пока не задан курс'}.</p>
         ${app.demo ? '' : '<button type="button" class="btn ghost" data-x="rates">Обновить курсы</button><p class="note" role="status" data-from="button" hidden></p>'}</section>
       <section><h3>Справочники</h3><p class="note">Банки, биржи и кошельки, где открыты счета, цены переводов между ними и декларации.</p>
-        <button type="button" class="btn ghost" data-x="services">Сервисы: ${D.list(app.state, 'service').length}</button>
-        <button type="button" class="btn ghost" data-x="tariffs">Тарифы переводов: ${D.list(app.state, 'route').length}</button>
-        <button type="button" class="btn ghost" data-x="laws">Декларации: ${D.list(app.state, 'law').filter((l) => l.kind === 'declaration').length}</button></section>
+        <button type="button" class="btn ghost" data-x="services">${labels().services}</button>
+        <button type="button" class="btn ghost" data-x="tariffs">${labels().tariffs}</button>
+        <button type="button" class="btn ghost" data-x="laws">${labels().laws}</button></section>
       <section><h3>Списки</h3><p class="note">По одному в строке.</p>
         ${area('Валюты', 'currencies', shown.currencies, 'Например USD или BRL. Валюты твоих счетов и плана остаются в списке.', 'autocapitalize="characters" autocorrect="off" spellcheck="false"')}
         ${area('Способы перевода', 'routes', shown.routes)}
         ${area('Категории', 'categories', D.categories(app.state).join('\n'))}</section>
       <section><h3>Данные</h3>${app.unsaved ? `<p class="err">${esc(app.unsaved)}</p>` : ''}<div class="stack">
         <button type="button" class="btn ghost" data-x="agent">Правки агента</button>
-        ${app.demo ? '' : `<button type="button" class="btn ghost" data-x="gemini">${app.ai ? 'Ключ Gemini' : 'Подключить Gemini'}</button>`}
+        ${app.demo ? '' : `<button type="button" class="btn ghost" data-x="gemini">${labels().gemini}</button>`}
         <button type="button" class="btn ghost" data-x="modules">Отчёты и выгрузки</button>
         ${app.demo ? '<button type="button" class="btn" data-x="exit">Выйти из примера</button>' : `<button type="button" class="btn ghost" data-x="backup">Сохранить зашифрованную копию</button>
         <button type="button" class="btn ghost" data-x="restore">Восстановить из копии</button>
@@ -303,17 +314,17 @@ const settings = () => {
     const b = e.target.closest('[data-x]');
     if (!b) return;
     const x = b.dataset.x;
-    if (x === 'github') githubForm();
-    if (x === 'services') servicesSheet(app);
-    if (x === 'tariffs') tariffsSheet(app);
-    if (x === 'laws') lawsSheet(app);
+    if (x === 'github') over(() => githubForm(s.close));
+    if (x === 'services') over(() => servicesSheet(app));
+    if (x === 'tariffs') over(() => tariffsSheet(app));
+    if (x === 'laws') over(() => lawsSheet(app));
     if (x === 'now') { b.disabled = true; await runSync(); settings(); }
     if (x === 'rates') { b.disabled = true; await loadRates('button'); b.disabled = false; }
-    if (x === 'agent') agentSheet(app);
-    if (x === 'gemini') geminiForm(app);
-    if (x === 'modules') modulesSheet(app);
+    if (x === 'agent') over(() => agentSheet(app));
+    if (x === 'gemini') over(() => geminiForm(app));
+    if (x === 'modules') over(() => modulesSheet(app));
     if (x === 'backup') download(`priliv-${app.today}.enc.json`, 'application/json', JSON.stringify(await seal(app.vault, app.state)));
-    if (x === 'restore') restoreForm();
+    if (x === 'restore') over(() => restoreForm(s.close));
     if (x === 'exit') location.reload();
     if (x === 'lock') { await queue; await store.drop('key'); location.reload(); }
     if (x === 'wipe') {
@@ -322,7 +333,8 @@ const settings = () => {
     }
   });
 };
-const restoreForm = () => sheet({
+/** done — закрыть и лист, из которого открыли: после восстановления и подключения данные в нём уже не те. */
+const restoreForm = (done) => sheet({
   title: 'Восстановление', save: 'Восстановить',
   body: `<p class="note">Данные из копии добавятся к текущим. Если запись есть и там и там, останется более поздняя правка.</p>
     ${input('Файл копии', 'file', '', 'type="file" accept=".json,application/json"')}
@@ -337,6 +349,7 @@ const restoreForm = () => sheet({
     const gone = plan.gone ? ` Не возвращено: ${plan.gone}, эти записи удалены позже копии` : '';
     if (!plan.added && !plan.updated) return app.toast(`В копии нет ничего новее текущих данных.${gone}`);
     app.commit((s) => restorePlan(s, data).next, `Восстановлено: добавлено ${plan.added}, обновлено ${plan.updated}.${gone}`);
+    done();
   },
 });
 const githubFields = (c) => `${input('Владелец', 'owner', c?.owner, 'autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" placeholder="имя на GitHub"')}
@@ -347,14 +360,15 @@ const readCfg = (v, old) => {
   if (!cfg.owner || !cfg.repo || !cfg.token) throw new Error('Заполни владельца, репозиторий и токен');
   return cfg;
 };
-const githubForm = () => sheet({
+const githubForm = (done) => sheet({
   title: 'GitHub', save: 'Подключить',
   body: `${githubFields(app.cfg)}${app.cfg ? '<p class="note">Оставь токен пустым, чтобы не менять его.</p>' : ''}`,
   onSave: async (v) => {
     const cfg = readCfg(v, app.cfg);
     await checkRepo(cfg);
     app.cfg = cfg; await saveCfg();
-    setTimeout(runSync); // после закрытия листа: может понадобиться пароль
+    done();
+    setTimeout(runSync); // после закрытия листов: может понадобиться пароль
   },
 });
 
@@ -447,7 +461,7 @@ document.addEventListener('click', (e) => {
   if (!b || b.closest('#sheet')) return;
   if (b.dataset.go) go(b.dataset.go); else ACTIONS[b.dataset.act](b.dataset);
 });
-$('#sheet').addEventListener('click', (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); });
+$('#sheet').addEventListener('click', (e) => { if (e.target === e.currentTarget) shut(); });
 document.addEventListener('visibilitychange', () => {
   if (!app.vault || document.body.classList.contains('locked')) return;
   if (document.visibilityState === 'hidden') { if (dirty) runSync(); } else { if (app.today !== D.localToday()) render(); pickUp(); updateRates(); runSync(); }

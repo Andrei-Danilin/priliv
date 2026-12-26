@@ -6,19 +6,47 @@ import { frequent, lastLike, lastWay, transferHints } from './hints.js';
 const dlg = () => document.getElementById('sheet');
 export const uid = () => crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
 
-/** Нижний лист с формой. onSave(values) бросает Error с текстом — он показывается в форме. false из onSave и onDelete оставляет лист открытым. */
-export const sheet = ({ title, body, save = 'Сохранить', onSave, onDelete, sure = 'Точно удалить?', onInput, focus }) => {
+// ---------- стопка листов ----------
+// Виден только верхний лист. Нижние вынуты из страницы вместе с введённым: после возврата в них всё как было.
+const levels = []; // { form, close, back, scroll }
+let above = false;
+/** Открыть лист поверх текущего: после «Отмена», «Сохранить» и «Удалить» покажется прежний. Без over новый лист заменяет текущий. */
+export const over = (open) => { above = true; try { return open(); } finally { above = false; } };
+/** Закрыть верхний лист: Escape и нажатие мимо листа. */
+export const shut = () => { const top = levels.at(-1); if (top) top.close(); else if (dlg().open) dlg().close(); };
+
+/**
+ * Нижний лист с формой. onSave(values) бросает Error с текстом — он показывается в форме. false из onSave и onDelete оставляет лист открытым.
+ * back() вызывается, когда закрылся лист, открытый поверх этого: список пересобирает себя, форма обновляет то, что могло измениться.
+ */
+export const sheet = ({ title, body, save = 'Сохранить', onSave, onDelete, sure = 'Точно удалить?', onInput, focus, back }) => {
   const d = dlg();
-  d.innerHTML = `<form method="dialog" novalidate>
-    <header><button type="button" class="link" data-close>Отмена</button><h2>${esc(title)}</h2>${onSave ? `<button type="submit" class="link strong">${save}</button>` : '<span></span>'}</header>
+  if (!d.open) { levels.length = 0; d.replaceChildren(); }
+  const form = Object.assign(document.createElement('form'), { method: 'dialog', noValidate: true });
+  form.innerHTML = `<header><button type="button" class="link" data-close>Отмена</button><h2>${esc(title)}</h2>${onSave ? `<button type="submit" class="link strong">${save}</button>` : '<span></span>'}</header>
     <p class="err" role="alert" hidden></p>
-    <div class="body">${body}${onDelete ? '<button type="button" class="btn danger" data-del>Удалить</button>' : ''}</div></form>`;
-  const form = d.querySelector('form');
-  const err = d.querySelector('.err');
-  const close = () => { if (d.open) d.close(); };
+    <div class="body">${body}${onDelete ? '<button type="button" class="btn danger" data-del>Удалить</button>' : ''}</div>`;
+  const err = form.querySelector('.err');
+  const pane = (f) => f.querySelector('.body');
+  const close = () => {
+    const i = levels.findIndex((l) => l.form === form);
+    if (i < 0) return; // лист уже закрыт или заменён другим
+    for (const l of levels.splice(i)) l.form.remove();
+    const prev = levels.at(-1);
+    if (!prev) { if (d.open) d.close(); return; }
+    d.append(prev.form);
+    prev.back?.();
+    pane(levels.at(-1).form).scrollTop = prev.scroll;
+  };
+  const top = levels.at(-1);
+  const level = { form, close, back };
+  if (top && above) { top.scroll = pane(top.form).scrollTop; top.form.remove(); levels.push(level); } else { top?.form.remove(); levels.splice(-1, 1, level); }
+  above = false;
+  d.append(form);
+  d.oncancel = (e) => { e.preventDefault(); shut(); };
   const values = () => Object.fromEntries(new FormData(form));
   const complain = (e) => { err.textContent = e.message; err.hidden = false; err.scrollIntoView({ block: 'nearest' }); };
-  d.querySelector('[data-close]').onclick = close;
+  form.querySelector('[data-close]').onclick = close;
   form.onsubmit = async (e) => {
     e.preventDefault();
     const btn = form.querySelector('[type=submit]');
@@ -26,7 +54,7 @@ export const sheet = ({ title, body, save = 'Сохранить', onSave, onDele
     btn.disabled = true; err.hidden = true;
     try { if ((await onSave(values(), form)) !== false) close(); } catch (x) { complain(x); } finally { btn.disabled = false; }
   };
-  const del = d.querySelector('[data-del]');
+  const del = form.querySelector('[data-del]');
   if (del) del.onclick = () => { if (del.dataset.sure) { if (onDelete() !== false) close(); } else { del.dataset.sure = '1'; del.textContent = sure; } };
   form.oninput = (e) => onInput?.(values(), form, e.target);
   // После ввода показываем число так, как приложение его поняло
@@ -35,7 +63,7 @@ export const sheet = ({ title, body, save = 'Сохранить', onSave, onDele
   };
   onInput?.(values(), form, null);
   if (!d.open) d.showModal();
-  d.querySelector('.body').scrollTop = 0;
+  pane(form).scrollTop = 0;
   if (focus) form.querySelector(focus)?.focus();
   return { form, close, complain };
 };
