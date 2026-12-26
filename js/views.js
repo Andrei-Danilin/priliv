@@ -1,5 +1,5 @@
 import * as D from './domain.js';
-import { esc, money, about, num, round, pct, day, dayHuman, monthName, plural } from './format.js';
+import { esc, money, about, num, fine, round, pct, day, dayHuman, monthName, plural } from './format.js';
 
 const sign = { income: '+', expense: '−', transfer: '' };
 const accName = (state, id) => esc(D.get(state, id)?.name ?? 'удалённый счёт');
@@ -13,6 +13,8 @@ const orphanNote = (state, today) => {
 };
 
 export const empty = (title, text, btn = '') => `<div class="empty"><p><b>${title}</b></p><p>${text}</p>${btn}</div>`;
+
+const ACCESS = { limited: '<em class="soft">доступ ограничен</em>', blocked: '<em>заблокирован</em>' };
 
 // ---------- Обзор ----------
 const topupAlerts = (state, f, soon) => D.list(state, 'account').flatMap((a) => {
@@ -30,7 +32,7 @@ export const home = ({ state, today, months }) => {
   const f = D.forecast(state, today, months);
   const bal = D.balances(state, today);
   const next = D.pending(state, today, D.addDays(today, 30));
-  const locked = accounts.some((a) => a.locked);
+  const locked = accounts.some((a) => !D.isFree(a));
   return `
     <section class="now">
       <h1>${about(f.startTotal, f.base)}</h1>
@@ -43,7 +45,7 @@ export const home = ({ state, today, months }) => {
     </section>
     <section>
       <h2>Счета</h2>
-      <ul class="rows">${accounts.map((a) => `<li><button class="row" data-act="account" data-id="${a.id}"><span class="main">${esc(a.name)}${a.locked ? '<small>трудно вывести</small>' : ''}</span><span class="amt ${bal[a.id] < 0 ? 'neg' : ''}">${money(bal[a.id], a.currency)}</span></button></li>`).join('')}</ul>
+      <ul class="rows">${accounts.map((a) => `<li><button class="row" data-act="account" data-id="${a.id}"><span class="main">${esc(a.name)}${a.locked ? '<small>трудно вывести</small>' : ''}${ACCESS[a.access] ?? ''}</span><span class="amt ${bal[a.id] < 0 ? 'neg' : ''}">${money(bal[a.id], a.currency)}</span></button></li>`).join('')}</ul>
       <button class="btn ghost" data-act="account">Добавить счёт</button>
     </section>`;
 };
@@ -96,7 +98,7 @@ export const chartData = ({ state, today, months, focus }) => {
   const acc = D.get(state, focus);
   if (acc) return { dates: f.dates, currency: acc.currency, series: [{ name: acc.name, cls: 's1', values: f.accounts[acc.id].series }] };
   const series = [{ name: 'Всего', cls: 's1', values: f.total }];
-  if (D.list(state, 'account').some((a) => a.locked)) series.push({ name: 'Доступно', cls: 's2', values: f.free });
+  if (D.list(state, 'account').some((a) => !D.isFree(a))) series.push({ name: 'Доступно', cls: 's2', values: f.free });
   return { dates: f.dates, currency: f.base, series };
 };
 
@@ -142,10 +144,11 @@ export const operations = ({ state, today, filter = '', limit = 100 }) => {
   const groups = Object.entries(all.slice(0, limit).reduce((g, t) => { (g[t.date] ??= []).push(t); return g; }, {}));
   return `<h1 class="title">Операции</h1>${seg}
     ${stats.length ? `<section><h2>Потери по маршрутам</h2><ul class="rows">${stats.map((s) => `<li class="row static"><span class="main">${esc(s.route)}<small>${s.from} → ${s.to}, ${s.n} ${plural(s.n, 'перевод', 'перевода', 'переводов')}</small></span><span class="amt num">${pct(s.avg)}</span></li>`).join('')}</ul></section>` : ''}
+    ${filter === 'transfer' && D.list(state, 'account').length > 1 ? '<button class="btn ghost" data-act="compare">Сравнить способы перевода</button>' : ''}
     ${groups.map(([d, ts]) => `<section class="day"><h2>${dayHuman(d)}${d > today ? ', запланировано' : ''}</h2><ul class="rows">${ts.map((t) => {
     const a = D.get(state, t.accountId); const b = D.get(state, t.toAccountId);
     const title = t.kind === 'transfer' ? `${accName(state, t.accountId)} → ${accName(state, t.toAccountId)}` : esc(t.note || t.category || (t.kind === 'income' ? 'Доход' : 'Расход'));
-    const sub = t.kind === 'transfer' ? [t.route, t.loss != null ? `потери ${pct(t.loss)}` : '', t.note].filter(Boolean).map(esc).join(', ') : `${t.note && t.category ? `${esc(t.category)}, ` : ''}${accName(state, t.accountId)}`;
+    const sub = t.kind === 'transfer' ? [t.route, t.loss != null ? `потери ${pct(t.loss)}` : '', t.fee ? `комиссия ${fine(t.fee)} ${t.feeCurrency ?? a?.currency ?? ''}` : '', t.note].filter(Boolean).map(esc).join(', ') : `${t.note && t.category ? `${esc(t.category)}, ` : ''}${accName(state, t.accountId)}`;
     return `<li><button class="row" data-act="tx" data-id="${t.id}"><span class="main">${title}<small>${sub}</small></span><span class="amt ${t.kind}">${sign[t.kind]}${money(t.amount, a?.currency ?? '')}${t.kind === 'transfer' ? `<small>${money(t.toAmount, b?.currency ?? '')}</small>` : ''}</span></button></li>`;
   }).join('')}</ul></section>`).join('') || empty('Операций пока нет', 'Нажми «плюс» внизу, чтобы записать расход, доход или перевод.')}
     ${all.length > limit ? '<button class="btn ghost" data-act="more">Показать ещё</button>' : ''}`;

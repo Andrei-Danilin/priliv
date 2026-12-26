@@ -9,6 +9,7 @@ import { home, plan, forecastView, chartData, operations } from './views.js';
 import { drawChart } from './chart.js';
 import { sheet, input, select, check, txForm, accountForm, ruleForm, confirmDue, dueSheet } from './forms.js';
 import { papersSheet } from './papers.js';
+import { servicesSheet, tariffsSheet, compareSheet } from './catalog.js';
 import { demoState } from './demo.js';
 
 const $ = (s) => document.querySelector(s);
@@ -175,6 +176,9 @@ const settings = () => {
         ${rated.map(rate).join('')}
         <p class="note">${r.date ? `Обновлены ${day(r.date)}. ` : ''}USDT считается равным доллару${app.demo ? '' : ', пока не задан курс'}.</p>
         ${app.demo ? '' : '<button type="button" class="btn ghost" data-x="rates">Обновить курсы</button>'}</section>
+      <section><h3>Справочники</h3><p class="note">Банки, биржи и кошельки, где открыты счета, и цены переводов между ними.</p>
+        <button type="button" class="btn ghost" data-x="services">Сервисы: ${D.list(app.state, 'service').length}</button>
+        <button type="button" class="btn ghost" data-x="tariffs">Тарифы переводов: ${D.list(app.state, 'route').length}</button></section>
       <section><h3>Списки</h3><p class="note">По одному в строке.</p>
         ${area('Валюты', 'currencies', shown.currencies, 'Например USD или BRL. Валюты твоих счетов и плана остаются в списке.', 'autocapitalize="characters" autocorrect="off" spellcheck="false"')}
         ${area('Способы перевода', 'routes', shown.routes)}
@@ -221,6 +225,8 @@ const settings = () => {
     if (!b) return;
     const x = b.dataset.x;
     if (x === 'github') githubForm();
+    if (x === 'services') servicesSheet(app);
+    if (x === 'tariffs') tariffsSheet(app);
     if (x === 'now') { b.disabled = true; await runSync(); settings(); }
     if (x === 'rates') { b.disabled = true; if (await updateRates(true)) settings(); else { b.disabled = false; s.complain(new Error('Источники курсов не ответили. Впиши курс вручную')); } }
     if (x === 'csv') download(`priliv-${app.today}.csv`, 'text/csv', `\ufeff${D.toCsv(app.state)}`);
@@ -333,6 +339,7 @@ const ACTIONS = {
   account: (d) => accountForm(app, D.get(app.state, d.id)),
   tx: (d) => txForm(app, { tx: D.get(app.state, d.id) }),
   add: () => txForm(app),
+  compare: () => compareSheet(app),
   rule: (d) => ruleForm(app, { rule: D.get(app.state, d.id), kind: d.kind }),
   confirm: (d) => confirmDue(app, D.get(app.state, d.id), d.date),
   due: (d) => dueSheet(app, D.get(app.state, d.id), d.date),

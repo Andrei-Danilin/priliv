@@ -114,7 +114,7 @@ test('потери перевода и статистика маршрутов',
 });
 test('CSV: запятые, кавычки и формулы экранированы', () => {
   const s = build(usd, { id: 't', type: 'tx', kind: 'expense', date: '2026-12-01', accountId: 'u', amount: 5, note: '=1+1, "a"' });
-  assert.ok(D.toCsv(s).endsWith(`"'=1+1, ""a"""`));
+  assert.ok(D.toCsv(s).split('\n').at(-1).includes(`"'=1+1, ""a"""`));
 });
 test('автообновление курса не отменяет ручной курс с другого устройства', () => {
   const hour = 3600000;
@@ -149,4 +149,66 @@ test('выписка: остаток на сегодня не меняется, 
   const kept = D.addStatement(s, doc(true), txs, '2026-12-26', 2); const moved = D.addStatement(s, doc(false), txs, '2026-12-26', 2);
   assert.equal(on(kept), 950); assert.equal(on(moved), 1230);
   for (const x of [kept, moved]) { const back = D.removeStatement(x, 'd', '2026-12-26', 3); assert.equal(on(back), 950); assert.deepEqual(D.list(back, 'tx').map((t) => t.id), ['old']); assert.equal(D.get(back, 'u').opening, 1000); }
+});
+const sol = { id: 's', type: 'account', name: 'Газ', currency: 'SOL', opening: 1 };
+const send = (o) => ({ id: 't', type: 'tx', kind: 'transfer', date: '2026-12-03', accountId: 'u', toAccountId: 'a', amount: 100, toAmount: 98000, fee: 2, ...o });
+test('отдельная комиссия списывается со счёта отправки или со своего счёта', () => {
+  const on = (o) => D.balances(build(rates, usd, ars, sol, send(o)), '2026-12-26');
+  assert.deepEqual(on({}), { u: 898, a: 598000, s: 1 });
+  assert.deepEqual(on({ feeCurrency: 'SOL', fee: 0.1, feeAccountId: 's' }), { u: 900, a: 598000, s: 0.9 });
+  assert.deepEqual(on({ feeCurrency: 'SOL', fee: 0.1 }), { u: 900, a: 598000, s: 1 }); // счёт не указан: только в цену
+  assert.deepEqual(on({ feeCurrency: 'SOL', fee: 0.1, feeAccountId: 'a' }), { u: 900, a: 598000, s: 1 }); // валюта счёта другая
+  assert.deepEqual(on({ kind: 'expense' }), { u: 900, a: 500000, s: 1 });
+});
+test('цена перевода учитывает отдельную комиссию', () => {
+  const r = D.ratesOf(build(rates));
+  near(D.transferLoss(100, 'USD', 98000, 'ARS', r), 2);
+  near(D.transferLoss(98, 'USD', 98000, 'ARS', r, 2), 2);
+  assert.equal(D.transferLoss(98, 'USD', 98000, 'ARS', r, null), null); // нет курса комиссии
+});
+test('прогноз: комиссия будущего перевода — это потери, инвариант сохраняется', () => {
+  for (const o of [{}, { feeCurrency: 'ARS', fee: 5000, feeAccountId: 'a' }, { feeCurrency: 'EUR', fee: 1 }]) {
+    const f = D.forecast(build(rates, usd, ars, send({ date: '2027-01-05', ...o })), '2026-12-26', 2);
+    const [dec, jan] = f.months;
+    near(dec.end + jan.income - jan.expense - jan.loss, jan.end);
+    near(jan.loss, o.fee === 5000 ? 7 : o.fee ? 2 : 4);
+  }
+});
+test('заблокированный счёт в общей сумме, но не в доступной', () => {
+  const s = (access) => D.forecast(build(rates, usd, { ...ars, access }), '2026-12-26', 2);
+  near(s('blocked').startTotal, 1500); near(s('blocked').startFree, 1000); near(s('blocked').free.at(-1), 1000);
+  near(s('limited').startFree, 1500);
+});
+const tariff = (o) => ({ id: 'w', type: 'route', name: 'SWIFT', fromCurrency: 'USD', toCurrency: 'ARS', feePct: 1, ...o });
+test('цена по тарифу', () => {
+  const r = D.ratesOf(build(rates));
+  const c = D.routeCost(tariff({ feeFixed: 20000, feeCurrency: 'ARS', markupPct: 2 }), 1000, r);
+  near(c.received, 970 * 0.98 * 1000); near(c.lost, 1000 - 970 * 0.98); near(c.pct, 4.94); assert.equal(c.full, true);
+  assert.equal(D.routeCost(tariff(), 1000, r).full, false); // наценка неизвестна
+  assert.equal(D.routeCost(tariff({ toCurrency: 'USD' }), 1000, r).full, true); // обмена нет
+  const x = D.routeCost(tariff({ markupPct: 0, feeFixed: 1, feeCurrency: 'SOL' }), 1000, r); near(x.pct, 1); assert.equal(x.full, false);
+  near(D.routeCost(tariff({ feeFixed: 500, feeCurrency: 'USD', markupPct: 0 }), 100, r).pct, 100); // комиссия больше суммы
+});
+test('сравнение способов: подходящие тарифы и своя история', () => {
+  const s = build(rates, { ...usd, serviceId: 'b1' }, ars,
+    tariff({ id: 'any', markupPct: 3 }), tariff({ id: 'own', markupPct: 0, fromServiceId: 'b1' }), tariff({ id: 'alien', markupPct: 0, feePct: 0, fromServiceId: 'b2' }), tariff({ id: 'eur', fromCurrency: 'EUR' }),
+    tariff({ id: 'p2p', name: 'P2P', feePct: 0, markupPct: 0, min: 5000 }),
+    send({ id: 'h1', fee: 0, route: 'P2P', loss: 1 }), send({ id: 'h2', fee: 0, route: 'P2P', loss: 3 }), send({ id: 'h3', fee: 0, route: 'Обмен', loss: 0.5 }));
+  assert.equal(D.matchRoute(s, 'SWIFT', 'u', 'a').id, 'own'); // тариф сервиса точнее общего
+  assert.equal(D.matchRoute(s, 'SWIFT', 'a', 'u'), null);
+  const o = D.offers(s, 'u', 'a', 1000);
+  assert.deepEqual(o.map((x) => x.route?.id ?? x.name), ['Обмен', 'own', 'any', 'p2p']); // вне пределов суммы — последним
+  near(o.at(-1).own.avg, 2); assert.equal(o.at(-1).fits, false); assert.equal(o[0].pct, null);
+});
+test('источник и срок проверки', () => {
+  const st = build({ id: 'settings', type: 'settings', reviewDays: 30 });
+  const state = (o) => D.checkState(st, o, '2026-12-26');
+  assert.equal(state({}), 'unconfirmed'); assert.equal(state({ source: 'x' }), 'unconfirmed');
+  assert.equal(state({ source: 'x', checkedOn: '2026-12-01' }), ''); assert.equal(state({ source: 'x', checkedOn: '2026-11-01' }), 'stale');
+  assert.equal(state({ source: 'x', checkedOn: '2026-12-20', checkAgain: '2026-12-26' }), 'stale'); assert.equal(state({ source: 'x', checkedOn: '2025-01-01', checkAgain: '2027-01-01' }), '');
+});
+test('удаление сервиса убирает его тарифы и отвязывает счета', () => {
+  const s = D.removeService(build({ ...usd, serviceId: 'b1' }, { ...ars, serviceId: 'b2' }, { id: 'b1', type: 'service', name: 'Б', kind: 'bank' }, tariff({ id: 'own', toServiceId: 'b1' }), tariff({ id: 'any' })), 'b1', 5);
+  assert.equal(D.get(s, 'b1'), null); assert.equal(D.get(s, 'own'), null); assert.ok(D.get(s, 'any'));
+  assert.equal('serviceId' in D.get(s, 'u'), false); assert.equal(D.get(s, 'a').serviceId, 'b2');
 });

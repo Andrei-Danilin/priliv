@@ -150,6 +150,7 @@ dialog header h2 { font-size: 17px; margin: 0; text-align: center; max-width: 46
 .f input::placeholder, .big input::placeholder { color: var(--soft); opacity: .65; }
 .f small { margin-top: 5px; }
 .two { display: grid; grid-template-columns: 1.6fr 1fr; gap: 12px; } .two .f { margin: 0; }
+.two.even { grid-template-columns: 1fr 1fr; }
 .big { display: block; }
 .big .line { display: flex; align-items: baseline; gap: 8px; border-bottom: 2px solid var(--line); }
 .big .line:focus-within { border-color: var(--main); }

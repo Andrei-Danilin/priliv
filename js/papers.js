@@ -11,9 +11,9 @@ const TERM_FORM = 'kind value unit min max currency text from to docId page quot
 const DOC_FORM = 'kind name date from to original'.split(' ');
 
 /** Число для поля ввода без округления: комиссия бывает 0,125 %. */
-const raw = (v) => (v == null ? '' : String(v).replace('.', ','));
-const fresh = (item) => { const [p] = problems(item); if (p) throw new Error(p.text); return item; };
-const filled = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== '' && v != null));
+export const raw = (v) => (v == null ? '' : String(v).replace('.', ','));
+export const fresh = (item) => { const [p] = problems(item); if (p) throw new Error(p.text); return item; };
+export const filled = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== '' && v != null));
 
 export const termValue = (t) => {
   if (t.value == null) return '';
