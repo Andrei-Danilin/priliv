@@ -10,6 +10,8 @@ import { TYPES, problems, isObj } from './schema.js';
 export const FORMAT = 'priliv-changes';
 const MAX = 500;
 const KEEP_LOGS = 50;
+const TEXT = 1000; // знаков в одном тексте правки: формы приложения принимают не больше 500
+const tooLong = (v) => (typeof v === 'string' ? v.length > TEXT : Array.isArray(v) ? v.some(tooLong) : isObj(v) && Object.entries(v).some(([k, x]) => tooLong(k) || tooLong(x)));
 const SINGLE = ['settings', 'rates'];
 const empty = (v) => v === undefined || v === null || v === '';
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -58,6 +60,7 @@ const draft = (state, c) => {
   for (const [k, v] of Object.entries(set)) {
     if (!Object.hasOwn(fields, k)) errors.push(`Неизвестное поле «${k}»`);
     else if (fields[k].owner) errors.push(`${fields[k].label}: ставит только приложение или ты`);
+    else if (tooLong(v)) errors.push(`${fields[k].label}: текст длиннее ${TEXT} знаков`);
     else if (empty(v)) delete after[k];
     else after[k] = v;
   }

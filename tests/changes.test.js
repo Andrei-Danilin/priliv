@@ -84,3 +84,9 @@ test('восстановление из копии: что добавится, �
   // повреждённая копия не должна попасть в данные
   for (const bad of [null, { v: 2, items: {} }, { v: 1, items: [] }, { v: 1, items: { x: acc('y', 1) } }, { v: 1, items: { x: { id: 'x', type: 'account' } } }, { v: 1, items: { x: 'текст' } }, { v: 1, items: { x: { id: 'x', type: 5, updatedAt: 1 } } }]) assert.throws(() => C.restorePlan(now, bad), /копи|формат/i);
 });
+
+test('слишком длинный текст в правке агента отклоняется', () => {
+  assert.match(errors(base, { id: 't', set: { note: 'я'.repeat(1001) } })[0][0], /Заметка.*длиннее 1000/);
+  assert.deepEqual(errors(base, { id: 't', set: { note: 'я'.repeat(1000) } })[0], []);
+  assert.match(errors(base, { type: 'settings', id: 'settings', set: { categories: ['Еда', 'ю'.repeat(1001)] } }).flat().join(' '), /длиннее 1000|только приложение/);
+});
