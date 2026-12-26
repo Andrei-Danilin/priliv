@@ -11,9 +11,10 @@ export const fetchRates = async (arsSource, currencies) => {
   const out = {};
   if (world.status === 'fulfilled') for (const c of currencies) if (world.value.rates?.[c] > 0) out[c] = world.value.rates[c];
   if (!currencies.includes('ARS')) return out;
-  if (ars.status === 'fulfilled') {
-    const q = ars.value.find((x) => x.casa === arsSource);
-    if (q?.compra > 0) out.ARS = q.compra; // compra — сколько песо дают за доллар
-  } else if (arsSource !== 'oficial') delete out.ARS; // официальный курс вместо выбранного был бы обманом
+  const q = ars.status === 'fulfilled' && Array.isArray(ars.value) ? ars.value.find((x) => x.casa === arsSource) : null;
+  if (q?.compra > 0) out.ARS = q.compra; // compra — сколько песо дают за доллар
+  else if (arsSource !== 'oficial') delete out.ARS; // официальный курс вместо выбранного был бы обманом
   return out;
 };
+/** Все ли курсы получены. Если нет, дату обновления не трогаем: иначе сбой источника спрятался бы до завтра. */
+export const complete = (got, currencies, values = {}) => currencies.every((c) => got[c] > 0 || values[c]?.manual);

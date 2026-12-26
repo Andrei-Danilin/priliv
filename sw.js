@@ -1,7 +1,9 @@
 // Сначала сеть (свежая версия), без сети — сохранённая копия. Чужие адреса не трогаем.
-const CACHE = 'priliv-v5';
-const FILES = ['./', 'css/style.css', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-180.png',
-  ...['app', 'chart', 'crypto', 'demo', 'domain', 'format', 'forms', 'import', 'papers', 'rates', 'schema', 'statement', 'store', 'sync', 'views'].map((f) => `js/${f}.js`)];
+const CACHE = 'priliv-v14';
+const MODULES = ['index', 'ops-csv/module', 'year-report/module', 'year-report/report'];
+const FILES = ['./', 'css/style.css', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-180.png', 'css/fonts/report-regular.ttf', 'css/fonts/report-bold.ttf',
+  ...['agent', 'app', 'banks', 'catalog', 'changes', 'chart', 'crypto', 'demo', 'domain', 'format', 'forms', 'gemini', 'incomes', 'import', 'inbox', 'modules', 'papers', 'pdf', 'rates', 'reader', 'review', 'schema', 'snapshot', 'statement', 'store', 'sync', 'views', 'visibility'].map((f) => `js/${f}.js`),
+  ...MODULES.map((f) => `modules/${f}.js`)];
 self.addEventListener('install', (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys()
   .then((ks) => Promise.all(ks.filter((k) => k.startsWith('priliv-') && k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())));
@@ -9,12 +11,14 @@ self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET' || new URL(e.request.url).origin !== location.origin) return;
   e.respondWith((async () => {
     const cache = await caches.open(CACHE);
+    const saved = async () => (await cache.match(e.request, { ignoreSearch: true })) ?? (e.request.mode === 'navigate' ? cache.match('./') : undefined);
     try {
       const res = await fetch(e.request, { cache: 'no-cache', signal: AbortSignal.timeout(4000) });
       if (res.ok) await cache.put(e.request, res.clone());
-      return res;
+      // Сервер сломался (5xx): рабочая копия лучше страницы ошибки
+      return res.status >= 500 ? (await saved()) ?? res : res;
     } catch {
-      return (await cache.match(e.request, { ignoreSearch: true })) ?? (e.request.mode === 'navigate' ? cache.match('./') : Response.error());
+      return (await saved()) ?? Response.error();
     }
   })());
 });

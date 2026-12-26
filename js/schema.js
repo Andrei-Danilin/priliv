@@ -6,6 +6,7 @@
 //   kinds    поле есть только у записей этих видов (item.kind)
 //   def      начальное значение, если поле пустое
 //   agent    агент обязан заполнить, человек может оставить пустым
+//   owner    ставит только приложение или владелец, правки агента это поле не меняют
 //   private  агент видит, только если владелец отдельно разрешил
 // Незнакомое поле — не ошибка: его могла записать более новая версия приложения.
 
@@ -16,6 +17,7 @@ const bool = (label, o) => ({ t: 'bool', label, ...o });
 const country = (label, o) => ({ t: 'country', label, ...o });
 const currency = (label, o) => ({ t: 'currency', label, ...o });
 const ref = (to, label, o) => ({ t: 'ref', to, label, ...o });
+const url = (label, o) => ({ t: 'url', label, ...o });
 const pick = (label, options, o) => ({ t: 'enum', label, options, ...o });
 const list = (of, label, o) => ({ t: 'list', of, label, ...o });
 
@@ -95,7 +97,7 @@ export const TYPES = {
       scope: pick('Чего касается', { income: 'Доходы', accounts: 'Счета', all: 'Всё' }, { kinds: ['declaration'], req: true }),
       due: list('due', 'Срок подачи за каждый год', { kinds: ['declaration'], req: true, hint: 'Записи { year, date }: отчётный год и крайняя дата' }),
       serviceId: ref('service', 'Сервис', { kinds: ['limit'] }), routeId: ref('route', 'Способ перевода', { kinds: ['limit'] }),
-      amount: num('Сумма', { kinds: ['limit'], req: true, above: 0 }), currency: currency('Валюта', { kinds: ['limit'], req: true }),
+      amount: num('Сумма', { kinds: ['limit'], req: true, above: 0 }), currency: currency('Валюта', { kinds: ['limit', 'declaration'], req: (i) => i.kind === 'limit', hint: 'У декларации — в какой валюте её подают' }),
       period: pick('Период', { day: 'День', month: 'Месяц', year: 'Год' }, { kinds: ['limit'], req: true }),
       text: text('Текст', { kinds: ['note'], req: true, hint: 'В расчётах не участвует' }),
       ...CHECKED,
@@ -126,8 +128,11 @@ export const TYPES = {
       origin: pick('Происхождение', { salary: 'Зарплата', contract: 'Контракт', sale: 'Продажа', gift: 'Подарок', other: 'Другое' }, { kinds: ['income'] }),
       proof: text('Подтверждение', { kinds: ['income'], private: true, hint: 'Где лежит документ' }),
       declarationIds: list('ref', 'В какие декларации входит', { to: 'law', kinds: ['income'], private: true }),
+      exchangeId: ref('tx', 'Обмен перед оплатой', { kinds: ['expense'], hint: 'Перевод на счёт оплаты, внесённый вместе с этим расходом' }),
+      withheld: num('Удержанный налог', { kinds: ['income'], private: true, hint: 'В валюте счёта, сверх суммы, которая пришла' }),
+      taxRates: { t: 'fx', label: 'Курсы для деклараций', kinds: ['income'], private: true, hint: 'Объект { валюта декларации: сколько её единиц за единицу валюты счёта на дату дохода }' },
       ruleId: ref('rule', 'Запись плана'), ruleDate: date('Дата по плану'),
-      docId: ref('doc', 'Выписка', { hint: 'Из какой выписки загружена операция' }),
+      docId: ref('doc', 'Выписка', { owner: true, hint: 'Из какой выписки загружена операция' }),
     },
   },
   rule: {
@@ -135,12 +140,14 @@ export const TYPES = {
     fields: {
       kind: pick('Вид', { income: 'Доход', expense: 'Расход', transfer: 'Перевод' }, { req: true }),
       name: NAME, amount: num('Сумма', { req: true, above: 0 }), currency: currency('Валюта', { req: true }),
-      accountId: ref('account', 'Счёт', { req: true }), toAccountId: ref('account', 'На счёт', { kinds: ['transfer'], req: true }),
+      accountId: ref('account', 'Счёт', { req: (i) => i.kind !== 'expense', hint: 'У расхода можно не указывать: счёт выбирают при оплате' }), toAccountId: ref('account', 'На счёт', { kinds: ['transfer'], req: true }),
       freq: pick('Как часто', { once: 'Один раз', week: 'По неделям', month: 'По месяцам', budget: 'Понемногу весь месяц' }, { req: true }),
       interval: num('Раз в сколько недель или месяцев', { min: 1, def: 1 }),
       start: date('Ближайшая дата', { req: true }), end: date('Последняя дата'), paused: bool('На паузе'),
       from: date('Расписание действует с', { hint: 'Ставит приложение при смене расписания' }), skips: list('date', 'Пропущенные даты'),
-      category: text('Категория', { kinds: ['expense'] }), delay: num('Может задержаться, дней', { kinds: ['income'] }),
+      category: text('Категория', { kinds: ['expense'], hint: 'Регулярные расходы с категорией «Подписки» приложение показывает отдельным списком' }),
+      url: url('Адрес сервиса', { kinds: ['expense'], hint: 'Полный адрес с https://, без логина и пароля' }), note: text('Заметка'),
+      delay: num('Может задержаться, дней', { kinds: ['income'] }),
       loss: num('Потери на переводе, %', { kinds: ['transfer'], max: 99 }),
       index: { t: 'index', label: 'Индексация', hint: '{ pct, every, next }: рост в %, раз в сколько месяцев, ближайшее повышение' },
     },
@@ -154,8 +161,8 @@ export const TYPES = {
       date: date('Дата документа', { kinds: ['terms', 'other'], req: true }),
       from: date('Начало периода', { kinds: ['statement'], req: true }), to: date('Конец периода', { kinds: ['statement'], req: true }),
       original: text('Где лежит оригинал', { private: true, hint: 'Папка или ссылка. Сам файл в приложении не хранится' }),
-      hash: text('Отпечаток файла', { hint: 'Ставит приложение при загрузке, чтобы не принять файл дважды' }),
-      keep: bool('Загрузка не меняла остаток', { kinds: ['statement'], hint: 'Начальный остаток счёта сдвинут на сумму операций из выписки' }),
+      hash: text('Отпечаток файла', { owner: true, hint: 'Ставит приложение при загрузке, чтобы не принять файл дважды' }),
+      keep: bool('Загрузка не меняла остаток', { kinds: ['statement'], owner: true, hint: 'Начальный остаток счёта сдвинут на сумму операций из выписки' }),
     },
     check: (i) => (!i.serviceId && !i.accountId ? 'Укажи сервис или счёт' : ''),
   },
@@ -171,9 +178,17 @@ export const TYPES = {
       text: text('Когда действует', { req: (i) => empty(i.value), hint: 'Своими словами, например «только для SWIFT»' }),
       ...PERIOD,
       docId: ref('doc', 'Документ', { agent: true }), page: num('Страница', { agent: true, min: 1 }), quote: text('Цитата', { agent: true }),
-      confirmed: bool('Проверено владельцем', { hint: 'Непроверенное условие в расчёты не входит' }),
+      confirmed: bool('Проверено владельцем', { owner: true, hint: 'Непроверенное условие в расчёты не входит' }),
     },
     check: (i) => (!i.serviceId && !i.accountId ? 'Укажи сервис или счёт' : ''),
+  },
+  log: {
+    label: 'Журнал правок агента', system: true,
+    fields: {
+      title: text('Что сделано', { req: true }), by: text('Кто предложил'), from: text('Какое предложение принято', { hint: 'id предложения внешнего агента' }), date: date('Когда принято', { req: true }),
+      changes: { t: 'changes', label: 'Правки', req: true, hint: 'Записи { id, before, after, stamp }: вид до и после, метка для отмены' },
+      undone: bool('Отменено'),
+    },
   },
   settings: {
     label: 'Общие настройки',
@@ -203,7 +218,22 @@ const isDate = (v) => {
 };
 export const isCurrency = (v) => typeof v === 'string' && /^[A-Z][A-Z0-9]{1,9}$/.test(v);
 
+/**
+ * Адрес сайта для ссылки или '' — если это не http(s). Без схемы подставляется https.
+ * Ссылку строить только через эту функцию: запись могла прийти из копии или от агента.
+ */
+export const webUrl = (s) => {
+  const raw = String(s ?? '').trim();
+  const full = /^[a-z][a-z\d+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`;
+  if (/\s/.test(full)) return '';
+  try {
+    const u = new URL(full);
+    return /^https?:$/.test(u.protocol) && u.hostname.includes('.') && !u.username && !u.password ? full : '';
+  } catch { return ''; }
+};
+
 const OK = {
+  url: (v) => typeof v === 'string' && !!v && webUrl(v) === v,
   text: (v) => typeof v === 'string',
   num: (v, f) => isNum(v) && v >= (f.min ?? -Infinity) && v <= (f.max ?? Infinity) && !(v <= f.above),
   date: isDate,
@@ -214,7 +244,9 @@ const OK = {
   enum: (v, f) => typeof v === 'string' && Object.hasOwn(f.options, v),
   list: (v, f) => Array.isArray(v) && v.every((x) => OK[f.of](x, {})),
   due: (v) => isObj(v) && Number.isInteger(v.year) && isDate(v.date),
+  fx: (v) => isObj(v) && Object.entries(v).every(([c, x]) => isCurrency(c) && isNum(x) && x > 0),
   index: (v) => isObj(v) && isNum(v.pct) && isNum(v.every) && v.every >= 1 && isDate(v.next),
+  changes: (v) => Array.isArray(v) && v.every((c) => isObj(c) && typeof c.id === 'string'),
   rates: (v) => isObj(v) && Object.entries(v).every(([c, x]) => isCurrency(c) && isNum(x?.v) && x.v > 0),
 };
 const applies = (f, kind) => !f.kinds || f.kinds.includes(kind);

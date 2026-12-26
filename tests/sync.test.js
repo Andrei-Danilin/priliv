@@ -6,9 +6,10 @@ import { emptyState, put, list } from '../js/domain.js';
 
 // Мини-GitHub в памяти
 const github = ({ isPrivate = true, conflicts = 0 } = {}) => {
-  const g = { file: null, sha: 0, puts: 0 };
+  const g = { file: null, sha: 0, puts: 0, signals: [] };
   globalThis.fetch = async (url, init) => {
     const reply = (status, body) => new Response(JSON.stringify(body ?? {}), { status });
+    g.signals.push(init.signal);
     if (init.headers.Authorization !== 'Bearer ok') return reply(401);
     if (/repos\/me\/data$/.test(url)) return reply(200, { private: isPrivate });
     if (init.method === 'PUT') {
@@ -54,4 +55,10 @@ test('чужая соль, неверный токен, публичный ре�
   await assert.rejects(sync(cfg, await deriveVault('other'), emptyState()), { code: 'SALT' });
   await assert.rejects(sync({ ...cfg, token: 'bad' }, vault, emptyState()), { code: 'AUTH' });
   github({ isPrivate: false }); await assert.rejects(checkRepo(cfg), { code: 'PUBLIC' });
+});
+
+test('у каждого запроса к GitHub есть тайм-аут: зависший запрос не держит синхронизацию', async () => {
+  const g = github();
+  await sync(cfg, vault, put(emptyState(), { id: 'a', type: 'account', name: 'Счёт', currency: 'USD', opening: 1 }));
+  assert.ok(g.signals.length >= 2 && g.signals.every((x) => x instanceof AbortSignal));
 });
