@@ -2,14 +2,14 @@
 import * as D from './domain.js';
 import { TYPES, carry } from './schema.js';
 import { esc, num, pct, about, fine, dayYear, plural, countries, countryName } from './format.js';
-import { sheet, input, select, showIf, uid } from './forms.js';
+import { sheet, input, select, check, showIf, uid } from './forms.js';
 import { raw, fresh, filled } from './papers.js';
 
-const SERVICE_FORM = 'name kind country docsUntil'.split(' ');
+const SERVICE_FORM = 'name kind country residencies docsUntil'.split(' ');
 const ROUTE_FORM = 'name fromServiceId toServiceId fromCurrency toCurrency feePct feeFixed feeCurrency markupPct min max daysMin daysMax network source checkedOn checkAgain'.split(' ');
 const kinds = TYPES.service.fields.kind.options;
 const byName = (a, b) => a.name.localeCompare(b.name);
-const CHECK = { unconfirmed: '<em class="soft">не подтверждено: нет источника или даты проверки</em>', stale: '<em>пора проверить снова</em>' };
+export const CHECK = { unconfirmed: '<em class="soft">не подтверждено: нет источника или даты проверки</em>', stale: '<em>пора проверить снова</em>' };
 
 /** После сохранения и удаления возвращаемся к списку, лист не закрывается. */
 const back = (app, list, change, text) => { app.commit(change, text); list(app); return false; };
@@ -28,15 +28,19 @@ export const servicesSheet = (app) => listSheet('Сервисы', D.list(app.sta
 const serviceForm = (app, service) => {
   const x = service ?? { kind: 'bank' };
   const tied = service ? D.ofService(app.state, x.id).length : 0;
+  const places = [...new Set([...D.residencies(app.state, app.today), ...(x.residencies ?? [])])];
   sheet({
     title: service ? 'Сервис' : 'Новый сервис', focus: service ? null : '[name=name]',
     body: `${input('Название', 'name', x.name, 'maxlength="60" autocomplete="off" placeholder="Можно условное"')}
       ${select('Вид', 'kind', Object.entries(kinds), x.kind)}
-      <div data-country>${select('Страна, где открыт счёт', 'country', [['', 'Выбери'], ...countries()], x.country ?? '')}</div>
+      <div data-country>${select('Страна, где открыт счёт', 'country', [['', 'Выбери'], ...countries()], x.country ?? '')}
+        ${places.length ? `<p class="note">Какие налоговые резидентства ты указал сервису:</p>${places.map((c) => check(esc(countryName(c)), `res${c}`, x.residencies?.includes(c))).join('')}` : ''}</div>
       ${input('Документы действуют до', 'docsUntil', x.docsUntil ?? '', 'type="date"', 'Когда истекает ближайший документ, который есть у сервиса.')}`,
     onInput: (v, form) => showIf(form, '[data-country]', !['wallet', 'cash'].includes(v.kind)),
     onSave: (v) => {
       const next = { ...carry(service, SERVICE_FORM), id: service?.id ?? uid(), type: 'service', ...filled({ name: v.name.trim(), kind: v.kind, country: ['wallet', 'cash'].includes(v.kind) ? '' : v.country, docsUntil: v.docsUntil }) };
+      const told = ['wallet', 'cash'].includes(v.kind) ? [] : places.filter((c) => v[`res${c}`]);
+      if (told.length) next.residencies = told;
       return back(app, servicesSheet, (s) => D.put(s, fresh(next)), 'Сервис сохранён');
     },
     onDelete: service && (() => back(app, servicesSheet, (s) => D.removeService(s, service.id), 'Сервис удалён')),

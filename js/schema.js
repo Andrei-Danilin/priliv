@@ -182,7 +182,7 @@ export const TYPES = {
   log: {
     label: 'Журнал правок агента', system: true,
     fields: {
-      title: text('Что сделано', { req: true }), by: text('Кто предложил'), date: date('Когда принято', { req: true }),
+      title: text('Что сделано', { req: true }), by: text('Кто предложил'), from: text('Какое предложение принято', { hint: 'id предложения внешнего агента' }), date: date('Когда принято', { req: true }),
       changes: { t: 'changes', label: 'Правки', req: true, hint: 'Записи { id, before, after, stamp }: вид до и после, метка для отмены' },
       undone: bool('Отменено'),
     },
