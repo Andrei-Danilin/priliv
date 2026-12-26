@@ -181,6 +181,33 @@ export const declarations = (state, today) => list(state, 'law').filter((l) => l
 export const incomeGaps = (tx) => [!tx.origin && 'origin', !tx.proof && 'proof', !tx.declarationIds?.length && 'declarations'].filter(Boolean);
 
 /**
+ * Данные отчёта за год по декларации. Доход до налога = пришло + удержано. Курс — единиц валюты декларации за единицу
+ * валюты дохода, его вносит владелец: правило курса у каждой страны своё. Без курса сумма в итог не входит, noRate — сколько таких.
+ */
+export const yearReport = (state, lawId, year, today) => {
+  const law = get(state, lawId);
+  if (!law) return null;
+  const currency = law.currency ?? null;
+  const countryOf = (accountId) => get(state, get(state, accountId)?.serviceId)?.country;
+  const rows = list(state, 'tx').filter((t) => t.kind === 'income' && t.declarationIds?.includes(lawId) && t.date.startsWith(`${year}-`) && t.date <= today)
+    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.id < b.id ? -1 : 1)).map((tx) => {
+      const own = get(state, tx.accountId)?.currency ?? '';
+      const gross = tx.amount + (tx.withheld ?? 0);
+      const rate = !currency ? null : own === currency ? 1 : tx.taxRates?.[currency] ?? null;
+      return { tx, currency: own, gross, withheld: tx.withheld ?? 0, rate, converted: rate === null ? null : gross * rate, account: get(state, tx.accountId)?.name, country: countryOf(tx.accountId) };
+    });
+  const sums = {};
+  for (const r of rows) { const s = sums[r.currency] ??= { gross: 0, withheld: 0 }; s.gross += r.gross; s.withheld += r.withheld; }
+  const rated = rows.filter((r) => r.rate !== null);
+  const sum = (f) => (currency ? rated.reduce((s, r) => s + f(r), 0) : null);
+  const end = `${year}-12-31`;
+  const balancesOn = end < today ? end : today;
+  const bal = balances(state, balancesOn);
+  const accounts = law.scope === 'income' ? null : list(state, 'account').map((a) => ({ name: a.name, service: get(state, a.serviceId)?.name, country: countryOf(a.id), currency: a.currency, balance: bal[a.id] }));
+  return { law, year, currency, rows, sums, total: sum((r) => r.converted), totalWithheld: sum((r) => r.withheld * r.rate), noRate: currency ? rows.length - rated.length : 0, balancesOn, accounts };
+};
+
+/**
  * Из каких поступлений состоят деньги: первыми уходят самые ранние.
  * Часть: { from — id дохода или счёта (его начальный остаток), null — неизвестно, amount, confirmed }.
  */
@@ -518,16 +545,16 @@ export const parseNum = (s, { thousands = true } = {}) => {
   return /^-?(\d+\.?\d*|\.\d+)$/.test(t) ? Number(t) : NaN;
 };
 
+/** Ячейка таблицы. Ведущие = + - @ экранируются, чтобы таблица не приняла текст за формулу. */
+export const csvCell = (v) => { let s = String(v ?? ''); if (/^[=+@-]/.test(s) && Number.isNaN(Number(s))) s = `'${s}`; return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 export const toCsv = (state) => {
   const name = (id) => state.items[id]?.name ?? '';
   const cur = (id) => state.items[id]?.currency ?? '';
-  // Ведущие = + - @ экранируются, чтобы таблица не приняла текст за формулу
-  const q = (v) => { let s = String(v ?? ''); if (/^[=+@-]/.test(s) && Number.isNaN(Number(s))) s = `'${s}`; return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   const rows = [['date', 'kind', 'account', 'amount', 'currency', 'to_account', 'to_amount', 'to_currency', 'category', 'route', 'loss_pct', 'note', 'fee', 'fee_currency']];
   for (const t of list(state, 'tx').sort((a, b) => (a.date < b.date ? -1 : 1))) {
     rows.push([t.date, t.kind, name(t.accountId), t.amount, cur(t.accountId), name(t.toAccountId), t.toAmount, cur(t.toAccountId), t.category, t.route, t.loss?.toFixed(2), t.note, t.fee, t.fee ? t.feeCurrency ?? cur(t.accountId) : '']);
   }
-  return rows.map((r) => r.map(q).join(',')).join('\n');
+  return rows.map((r) => r.map(csvCell).join(',')).join('\n');
 };
 
 // ---------- кто что видит и риски ----------

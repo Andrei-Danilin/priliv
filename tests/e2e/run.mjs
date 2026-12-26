@@ -177,6 +177,16 @@ const CASES = {
     assert.match(await S(p).innerText(), /1 доход: 300 USD/); assert.equal(await p.locator('#sheet [data-tx]').count(), 1); assert.match(await p.locator('#sheet [data-tx]').innerText(), /происхождение, подтверждение, декларация/);
     // правка дохода ничего не теряет
     await p.click('[data-close]'); await p.locator('main [data-act=tx]', { hasText: '300' }).click(); assert.equal(await p.inputValue('#sheet [name=proof]'), 'Папка'); await p.fill('#sheet [name=note]', 'Аванс'); await save(p);
+    // отчёт: без курса доход не входит в итог, с курсом входит
+    await p.click('main [data-act=incomes]'); await p.click('#sheet [data-decl]'); await p.click('#sheet [data-report]'); assert.match(await S(p).innerText(), /не указана валюта/); await p.click('[data-close]');
+    await p.click('.gear'); await p.click('#sheet [data-x=laws]'); await p.click('#sheet [data-id]'); await p.selectOption('#sheet [name=currency]', 'EUR'); await p.click('#sheet [type=submit]'); await p.locator('#sheet [data-new]').waitFor(); await p.click('[data-close]');
+    const report = async () => { await p.click('main [data-act=incomes]'); await p.click('#sheet [data-decl]'); await p.click('#sheet [data-report]'); };
+    await report(); assert.match(await S(p).innerText(), /не войдут в итог/); await p.click('#sheet [data-tx]');
+    assert.match(await p.locator('#sheet [data-fx=EUR]').innerText(), /сколько EUR за 1 USD/); await p.fill('#sheet [name=fx_EUR]', 'x'); await p.click('#sheet [type=submit]'); assert.match(await p.locator('#sheet .err').innerText(), /Курс EUR/);
+    await p.fill('#sheet [name=fx_EUR]', '0,934'); await p.fill('#sheet [name=withheld]', '20'); await save(p);
+    await report(); assert.match(await S(p).innerText(), /итого 298,88 EUR/); await p.selectOption('#sheet [name=lang]', 'en'); await p.fill('#sheet [name=person]', 'Ann');
+    const [pdf] = await Promise.all([p.waitForEvent('download'), p.click('#sheet [data-pdf]')]); assert.equal(pdf.suggestedFilename(), 'priliv-2026-en.pdf'); await pdf.saveAs(path.join(out, 'report.pdf')); assert.match(fs.readFileSync(path.join(out, 'report.pdf'), 'latin1'), /^%PDF-1\.7[\s\S]*%%EOF\n$/);
+    const [csv] = await Promise.all([p.waitForEvent('download'), p.click('#sheet [data-csv]')]); assert.match(fs.readFileSync(await csv.path(), 'utf8'), /Аванс,Contract,Один,,USD,320,20,0\.934,298\.88,Папка/); await p.click('[data-close]');
     // подача
     await p.click('main [data-act=incomes]'); await p.click('#sheet [data-decl]'); await p.click('#sheet [type=submit]'); await p.locator('#sheet [data-decl]', { hasText: 'подана 26 дек 2026' }).waitFor(); await p.click('[data-close]');
     await p.click('nav [data-go=home]'); assert.equal(await p.locator('.alert.warn').count(), 0);
@@ -407,7 +417,7 @@ for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
   await d.click('[data-act=compare]'); await d.selectOption('#sheet [name=from]', { label: 'Счёт в США, USD' }); await d.selectOption('#sheet [name=to]', { label: 'Банк в Аргентине, ARS' }); await d.fill('#sheet [name=amount]', '1000'); await narrow(d, `32-compare-${k}`); await d.click('[data-close]');
   await d.click('main [data-act=tx]'); await d.click('#sheet summary'); await narrow(d, `33-transfer-${k}`); await d.click('[data-close]');
   await d.click('[data-act=add]'); await shot(d, `15-add-${k}`); await d.click('[data-close]');
-  await d.locator('[data-k=income]').click(); await d.click('[data-act=incomes]'); await narrow(d, `40-incomes-${k}`); await d.click('#sheet [data-decl]'); await narrow(d, `41-filing-${k}`); await d.click('[data-close]');
+  await d.locator('[data-k=income]').click(); await d.click('[data-act=incomes]'); await narrow(d, `40-incomes-${k}`); await d.click('#sheet [data-decl]'); await narrow(d, `41-filing-${k}`); await d.click('#sheet [data-report]'); await narrow(d, `50-report-${k}`); await d.click('[data-close]');
   await d.locator('main [data-act=tx]').last().click(); await d.locator('#sheet [name=note]').scrollIntoViewIfNeeded(); await narrow(d, `42-income-${k}`); await d.click('[data-close]');
   await d.locator('[data-k=transfer]').click(); await d.locator('main [data-act=tx]').last().click(); await d.click('#sheet [data-money]'); await narrow(d, `43-money-${k}`); await d.click('[data-close]');
   await d.click('.gear'); await d.click('#sheet [data-x=laws]'); await d.click('#sheet [data-id]'); await narrow(d, `44-law-${k}`); await d.click('[data-close]');

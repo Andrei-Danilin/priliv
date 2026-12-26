@@ -5,8 +5,10 @@ import { esc, num, pct, money, day, dayYear, plural, countries, countryName } fr
 import { sheet, input, select, txForm, uid } from './forms.js';
 import { fresh, filled } from './papers.js';
 import { CHECK } from './catalog.js';
+import { LANGS, reportDoc, reportCsv } from './report.js';
+import { makePdf } from './pdf.js';
 
-const LAW_FORM = 'name kind country scope due source checkedOn checkAgain'.split(' ');
+const LAW_FORM = 'name kind country scope currency due source checkedOn checkAgain'.split(' ');
 const STATE = { filed: ['', 'подана'], late: ['bad', 'срок прошёл, подача не отмечена'], soon: ['bad', 'срок скоро'], later: ['soft', 'ещё не подана'] };
 const GAP = { origin: 'происхождение', proof: 'подтверждение', declarations: 'декларация' };
 const incomeName = (t) => t.note || TYPES.tx.fields.origin.options[t.origin] || 'Доход';
@@ -48,10 +50,11 @@ export const incomesSheet = (app, year) => {
 export const filingSheet = (app, lawId, year) => {
   const d = D.declarations(app.state, app.today).find((x) => x.law.id === lawId && x.year === year);
   if (!d) return;
-  sheet({
+  const s = sheet({
     title: d.law.name,
     body: `<p class="note">За ${year} год, подать до ${dayYear(d.date)}. ${d.n ? `Отмечено доходов: ${d.n}, на сумму ${esc(sumText(d.sums))}.` : 'Ни один доход не отмечен.'}</p>
-      ${input('Когда подана', 'date', d.filing?.date ?? app.today, 'type="date" required')}`,
+      ${input('Когда подана', 'date', d.filing?.date ?? app.today, 'type="date" required')}
+      <button type="button" class="btn ghost" data-report>Отчёт за год: PDF и таблица</button>`,
     save: 'Подана',
     onSave: (v) => {
       app.commit((s) => D.put(s, fresh({ ...d.filing, id: d.filing?.id ?? uid(), type: 'filing', lawId, year, ...filled({ date: v.date }) })), 'Отмечено');
@@ -60,6 +63,43 @@ export const filingSheet = (app, lawId, year) => {
     onDelete: d.filing && (() => { app.commit((s) => D.remove(s, d.filing.id), 'Отметка снята'); incomesSheet(app, year); return false; }),
     sure: 'Точно снять отметку о подаче?',
   });
+  s.form.querySelector('[data-report]').onclick = () => reportSheet(app, lawId, year);
+};
+
+// ---------- отчёт за год ----------
+const font = async (name) => {
+  const r = await fetch(new URL(`../css/fonts/report-${name}.ttf`, import.meta.url)).catch(() => null);
+  if (!r?.ok) throw new Error('Шрифт для PDF не загрузился. Проверь сеть и попробуй ещё раз');
+  return new Uint8Array(await r.arrayBuffer());
+};
+export const reportSheet = (app, lawId, year) => {
+  const report = D.yearReport(app.state, lawId, year, app.today);
+  const bare = report.rows.filter((r) => report.currency && r.rate === null);
+  const warn = [!report.currency && 'У декларации не указана валюта, поэтому суммы не пересчитаны. Её можно указать в настройках, в разделе «Справочники».',
+    bare.length && 'Без курса эти доходы не войдут в итог:'].filter(Boolean);
+  let ready = null; // шрифты и PDF готовим заранее: «Поделиться» на iPhone открывается только сразу после нажатия
+  const s = sheet({
+    title: `Отчёт за ${year} год`,
+    body: `<p class="note">${esc(report.law.name)}: ${report.rows.length} ${plural(report.rows.length, 'доход', 'дохода', 'доходов')}${report.currency && report.rows.length ? `, итого ${num(report.total)} ${esc(report.currency)}` : ''}. Это справка по твоим записям, она не заменяет декларацию.</p>
+      ${warn.map((t) => `<p class="note">${t}</p>`).join('')}
+      ${bare.length ? `<ul class="rows">${bare.map((r) => `<li><button type="button" class="row" data-tx="${esc(r.tx.id)}"><time>${day(r.tx.date)}</time><span class="main">${esc(incomeName(r.tx))}</span><span class="amt">${money(r.gross, r.currency)}</span></button></li>`).join('')}</ul>` : ''}
+      ${select('Язык', 'lang', LANGS, 'ru')}
+      ${input('Имя в отчёте', 'person', '', 'maxlength="80" autocomplete="off"', 'Необязательно. В приложении не сохраняется.')}
+      <p class="note">Заметки и названия останутся на том языке, на котором записаны. Файл не зашифрован.</p>
+      <div class="stack"><button type="button" class="btn" data-pdf>Скачать PDF</button><button type="button" class="btn ghost" data-csv>Скачать таблицу CSV</button></div>`,
+    onInput: () => { ready = null; },
+  });
+  const name = (v) => `priliv-${year}-${v.lang}`;
+  const values = () => Object.fromEntries(new FormData(s.form));
+  const prepare = () => { ready ??= Promise.all([font('regular'), font('bold')]).then(([regular, bold]) => makePdf(reportDoc(report, { lang: values().lang, today: app.today, person: values().person.trim() }), { regular, bold })); return ready; };
+  s.form.addEventListener('change', () => prepare().catch(() => {}));
+  prepare().catch(() => { ready = null; });
+  s.form.querySelector('[data-pdf]').onclick = async (e) => {
+    e.target.disabled = true;
+    try { await app.download(`${name(values())}.pdf`, 'application/pdf', await prepare()); } catch (x) { ready = null; s.complain(x); } finally { e.target.disabled = false; }
+  };
+  s.form.querySelector('[data-csv]').onclick = () => app.download(`${name(values())}.csv`, 'text/csv', `\ufeff${reportCsv(report, values())}`);
+  s.form.addEventListener('click', (e) => { const b = e.target.closest('[data-tx]'); if (b) txForm(app, { tx: D.get(app.state, b.dataset.tx) }); });
 };
 
 // ---------- виды деклараций ----------
@@ -81,6 +121,7 @@ const lawForm = (app, law) => {
     body: `${input('Название', 'name', l.name, 'maxlength="60" autocomplete="off"')}
       ${select('Страна', 'country', [['', 'Выбери'], ...countries()], l.country ?? '')}
       ${select('Чего касается', 'scope', Object.entries(TYPES.law.fields.scope.options), l.scope)}
+      ${select('Валюта декларации', 'currency', [['', 'Не указана'], ...[...new Set([...D.currencies(app.state), ...(l.currency ? [l.currency] : [])])].map((c) => [c, c])], l.currency ?? '')}
       ${rows.map((r, i) => `<div class="two even">${input('За год', `year${i}`, r.year, 'inputmode="numeric" maxlength="4" autocomplete="off"')}${input('Подать до', `date${i}`, r.date ?? '', 'type="date"')}</div>`).join('')}
       <p class="note">Год без даты не сохранится. Следующий появится после сохранения.</p>
       ${input('Источник', 'source', l.source, 'maxlength="300" autocomplete="off" placeholder="Ссылка или описание"')}
@@ -91,7 +132,7 @@ const lawForm = (app, law) => {
       if (new Set(list.map((r) => r.year)).size < list.length) throw new Error('Один год указан дважды');
       if (!list.length) throw new Error('Укажи хотя бы один срок подачи');
       const item = { ...carry(law, LAW_FORM), id: law?.id ?? uid(), type: 'law', kind: 'declaration', due: list,
-        ...filled({ name: v.name.trim(), country: v.country, scope: v.scope, source: v.source.trim(), checkedOn: v.checkedOn, checkAgain: v.checkAgain }) };
+        ...filled({ name: v.name.trim(), country: v.country, scope: v.scope, currency: v.currency, source: v.source.trim(), checkedOn: v.checkedOn, checkAgain: v.checkAgain }) };
       return back((s) => D.put(s, fresh(item)), 'Декларация сохранена');
     },
     onDelete: law && (() => back((s) => D.removeLaw(s, law.id), 'Декларация удалена')),

@@ -299,3 +299,24 @@ test('риски: причины по каждому счёту и сервис�
   const small = { ...ars, opening: 0 };
   assert.deepEqual(of({ ...linked, opening: 0 }, small, bank(), lim, sent(79)), []); assert.deepEqual(of({ ...linked, opening: 0 }, small, bank(), lim, sent(80)), ['near']); assert.deepEqual(of({ ...linked, opening: 0 }, small, bank(), lim, sent(101)), ['over']);
 });
+
+// ---------- отчёт за год ----------
+test('отчёт за год: удержанный налог, свой курс, неполный итог', () => {
+  const decl = law({ currency: 'BRL', scope: 'all' });
+  const s = build({ ...usd, serviceId: 'b1' }, { ...ars, name: 'Песо' }, bank(), decl,
+    inc('i2', '2026-05-01', 90, { declarationIds: ['l1'], withheld: 10, taxRates: { BRL: 5 }, origin: 'contract', proof: 'папка' }), inc('i1', '2026-03-01', 200, { declarationIds: ['l1'], taxRates: { EUR: 9 } }),
+    inc('i3', '2026-06-01', 1000, { accountId: 'a', declarationIds: ['l1'], taxRates: { BRL: 0.01 } }), inc('i4', '2026-07-01', 5), inc('i5', '2025-07-01', 5, { declarationIds: ['l1'] }));
+  const r = D.yearReport(s, 'l1', 2026, '2026-12-26');
+  assert.deepEqual(r.rows.map((x) => [x.tx.id, x.currency, x.gross, x.rate, x.converted]), [['i1', 'USD', 200, null, null], ['i2', 'USD', 100, 5, 500], ['i3', 'ARS', 1000, 0.01, 10]]);
+  assert.deepEqual(r.sums, { USD: { gross: 300, withheld: 10 }, ARS: { gross: 1000, withheld: 0 } });
+  assert.deepEqual([r.total, r.totalWithheld, r.noRate], [510, 50, 1]); assert.equal(r.rows[1].country, 'US'); assert.equal(r.rows[2].country, undefined);
+  // остатки: на конец года, а в текущем году — на сегодня
+  assert.equal(r.balancesOn, '2026-12-26'); assert.deepEqual(r.accounts.map((a) => [a.name, a.balance, a.country]), [['Dollaria', 1300, 'US'], ['Песо', 501000, undefined]]);
+  assert.equal(D.yearReport(s, 'l1', 2025, '2026-12-26').balancesOn, '2025-12-31');
+});
+test('отчёт за год: своя валюта, без валюты декларации, только доходы', () => {
+  const one = (o) => D.yearReport(build(usd, law(o), inc('i', '2026-03-01', 7, { declarationIds: ['l1'] })), 'l1', 2026, '2026-12-26');
+  assert.deepEqual([one({ currency: 'USD' }).rows[0].rate, one({ currency: 'USD' }).total], [1, 7]);
+  const none = one({}); assert.deepEqual([none.currency, none.total, none.noRate, none.accounts], [null, null, 0, null]);
+  assert.equal(D.yearReport(build(usd), 'l1', 2026, '2026-12-26'), null);
+});
