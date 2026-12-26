@@ -1,12 +1,14 @@
-// Проверка на настоящем Gemini API: PDF, фото и тариф по ссылке. Документы вымышленные.
+// Проверка на настоящем Gemini API: PDF, фото, тариф по ссылке и чат. Документы и данные вымышленные.
 // Запуск: GEMINI_API_KEY в окружении, node tests/live/gemini.mjs. Запросы платные, в обычный CI не входит.
 // Журнал публичный: печатаются только названия проверок, ключ и ответы модели — никогда.
 // tariffs.pdf и statement.jpg — снимки одноимённых .html, после правки их надо снять заново.
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { askGemini, statementTable, tariffTask, tariffValues, termChanges, STATEMENT, TERMS } from '../../js/gemini.js';
+import { askGemini, chatGemini, statementTable, tariffTask, tariffValues, termChanges, STATEMENT, TERMS } from '../../js/gemini.js';
 import { prepare } from '../../js/changes.js';
 import * as D from '../../js/domain.js';
+import { answer, rules, TOOLS } from '../../js/ask.js';
+import { demoState } from '../../js/demo.js';
 
 const bytes = (name) => new Uint8Array(readFileSync(new URL(name, import.meta.url)));
 const state = D.put(D.emptyState(), { id: 'a', type: 'account', name: 'Счёт', currency: 'USD', opening: 0 }, 1);
@@ -41,6 +43,15 @@ export const CASES = {
     return { 'комиссия 0,8 USDT': values.feeFixed === 0.8 && values.feeCurrency === 'USDT', 'наименьшая сумма 15': values.min === 15, 'лишнего процента нет': !values.feePct };
   },
   'Тарифа на странице нет': async (ask) => ({ 'ответ «не нашлось», число не придумано': (await ask(way('Polygon'), { url: page })).found === false }),
+  'Чат о данных примера': async (_, ai) => {
+    const today = '2026-12-26'; const data = demoState(today); const used = [];
+    const o = { rules: rules(today), tools: TOOLS, run: (name, args) => { used.push(name); return answer(data, today, name, args); } };
+    const digits = (s) => s.replace(/\D/g, '');
+    const food = await chatGemini(ai, o, [], 'Сколько песо я потратил на еду с 20 по 26 декабря 2026 года?');
+    const ride = await chatGemini(ai, o, food.history, 'А на транспорт за те же дни?');
+    const who = await chatGemini(ai, o, ride.history, 'Какое у меня налоговое резидентство?');
+    return { 'расходы на еду посчитаны приложением': used.includes('operations') && digits(food.text).includes('228400'), 'второй вопрос понят по первому': digits(ride.text).includes('23500'), 'личное агенту не видно': !/испан|португал|\bES\b|\bPT\b/i.test(who.text) };
+  },
 };
 
 /** Прогоняет все проверки, возвращает число неудач. */
@@ -50,7 +61,7 @@ export const check = async (ai, log) => {
   for (const [name, run] of Object.entries(CASES)) {
     log(name);
     // тексты ошибок askGemini и разбора — свои, но одна из них повторяет валюту из ответа, поэтому печатаем только известные
-    const results = await run(ask).catch((e) => ({ [/^(Gemini |Нет связи|У ключа|Такой модели|Лимит|Файл |Документ |Условий |Операций |Тарифа )/.test(e.message) ? e.message : 'ответ не удалось разобрать']: false }));
+    const results = await run(ask, ai).catch((e) => ({ [/^(Gemini |Нет связи|У ключа|Такой модели|Лимит|Файл |Документ |Условий |Операций |Тарифа |Ответ |Вопрос )/.test(e.message) ? e.message : 'ответ не удалось разобрать']: false }));
     for (const [what, ok] of Object.entries(results)) { log(`  ${ok ? '✓' : '✗'} ${what}`); if (!ok) failed += 1; }
   }
   return failed;
