@@ -14,7 +14,7 @@ test('CSP не ослаблена, список внешних адресов п
   const rules = Object.fromEntries(csp.split(';').map((r) => r.trim().split(/\s+/)).map(([k, ...v]) => [k, v.join(' ')]));
   assert.deepEqual(rules, {
     'default-src': "'none'", 'script-src': "'self'", 'style-src': "'self'", 'img-src': "'self' data:",
-    'connect-src': "'self' https://api.github.com https://open.er-api.com https://dolarapi.com",
+    'connect-src': "'self' https://api.github.com https://open.er-api.com https://dolarapi.com https://generativelanguage.googleapis.com",
     'manifest-src': "'self'", 'worker-src': "'self'", 'base-uri': "'none'", 'form-action': "'none'",
   });
 });

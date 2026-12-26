@@ -10,6 +10,8 @@ import { drawChart } from './chart.js';
 import { sheet, input, select, check, txForm, accountForm, ruleForm, confirmDue, dueSheet } from './forms.js';
 import { papersSheet } from './papers.js';
 import { servicesSheet, tariffsSheet, compareSheet } from './catalog.js';
+import { agentSheet } from './review.js';
+import { geminiForm } from './reader.js';
 import { demoState } from './demo.js';
 
 const $ = (s) => document.querySelector(s);
@@ -20,13 +22,14 @@ const local = { // мелкие настройки интерфейса; без 
 };
 
 const app = {
-  state: D.emptyState(), vault: null, cfg: null, demo: false, tab: 'home', today: D.localToday(),
+  state: D.emptyState(), vault: null, cfg: null, ai: null, demo: false, tab: 'home', today: D.localToday(),
   months: Number(local.get('months', 6)) || 6, focus: '', filter: '', limit: 100, sync: { status: 'off', text: '' }, unsaved: '',
   commit(fn, message) {
     app.state = fn(app.state);
     render(); persist(); scheduleSync();
     if (message) app.toast(message);
   },
+  saveAi: async (ai) => { app.ai = ai; await saveOwn('ai', ai); },
   papers: (id) => papersSheet(app, id),
   toast(text) {
     const t = $('#toast');
@@ -118,13 +121,15 @@ const runSync = async () => {
   await running; running = null;
   if (dirty) scheduleSync();
 };
-const saveCfg = async () => (app.cfg ? store.write('cfg', await seal(app.vault, app.cfg)) : store.drop('cfg'));
+/** Настройки этого устройства с секретами: на GitHub не уходят, лежат под тем же паролем. */
+const saveOwn = async (name, v) => (v ? store.write(name, await seal(app.vault, v)) : store.drop(name));
+const saveCfg = () => saveOwn('cfg', app.cfg);
 const adoptVault = async (vault) => {
   const job = queue.then(() => saveState(vault));
   queue = job.catch(() => {});
   await job;
   if (await store.read('key')) await store.write('key', vault);
-  await saveCfg();
+  await saveCfg(); await saveOwn('ai', app.ai);
 };
 const askRemotePassword = (env) => sheet({
   title: 'Пароль от данных на GitHub', save: 'Открыть',
@@ -158,6 +163,7 @@ const download = async (name, type, text) => {
   const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(file), download: name });
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 };
+app.download = download;
 const settings = () => {
   const st = D.get(app.state, 'settings') ?? {};
   const r = D.get(app.state, 'rates') ?? { values: {}, arsSource: 'cripto' };
@@ -184,6 +190,8 @@ const settings = () => {
         ${area('Способы перевода', 'routes', shown.routes)}
         ${area('Категории', 'categories', D.categories(app.state).join('\n'))}</section>
       <section><h3>Данные</h3>${app.unsaved ? `<p class="err">${esc(app.unsaved)}</p>` : ''}<div class="stack">
+        <button type="button" class="btn ghost" data-x="agent">Правки агента</button>
+        ${app.demo ? '' : `<button type="button" class="btn ghost" data-x="gemini">${app.ai ? 'Ключ Gemini' : 'Подключить Gemini'}</button>`}
         <button type="button" class="btn ghost" data-x="csv">Операции в CSV</button>
         ${app.demo ? '<button type="button" class="btn" data-x="exit">Выйти из примера</button>' : `<button type="button" class="btn ghost" data-x="backup">Сохранить зашифрованную копию</button>
         <button type="button" class="btn ghost" data-x="restore">Восстановить из копии</button>
@@ -229,6 +237,8 @@ const settings = () => {
     if (x === 'tariffs') tariffsSheet(app);
     if (x === 'now') { b.disabled = true; await runSync(); settings(); }
     if (x === 'rates') { b.disabled = true; if (await updateRates(true)) settings(); else { b.disabled = false; s.complain(new Error('Источники курсов не ответили. Впиши курс вручную')); } }
+    if (x === 'agent') agentSheet(app);
+    if (x === 'gemini') geminiForm(app);
     if (x === 'csv') download(`priliv-${app.today}.csv`, 'text/csv', `\ufeff${D.toCsv(app.state)}`);
     if (x === 'backup') download(`priliv-${app.today}.enc.json`, 'application/json', JSON.stringify(await seal(app.vault, app.state)));
     if (x === 'restore') restoreForm();
@@ -328,8 +338,8 @@ const unlockGate = (env) => gate(`<h1>Прилив</h1>${input('Пароль', '
 const load = async (vault, env) => {
   app.state = await open(vault, env);
   app.vault = vault;
-  const c = await store.read('cfg');
-  app.cfg = c ? await open(vault, c).catch(() => null) : null;
+  const own = async (name) => { const x = await store.read(name); return x ? open(vault, x).catch(() => null) : null; };
+  app.cfg = await own('cfg'); app.ai = await own('ai');
 };
 const startDemo = () => { app.demo = true; app.state = demoState(app.today); enter(); };
 

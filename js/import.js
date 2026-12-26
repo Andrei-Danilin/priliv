@@ -6,27 +6,28 @@ import { esc, money, num, dayYear, plural } from './format.js';
 import { sheet, input, select, check, showIf, uid } from './forms.js';
 
 const LIMIT = 5e6;
-const sha = async (bytes) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), (b) => b.toString(16).padStart(2, '0')).join('');
+export const sha = async (bytes) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), (b) => b.toString(16).padStart(2, '0')).join('');
 
 export const importSheet = (app, accountId, done) => {
   const acc = D.get(app.state, accountId);
   sheet({
     title: 'Выписка из банка', save: 'Дальше',
     body: `<p class="note">Счёт: ${esc(acc.name)}, ${esc(acc.currency)}. Файл разбирается на этом устройстве и никуда не отправляется.</p>
-      ${input('Файл CSV', 'file', '', 'type="file" accept=".csv,.txt,.tsv,text/csv,text/plain"', 'PDF и фото пока не читаются. Если банк отдаёт Excel, сохрани файл как CSV.')}`,
+      ${input('Файл CSV', 'file', '', 'type="file" accept=".csv,.txt,.tsv,text/csv,text/plain"', 'Если банк отдаёт Excel, сохрани файл как CSV.')}`,
     onSave: async (v) => {
       if (!v.file?.size) throw new Error('Выбери файл выписки');
       if (v.file.size > LIMIT) throw new Error('Файл больше 5 МБ. Выгрузи выписку за меньший срок');
       const bytes = new Uint8Array(await v.file.arrayBuffer());
       const found = detect(parseCsv(decode(bytes)));
       if (!found.data.length) throw new Error('Не нашёл в файле строк с датой и суммой. Нужна выписка в формате CSV');
-      reviewSheet(app, accountId, found, await sha(bytes), done);
+      reviewStatement(app, accountId, found, await sha(bytes), done);
       return false;
     },
   });
 };
 
-const reviewSheet = (app, accountId, found, hash, done) => {
+/** Проверка строк перед записью. found — таблица из CSV или прочитанная из PDF, note — что о ней сказать. */
+export const reviewStatement = (app, accountId, found, hash, done, note = '') => {
   const acc = D.get(app.state, accountId);
   const again = D.list(app.state, 'doc').some((d) => d.hash === hash && d.accountId === accountId);
   const cols = (none) => [...(none ? [['-1', none]] : []), ...found.names.map((n, i) => [String(i), n])];
@@ -44,7 +45,7 @@ const reviewSheet = (app, accountId, found, hash, done) => {
 
   const { form } = sheet({
     title: 'Проверь строки', save: 'Добавить',
-    body: `${again ? '<p class="note"><b>Этот файл уже загружали.</b> Внесённые строки сняты с отметки.</p>' : ''}
+    body: `${note ? `<p class="note">${esc(note)}</p>` : ''}${again ? '<p class="note"><b>Этот файл уже загружали.</b> Внесённые строки сняты с отметки.</p>' : ''}
       <details class="more" ${lost || found.unsure ? 'open' : ''}><summary>Столбцы файла</summary>
         ${select('Дата', 'date', cols(c.date < 0 && 'Выбери'), c.date)}
         ${select('Порядок в дате', 'order', [['dmy', 'День, месяц, год'], ['mdy', 'Месяц, день, год']], found.order)}

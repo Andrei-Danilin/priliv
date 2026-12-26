@@ -11,6 +11,7 @@ await once(srv, 'listening');
 const U = `http://localhost:${srv.address().port}/`;
 const browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {});
 const gh = { file: null, sha: 0 };
+const gemini = { answer: null, asked: [] };
 const errors = [];
 // Суммы и даты сценария посчитаны для этого дня. Часы страницы идут от него, иначе тест сломается в следующем месяце.
 const START = Date.parse('2026-12-26T15:00:00Z');
@@ -28,10 +29,17 @@ const mk = async (o = {}) => {
     if (q.method() === 'PUT') { const b = q.postDataJSON(); if (gh.file && b.sha !== String(gh.sha)) return j(r, 409); gh.file = b.content; gh.sha++; return j(r, 200); }
     return gh.file ? j(r, 200, { sha: String(gh.sha), content: gh.file }) : j(r, 404);
   });
+  await c.route('https://generativelanguage.googleapis.com/**', async (r) => {
+    const q = r.request();
+    if (q.method() === 'OPTIONS') return j(r, 204);
+    if (q.headers()['x-goog-api-key'] !== 'g-key') return j(r, 400, [{ error: { details: [{ reason: 'API_KEY_INVALID' }] } }]);
+    gemini.asked.push(q.postDataJSON());
+    return j(r, 200, { status: 'completed', steps: [{ type: 'model_output', content: [{ type: 'text', text: JSON.stringify(gemini.answer) }] }] });
+  });
   await c.clock.install({ time: START + performance.now() });
   const p = await c.newPage();
   p.on('pageerror', (e) => errors.push(e.message));
-  p.on('console', (m) => { if (m.type() === 'error' && !/404|401/.test(m.text())) errors.push(m.text()); });
+  p.on('console', (m) => { if (m.type() === 'error' && !/404|401|status of 400/.test(m.text())) errors.push(m.text()); });
   return p;
 };
 const shot = async (p, n, full = false) => { await p.waitForTimeout(300); return p.screenshot({ path: path.join(out, `${n}.png`), fullPage: full }); };
@@ -194,6 +202,52 @@ const CASES = {
       await upload(csv); await list.nth(3).waitFor(); assert.match(await S(p).innerText(), /уже загружали/); assert.match(await p.locator('[data-sum]').innerText(), /Отмечено 0 из 4/); await p.click('#sheet [type=submit]'); assert.match(await p.locator('#sheet .err').innerText(), /хотя бы одну/); await p.click('[data-close]');
       await p.locator('main [data-act=account]', { hasText: 'Один' }).click(); await p.click('#sheet [data-papers]'); await p.click('#sheet [data-doc]'); await p.click('#sheet [data-del]'); assert.match(await p.locator('#sheet [data-del]').innerText(), /Удалятся и 3 операции/); await p.click('#sheet [data-del]'); await p.locator('#sheet [data-new=csv]').waitFor(); await p.click('[data-close]');
       assert.match(await bal(), /995,5/); await p.click('nav [data-go=ops]'); assert.doesNotMatch(await main(p), /Tienda/);
+    }
+  },
+  'правки агента: просмотр, принятие, отмена': async () => {
+    for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
+      const p = await fresh(o); await acc(p, 'Один', '1000');
+      await p.click('[data-act=add]'); await p.fill('#sheet [name=amount]', '4,50'); await p.fill('#sheet [name=note]', 'Кофе'); await save(p);
+      const openAgent = async () => { await p.click('[data-act=settings]'); await p.click('#sheet [data-x=agent]'); };
+      const send = async (changes) => { await openAgent(); await p.fill('#sheet [name=text]', JSON.stringify({ format: 'priliv-changes', v: 1, title: 'Тарифы <b>', by: 'Агент', changes })); await p.click('#sheet [type=submit]'); };
+      await openAgent(); await p.fill('#sheet [name=text]', 'привет'); await p.click('#sheet [type=submit]'); await p.locator('#sheet .err:not([hidden])').waitFor(); assert.match(await p.locator('#sheet .err').innerText(), /не удалось прочитать/); await p.click('[data-close]');
+      const account = await p.locator('main [data-act=account]', { hasText: 'Один' }).getAttribute('data-id'); await p.click('nav [data-go=ops]'); const tx = await p.locator('main [data-act=tx]').getAttribute('data-id'); await p.click('nav [data-go=home]');
+      const changes = [{ type: 'service', id: 'new-1', set: { name: 'Банк <i>', kind: 'bank', country: 'AR' } }, { id: account, set: { serviceId: 'new-1', access: 'limited' } }, { id: tx, set: { amount: 6.125 } }, { id: account, remove: true }, { id: tx, set: { summa: 1 } }];
+      await send(changes); const rows = p.locator('#sheet .rows li'); await rows.nth(4).waitFor();
+      assert.match(await rows.nth(1).innerText(), /Изменить: Счёт «Один»[\s\S]*Сервис: пусто → Банк <i>[\s\S]*Доступ: пусто → Ограничен/); assert.match(await rows.nth(2).innerText(), /Сумма: 4,5 → 6,125/); assert.match(await rows.nth(4).innerText(), /Неизвестное поле «summa»/);
+      assert.match(await p.locator('[data-sum]').innerText(), /Отмечено 3 из 5\. С ошибками: 2/); await shot(p, `30-changes-${k}`);
+      await p.setViewportSize({ width: 320, height: 700 }); assert.ok(await p.evaluate(() => { const b = document.querySelector('#sheet .body'); return b.scrollWidth <= b.clientWidth; }), 'правки@320'); await p.setViewportSize({ width: 390, height: 844 });
+      // счёт ссылается на новый сервис: по отдельности принять нельзя, ничего не записано
+      await rows.nth(0).locator('input').uncheck(); await p.click('#sheet [type=submit]'); await p.locator('#sheet .err:not([hidden])').waitFor(); assert.match(await p.locator('#sheet .err').innerText(), /Сервис: такой записи нет/); await rows.nth(0).locator('input').check();
+      await p.click('#sheet [type=submit]'); await p.locator('#sheet [data-log]').waitFor(); await p.click('[data-close]');
+      const bal = () => p.locator('main [data-act=account]', { hasText: 'Один' }).innerText(); assert.match(await bal(), /993,8[78]/);
+      await p.waitForTimeout(400); await p.reload(); await p.locator('.now').waitFor(); assert.match(await bal(), /993,8[78]/);
+      await openAgent(); await shot(p, `31-log-${k}`);
+      const [file] = await Promise.all([p.waitForEvent('download'), p.click('#sheet [data-give=file]')]); const given = JSON.parse(fs.readFileSync(await file.path(), 'utf8')); assert.equal(file.suggestedFilename(), 'priliv-agent-2026-12-26.json'); assert.equal(given.items.find((i) => i.id === tx).amount, 6.125); assert.ok(!given.items.some((i) => i.type === 'log')); await p.click('#sheet [data-log]'); assert.match(await p.locator('#sheet .rows').innerText(), /Изменено: Операция «Кофе»/); await shot(p, `32-undo-${k}`);
+      await p.click('#sheet [data-undo]'); await p.click('#sheet [data-undo]'); await p.locator('#sheet [data-log]').waitFor(); assert.match(await p.locator('#sheet [data-log]').innerText(), /отменено/); await p.click('#sheet [data-log]'); assert.equal(await p.locator('#sheet [data-undo]').count(), 0); await p.click('[data-close]');
+      assert.match(await bal(), /995,5/);
+    }
+  },
+  'Gemini: ключ, тарифы из PDF, выписка с фото': async () => {
+    for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
+      const p = await fresh(o); await acc(p, 'Один', '1000'); gemini.asked = [];
+      const papers = async () => { await p.locator('main [data-act=account]', { hasText: 'Один' }).click(); await p.click('#sheet [data-papers]'); };
+      const title = (t) => p.locator('#sheet h2', { hasText: t }).waitFor();
+      const err = async (re) => { await p.locator('#sheet .err:not([hidden])').waitFor(); assert.match(await p.locator('#sheet .err').innerText(), re); };
+      const read = async (name, mimeType, kind) => { await p.click('#sheet [data-new=read]'); await title('PDF или фото'); if (kind) await p.locator('#sheet .seg span', { hasText: kind }).click(); await p.setInputFiles('#sheet [name=file]', { name, mimeType, buffer: Buffer.from('файл') }); };
+      const go = () => p.click('#sheet [type=submit]');
+      // без ключа сначала просим ключ; неверный ключ виден сразу при чтении
+      await papers(); await p.click('#sheet [data-new=read]'); await title('Gemini'); await shot(p, `33-gemini-${k}`); await p.fill('#sheet [name=key]', 'bad'); await go(); await title('PDF или фото');
+      await p.setInputFiles('#sheet [name=file]', { name: 'a.pdf', mimeType: 'application/pdf', buffer: Buffer.from('файл') }); await shot(p, `34-read-${k}`); await go(); await err(/не принял ключ/); await p.click('[data-close]');
+      await p.click('[data-act=settings]'); await p.click('#sheet [data-x=gemini]'); await p.fill('#sheet [name=key]', 'g-key'); await save(p); await p.reload(); await p.locator('.now').waitFor();
+      gemini.answer = { name: 'Тарифы <b>', date: '2026-11-01', terms: [{ kind: 'transfer', value: 1.125, unit: 'pct', min: 10, max: null, currency: 'USD', text: 'SWIFT', page: 3, quote: '1,125 %' }, { kind: 'upkeep', value: 5, unit: 'sum', min: null, max: null, currency: null, text: null, page: 1, quote: '5 в месяц' }] };
+      await papers(); await read('a.pdf', 'application/pdf'); await go(); await title('Проверь правки'); assert.match(await p.locator('[data-sum]').innerText(), /Отмечено 2 из 3/); assert.match(await S(p).innerText(), /Валюта: не заполнено/); await shot(p, `35-terms-${k}`);
+      await go(); await p.locator('#sheet [data-term]').waitFor(); assert.match(await p.locator('#sheet [data-term]').innerText(), /1,125%, не меньше 10 USD/); assert.match(await p.locator('#sheet [data-term]').innerText(), /не проверено/); assert.match(await p.locator('#sheet [data-doc]').innerText(), /Тарифы <b>/);
+      gemini.answer = { opening: 1000, closing: 1100, rows: [{ date: '2026-12-10', text: 'Tienda', amount: -1500, currency: 'USD' }, { date: '2026-12-11', text: 'Cliente', amount: 1500.5, currency: 'USD' }] };
+      await read('a.jpg', 'image/jpeg', 'Выписка'); await go(); await title('Проверь строки'); assert.match(await S(p).innerText(), /не сходятся с остатками выписки на 99,5/); assert.match(await p.locator('#sheet [data-list]').innerText(), /−1\s500 USD[\s\S]*\+1\s500,5 USD/); await shot(p, `36-photo-${k}`);
+      await go(); await p.locator('#sheet [data-doc]').nth(1).waitFor(); await p.click('[data-close]');
+      const [pdf, jpg] = gemini.asked; assert.equal(gemini.asked.length, 2); assert.equal(pdf.input[0].type, 'document'); assert.equal(jpg.input[0].type, 'image'); assert.ok(!JSON.stringify(gemini.asked).includes('Один')); // кроме файла ничего не уходит
+      const leak = await p.evaluate(() => new Promise((ok) => { const r = indexedDB.open('priliv'); r.onsuccess = () => { const q = r.result.transaction('kv').objectStore('kv').get('ai'); q.onsuccess = () => { r.result.close(); ok(JSON.stringify(q.result)); }; }; })); assert.ok(leak && !leak.includes('g-key'));
     }
   },
   'правка перевода с удалённым счётом не меняет остаток': async () => {

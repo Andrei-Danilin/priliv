@@ -1,0 +1,39 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { askGemini, termChanges, statementTable, TERMS } from '../js/gemini.js';
+import { prepare } from '../js/changes.js';
+import { lines } from '../js/statement.js';
+import * as D from '../js/domain.js';
+
+const today = '2026-12-26';
+const state = D.put(D.emptyState(), { id: 'a', type: 'account', name: 'Счёт', currency: 'USD', opening: 0 }, 1);
+const term = (o) => ({ kind: 'transfer', value: 1.5, unit: 'pct', min: 10, max: null, currency: 'USD', text: 'SWIFT', page: 2, quote: '1,5%', ...o });
+const file = { bytes: new Uint8Array([1, 2]), mime: 'application/pdf' };
+const mock = async (status, body, run) => {
+  const real = globalThis.fetch; const calls = [];
+  globalThis.fetch = async (url, init) => { calls.push({ url, init }); if (body instanceof Error) throw body; return new Response(JSON.stringify(body), { status }); };
+  try { return [await run(), calls]; } finally { globalThis.fetch = real; }
+};
+const answer = (text) => ({ status: 'completed', steps: [{ type: 'thought' }, { type: 'model_output', content: [{ type: 'text', text }] }] });
+
+test('запрос: ключ в заголовке, файл внутри, хранение выключено', async () => {
+  const [got, [{ url, init }]] = await mock(200, answer('{"terms":[]}'), () => askGemini({ key: 'K' }, TERMS, file));
+  const body = JSON.parse(init.body); assert.deepEqual(got, { terms: [] }); assert.ok(!url.includes('K=') && !url.includes('key')); assert.equal(init.headers['x-goog-api-key'], 'K');
+  assert.equal(body.store, false); assert.deepEqual(body.input[0], { type: 'document', mime_type: 'application/pdf', data: 'AQI=' });
+});
+test('понятные ошибки, ключа в них нет', async () => {
+  const bad = [[400, [{ error: { details: [{ reason: 'API_KEY_INVALID' }] } }], /не принял ключ/], [429, {}, /Лимит/], [404, {}, /модели/], [503, null, /не отвечает/], [200, { status: 'incomplete' }, /слишком длинный/], [200, answer('нет'), /не по форме/], [0, new TypeError('x'), /Нет связи/]];
+  for (const [status, body, re] of bad) await assert.rejects(mock(status, body, () => askGemini({ key: 'SECRET' }, TERMS, file)), (e) => re.test(e.message) && !e.message.includes('SECRET'));
+});
+test('тарифы превращаются в правки, неполные помечаются ошибкой', () => {
+  const f = termChanges({ name: 'Тарифы', date: '2026-01-01', terms: [term(), term({ value: 0, unit: 'sum', min: null }), term({ kind: 'restriction', value: null, unit: null, min: null, currency: null }), term({ quote: null }), term({ kind: 'transfer', value: null, unit: null })] }, { accountId: 'a', today });
+  const rows = prepare(state, f); assert.deepEqual(rows.map((r) => r.errors.length > 0), [false, false, false, false, true, true]);
+  assert.match(rows[4].errors.join(), /Цитата/); assert.equal(rows[1].after.confirmed, undefined);
+  assert.match(termChanges({ terms: [term()] }, { accountId: 'a', today }).title, /сегодняшняя/); assert.throws(() => termChanges({}, { accountId: 'a', today }), /не нашлось/);
+});
+test('выписка: суммы не искажаются, остатки сверяются', () => {
+  const rows = [{ date: '2026-12-01', text: 'A', amount: -1500, currency: 'USD' }, { date: '2026-12-02', text: null, amount: 0.12345678, currency: null }, { date: '2026-12-03', text: 'B', amount: 1.005, currency: 'USD' }, { date: 'x', text: 'C', amount: 5, currency: null }];
+  const { found, off } = statementTable({ opening: 2000, closing: 506.13, rows }); const { out, bad } = lines(found, { cols: found.cols, order: 'dmy' });
+  assert.deepEqual(out.map((r) => r.amount), [-1500, 0.12345678, 1.005]); assert.equal(bad, 1); assert.equal(off, 0);
+  assert.equal(statementTable({ opening: 2000, closing: 600, rows }).off, -93.87); assert.equal(statementTable({ opening: null, closing: 1, rows }).off, null); assert.throws(() => statementTable({ rows: [] }), /не нашлось/);
+});
