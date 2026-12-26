@@ -199,17 +199,18 @@ const settings = () => {
   const rated = D.ratedCurrencies(app.state);
   const shown = { currencies: D.currencies(app.state).join('\n'), routes: D.routes(app.state).join('\n') };
   const area = (label, name, value, hint = '', attrs = '') => `<label class="f"><span>${label}</span><textarea name="${name}" rows="6" ${attrs}>${esc(value)}</textarea>${hint ? `<small>${hint}</small>` : ''}</label>`;
-  const rate = (c) => input(`${esc(c)} за 1 USD`, `rate_${esc(c)}`, r.values[c]?.v ? String(Math.round(r.values[c].v * 1e4) / 1e4).replace('.', ',') : '', 'inputmode="decimal" autocomplete="off" placeholder="нет курса"', r.values[c]?.manual ? 'Задан вручную. Очисти поле, чтобы снова брать автоматически.' : '');
+  const rateText = (v) => (v ? String(Math.round(v * 1e4) / 1e4).replace('.', ',') : '');
+  const rate = (c) => input(`${esc(c)} за 1 USD`, `rate_${esc(c)}`, rateText(r.values[c]?.v), 'inputmode="decimal" autocomplete="off" placeholder="нет курса"', r.values[c]?.manual ? 'Задан вручную. Очисти поле, чтобы снова брать автоматически.' : '');
   const s = sheet({
     title: 'Настройки',
     body: `<section><h3>Синхронизация</h3>
         ${app.demo ? '<p class="note">В примере выключена.</p>' : app.cfg ? `<p class="note">${esc(app.cfg.owner)}/${esc(app.cfg.repo)}. ${esc(app.sync.text || { ok: 'Всё сохранено.', wait: 'Отправится, когда появится связь.', busy: 'Идёт отправка.' }[app.sync.status] || '')}</p><button type="button" class="btn ghost" data-x="now">Синхронизировать</button><button type="button" class="btn ghost" data-x="github">Изменить подключение</button>` : '<p class="note">Данные только на этом устройстве.</p><button type="button" class="btn ghost" data-x="github">Подключить GitHub</button>'}</section>
       <section><h3>Валюты</h3>
         ${select('Итоги показывать в', 'base', D.currencies(app.state).map((c) => [c, c]), st.base ?? 'USD')}
-        ${rated.includes('ARS') ? select('Курс песо', 'arsSource', Object.entries(ARS_SOURCES), src) : ''}
+        ${rated.includes('ARS') ? select('Курс песо', 'arsSource', Object.entries(ARS_SOURCES), src) + '<p class="note">По этому курсу песо пересчитываются в итогах и прогнозе.</p><p class="note" role="status" data-from="source" hidden></p>' : ''}
         ${rated.map(rate).join('')}
         <p class="note">${r.date ? `Обновлены ${day(r.date)}. ` : ''}USDT и USDC считаются равными доллару${app.demo ? '' : ', пока не задан курс'}.</p>
-        ${app.demo ? '' : '<button type="button" class="btn ghost" data-x="rates">Обновить курсы</button>'}</section>
+        ${app.demo ? '' : '<button type="button" class="btn ghost" data-x="rates">Обновить курсы</button><p class="note" role="status" data-from="button" hidden></p>'}</section>
       <section><h3>Справочники</h3><p class="note">Банки, биржи и кошельки, где открыты счета, цены переводов между ними и декларации.</p>
         <button type="button" class="btn ghost" data-x="services">Сервисы: ${D.list(app.state, 'service').length}</button>
         <button type="button" class="btn ghost" data-x="tariffs">Тарифы переводов: ${D.list(app.state, 'route').length}</button>
@@ -245,17 +246,59 @@ const settings = () => {
       const names = lines(v.routes);
       if (names.join('\n') !== shown.routes) lists.routes = names.length ? names : undefined;
       const newSource = !!v.arsSource && v.arsSource !== src;
+      const late = newSource && v.arsSource !== loadedSrc; // сохранили раньше, чем пришёл курс нового источника
+      const got = { ...loaded };
+      if (late) delete got.ARS;
+      for (const c of freed) edits[c] ??= null;
       app.commit((x) => {
         const next = D.put(x, { ...st, id: 'settings', type: 'settings', base: v.base, ...lists });
-        if (!newSource && !Object.keys(edits).length) return next;
+        const fill = (y) => { // загруженное в форму — автоматический курс, не ручной
+          const { values, date } = D.get(y, 'rates') ?? {};
+          return Object.keys(got).length ? D.refreshRates(y, got, complete(got, rated, values) ? app.today : date) : y;
+        };
+        if (!newSource && !Object.keys(edits).length) return fill(next);
         const cur = D.get(next, 'rates') ?? r;
         const values = { ...cur.values };
         for (const [c, e] of Object.entries(edits)) if (e) values[c] = e; else delete values[c];
-        return D.put(next, { ...cur, id: 'rates', type: 'rates', values, ...(newSource && { arsSource: v.arsSource }) });
+        // без даты курс запросится снова, если новый источник сейчас не ответит
+        return fill(D.put(next, { ...cur, id: 'rates', type: 'rates', values, ...(newSource && { arsSource: v.arsSource }), ...(late && { date: undefined }) }));
       }, 'Сохранено');
-      if (newSource) updateRates(true); else app.rates();
+      if (late) updateRates(true); else app.rates();
     },
   });
+  // Курсы загружаются только в поля формы, записывает их «Сохранить»
+  const loaded = {}; const freed = new Set(); // freed — ручной курс стёрли, и вместо него загрузился автоматический
+  let loadedSrc = src; let asks = 0;
+  const loadRates = async (from) => {
+    const source = s.form.elements.arsSource;
+    const asked = source?.value ?? src;
+    const ask = ++asks;
+    const say = (text) => s.form.querySelectorAll('[data-from]').forEach((n) => { n.hidden = n.dataset.from !== from; n.textContent = n.hidden ? '' : text; });
+    if (app.demo) return say('В примере курсы не загружаются.');
+    say('Запрашиваю курс…');
+    const got = await fetchRates(asked, rated).catch(() => ({}));
+    if (ask !== asks) return undefined; // источник уже сменили ещё раз
+    const kept = []; const missing = [];
+    for (const c of rated) {
+      const box = s.form.elements[`rate_${c}`];
+      const typed = box.value.trim() && (box.value !== box.defaultValue || (r.values[c]?.manual && !freed.has(c)));
+      if (typed) { kept.push(c); continue; }
+      if (!(got[c] > 0)) { missing.push(c); continue; }
+      if (r.values[c]?.manual) { freed.add(c); box.parentElement.querySelector('small')?.remove(); }
+      loaded[c] = got[c];
+      box.value = box.defaultValue = rateText(got[c]); // равно начальному — значит, не ручная правка
+    }
+    const lost = missing.includes('ARS') && asked !== loadedSrc;
+    if (lost) source.value = loadedSrc; else loadedSrc = asked;
+    const others = lost ? missing.filter((c) => c !== 'ARS') : missing;
+    return say([
+      lost && `${ARS_SOURCES[asked]}: источник не ответил. Оставлен прежний выбор: ${ARS_SOURCES[loadedSrc]}. Попробуй позже или впиши курс вручную.`,
+      others.length && `Источник не ответил: ${others.join(', ')}. Попробуй позже или впиши курс вручную.`,
+      kept.length && `Вписано вручную и не изменено: ${kept.join(', ')}. Чтобы брать курс автоматически, очисти поле и нажми «Обновить курсы».`,
+      !lost && missing.length + kept.length < rated.length && 'Курс загружен. Нажми «Сохранить», чтобы применить.',
+    ].filter(Boolean).join(' '));
+  };
+  s.form.elements.arsSource?.addEventListener('change', () => loadRates('source'));
   s.form.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-x]');
     if (!b) return;
@@ -265,7 +308,7 @@ const settings = () => {
     if (x === 'tariffs') tariffsSheet(app);
     if (x === 'laws') lawsSheet(app);
     if (x === 'now') { b.disabled = true; await runSync(); settings(); }
-    if (x === 'rates') { b.disabled = true; if (await updateRates(true)) settings(); else { b.disabled = false; s.complain(new Error('Источники курсов не ответили. Впиши курс вручную')); } }
+    if (x === 'rates') { b.disabled = true; await loadRates('button'); b.disabled = false; }
     if (x === 'agent') agentSheet(app);
     if (x === 'gemini') geminiForm(app);
     if (x === 'modules') modulesSheet(app);
