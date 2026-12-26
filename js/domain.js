@@ -682,16 +682,16 @@ export const parseNum = (s, { thousands = true } = {}) => {
   return /^-?(\d+\.?\d*|\.\d+)$/.test(t) ? Number(t) : NaN;
 };
 
+/** Ячейка таблицы. Ведущие = + - @ экранируются, чтобы таблица не приняла текст за формулу. */
+export const csvCell = (v) => { let s = String(v ?? ''); if (/^[=+@-]/.test(s) && Number.isNaN(Number(s))) s = `'${s}`; return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 export const toCsv = (state) => {
   const name = (id) => state.items[id]?.name ?? '';
   const cur = (id) => state.items[id]?.currency ?? '';
-  // Ведущие = + - @ экранируются, чтобы таблица не приняла текст за формулу
-  const q = (v) => { let s = String(v ?? ''); if (/^[=+@-]/.test(s) && Number.isNaN(Number(s))) s = `'${s}`; return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   const rows = [['date', 'kind', 'account', 'amount', 'currency', 'to_account', 'to_amount', 'to_currency', 'category', 'route', 'loss_pct', 'note', 'fee', 'fee_currency']];
   for (const t of list(state, 'tx').sort((a, b) => (a.date < b.date ? -1 : 1))) {
     rows.push([t.date, t.kind, name(t.accountId), t.amount, cur(t.accountId), name(t.toAccountId), t.toAmount, cur(t.toAccountId), t.category, t.route, t.loss?.toFixed(2), t.note, t.fee, t.fee ? t.feeCurrency ?? cur(t.accountId) : '']);
   }
-  return rows.map((r) => r.map(q).join(',')).join('\n');
+  return rows.map((r) => r.map(csvCell).join(',')).join('\n');
 };
 
 // ---------- кто что видит и риски ----------
