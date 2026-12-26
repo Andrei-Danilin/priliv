@@ -71,3 +71,16 @@ test('в журнале остаются последние 50 записей', 
   let s = base; for (let i = 0; i < 53; i++) s = apply(s, file({ id: 't', set: { amount: 10 + i } }), 100 + i);
   assert.equal(C.logs(s).length, 50); assert.equal(C.logs(s)[0].changes[0].after.amount, 62);
 });
+
+test('восстановление из копии: что добавится, обновится и что останется удалённым', () => {
+  const acc = (id, at, o = {}) => ({ id, type: 'account', name: id, currency: 'USD', opening: 0, updatedAt: at, ...o });
+  const now = { v: 1, items: { a: acc('a', 5), b: { id: 'b', type: 'account', updatedAt: 9, deleted: true }, c: acc('c', 7, { name: 'новее' }) } };
+  const copy = { v: 1, items: { a: acc('a', 5), b: acc('b', 3), c: acc('c', 2), d: acc('d', 1), e: acc('e', 6) } };
+  const r = C.restorePlan(now, copy);
+  assert.deepEqual([r.added, r.updated, r.gone, r.same], [2, 0, 1, 2]);
+  assert.deepEqual(Object.keys(r.next.items).sort(), ['a', 'b', 'c', 'd', 'e']); assert.equal(r.next.items.b.deleted, true); assert.equal(r.next.items.c.name, 'новее');
+  assert.deepEqual(D.merge(now, copy), r.next);
+  assert.equal(C.restorePlan(now, { v: 1, items: { c: acc('c', 8, { name: 'из копии' }) } }).updated, 1);
+  // повреждённая копия не должна попасть в данные
+  for (const bad of [null, { v: 2, items: {} }, { v: 1, items: [] }, { v: 1, items: { x: acc('y', 1) } }, { v: 1, items: { x: { id: 'x', type: 'account' } } }, { v: 1, items: { x: 'текст' } }, { v: 1, items: { x: { id: 'x', type: 5, updatedAt: 1 } } }]) assert.throws(() => C.restorePlan(now, bad), /копи|формат/i);
+});

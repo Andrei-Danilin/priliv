@@ -4,7 +4,7 @@
 //   { id, base?, set: { поле: значение } }   изменить поля; null очищает поле
 //   { id, base?, remove: true }              удалить
 // base — updatedAt записи, которую видел агент. Если она с тех пор изменилась, правка не применяется.
-import { get, list, put, remove } from './domain.js';
+import { get, list, put, remove, merge } from './domain.js';
 import { TYPES, problems, isObj } from './schema.js';
 
 export const FORMAT = 'priliv-changes';
@@ -137,4 +137,24 @@ export const undoChanges = (state, logId, now = Date.now()) => {
   skipped.push(...fresh);
   const done = log.changes.length - skipped.length;
   return { state: done ? put(next, { ...log, undone: true }, now) : state, done, skipped };
+};
+
+// ---------- восстановление из копии ----------
+/**
+ * Что даст слияние с копией: next — итог, added — новые записи, updated — в копии правка позже,
+ * gone — записи копии, удалённые здесь позже неё (они не вернутся), same — без изменений. Повреждённая копия — ошибка.
+ */
+export const restorePlan = (state, data) => {
+  if (data?.v !== 1 || !isObj(data.items)) throw new Error('Неизвестный формат данных');
+  for (const [id, r] of Object.entries(data.items)) if (!isObj(r) || r.id !== id || typeof r.type !== 'string' || !Number.isFinite(r.updatedAt)) throw new Error('Файл копии повреждён');
+  const next = merge(state, data);
+  const out = { next, added: 0, updated: 0, gone: 0, same: 0 };
+  for (const [id, r] of Object.entries(data.items)) {
+    const l = state.items[id];
+    if (!l) out.added++;
+    else if (next.items[id] !== l) out.updated++;
+    else if (l.deleted && !r.deleted) out.gone++;
+    else out.same++;
+  }
+  return out;
 };
