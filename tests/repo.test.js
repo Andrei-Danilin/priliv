@@ -9,6 +9,12 @@ test('sw.js сохраняет для офлайна все файлы из js/ 
   assert.deepEqual(names.sort(), modules.sort());
 });
 
+test('sw.js сохраняет для офлайна все файлы модулей', () => {
+  const names = read('sw.js').match(/const MODULES = \[([^\]]+)\]/)[1].match(/[\w/-]+/g).map((n) => `${n}.js`);
+  const found = fs.readdirSync(path.join(root, 'modules'), { recursive: true }).filter((f) => f.endsWith('.js')).map((f) => f.split(path.sep).join('/'));
+  assert.deepEqual(names.sort(), found.sort());
+});
+
 test('CSP не ослаблена, список внешних адресов прежний', () => {
   const csp = read('index.html').match(/Content-Security-Policy" content="([^"]+)"/)[1];
   const rules = Object.fromEntries(csp.split(';').map((r) => r.trim().split(/\s+/)).map(([k, ...v]) => [k, v.join(' ')]));
@@ -21,7 +27,7 @@ test('CSP не ослаблена, список внешних адресов п
 
 test('нет зависимостей в рантайме', () => {
   assert.deepEqual(Object.keys(JSON.parse(read('package.json')).dependencies ?? {}), []);
-  for (const f of modules) for (const [, from] of read(`js/${f}`).matchAll(/(?<!['"])(?:\bfrom|\bimport)\s*\(?\s*['"]([^'"]+)['"]/g)) assert.match(from, /^\.\//, `${f}: ${from}`);
+  for (const f of modules) for (const [, from] of read(`js/${f}`).matchAll(/(?<!['"])(?:\bfrom|\bimport)\s*\(?\s*['"]([^'"]+)['"]/g)) assert.match(from, /^\.\/|^\.\.\/modules\/index\.js$/, `${f}: ${from}`);
 });
 
 test('в коде нет var', () => {

@@ -105,6 +105,10 @@ await c.locator('#sheet h2', { hasText: 'Пароль от данных' }).wait
 // копия и восстановление на чистом устройстве
 await a.click('.gear'); const [dl] = await Promise.all([a.waitForEvent('download'), a.click('[data-x=backup]')]); const bak = path.join(out, 'backup.json'); await dl.saveAs(bak); await a.click('[data-close]');
 assert.ok(!fs.readFileSync(bak, 'utf8').includes('Dollaria'));
+// модуль «Операции в CSV»: список, лист модуля, файл
+await a.click('.gear'); await a.click('[data-x=modules]'); await a.click('#sheet [data-module=ops-csv]');
+{ const [csv] = await Promise.all([a.waitForEvent('download'), a.click('#sheet [data-run]')]); assert.equal(csv.suggestedFilename(), 'priliv-2026-12-26.csv'); assert.match(fs.readFileSync(await csv.path(), 'utf8'), /^\ufeffdate,kind,account/); }
+await a.click('[data-close]');
 const r2 = await mk(); await r2.goto(U); await r2.fill('[name=password]', 'пароль нового телефона'); await r2.fill('[name=again]', 'пароль нового телефона'); await r2.click('#gate [type=submit]'); await r2.locator('text=Начни со счетов').waitFor();
 await r2.click('.gear'); await r2.click('[data-x=restore]'); await r2.setInputFiles('#sheet [name=file]', bak); await r2.fill('#sheet [name=password]', 'мимо'); await r2.click('#sheet [type=submit]'); await r2.locator('#sheet .err:not([hidden])').waitFor();
 await r2.fill('#sheet [name=password]', PW); await save(r2); await r2.locator('main >> text=Dollaria').waitFor();
