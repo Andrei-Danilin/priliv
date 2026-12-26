@@ -120,6 +120,13 @@ const acc = async (p, n, b) => { await p.locator('main [data-act=account]').last
 const main = (p) => p.locator('main').innerText();
 const delAcc = async (p, n) => { await p.locator('main [data-act=account]', { hasText: n }).click(); await p.click('#sheet [data-del]'); const sure = await p.locator('#sheet [data-del]').innerText(); await p.click('#sheet [data-del]'); await S(p).waitFor({ state: 'hidden' }); return sure; };
 const pick = (p, name, text) => p.locator(`#sheet [name=${name}] + span`, { hasText: text }).click();
+/** Записи в приложение и обратно: через резервную копию, как это делает владелец. */
+const restore = async (p, items) => {
+  const file = path.join(out, 'agent.json'); fs.writeFileSync(file, JSON.stringify(await seal(await deriveVault(PW), items.reduce((s, i) => put(s, i, 1), emptyState()))));
+  await p.click('.gear'); await p.click('[data-x=restore]'); await p.setInputFiles('#sheet [name=file]', file); await p.fill('#sheet [name=password]', PW); await save(p);
+};
+const savedItems = async (p) => { await p.click('.gear'); const [d] = await Promise.all([p.waitForEvent('download'), p.click('[data-x=backup]')]); await p.click('[data-close]'); const env = JSON.parse(fs.readFileSync(await d.path(), 'utf8')); return (await open(await deriveVault(PW, env.salt, env.iter), env)).items; };
+const narrow = async (d, n) => { await shot(d, n); await d.setViewportSize({ width: 320, height: 700 }); assert.ok(await d.evaluate(() => { const b = document.querySelector('#sheet .body'); return b.scrollWidth <= b.clientWidth; }), `${n}@320`); await d.setViewportSize({ width: 390, height: 844 }); };
 const CASES = {
   'свои валюты и способы перевода, правка не теряет поля вне формы': async () => {
     const p = await fresh();
@@ -130,15 +137,13 @@ const CASES = {
     const items = [{ id: 'a1', type: 'account', name: 'Реальный', currency: 'BRL', opening: 1000, serviceId: 's1' }, { id: 'a2', type: 'account', name: 'Песо', currency: 'ARS', opening: 0 },
       { id: 't1', type: 'tx', kind: 'transfer', date: '2026-12-20', accountId: 'a1', toAccountId: 'a2', amount: 100, toAmount: 30000, route: 'SWIFT', routeId: 'r1', loss: 1, fee: 2, feeCurrency: 'SOL', future: 'x' },
       { id: 'p1', type: 'rule', kind: 'expense', name: 'Аренда', amount: 10, currency: 'BRL', accountId: 'a1', freq: 'month', interval: 1, start: '2027-01-10', category: 'Дом', skips: ['2027-02-10'], future: 'y' }];
-    const file = path.join(out, 'agent.json'); fs.writeFileSync(file, JSON.stringify(await seal(await deriveVault(PW), items.reduce((s, i) => put(s, i, 1), emptyState()))));
-    await p.click('.gear'); await p.click('[data-x=restore]'); await p.setInputFiles('#sheet [name=file]', file); await p.fill('#sheet [name=password]', PW); await save(p);
+    await restore(p, items);
     await p.click('nav [data-go=plan]'); await p.locator('main [data-act=rule]', { hasText: 'Аренда' }).click(); await p.fill('#sheet [name=amount]', '20'); await save(p);
     await p.click('nav [data-go=ops]'); await p.click('main [data-act=tx]'); assert.equal(await p.locator('#sheet [name=route]').count(), 2); await p.fill('#sheet [name=note]', 'поправил'); await save(p);
-    const saved = async () => { await p.click('.gear'); const [d] = await Promise.all([p.waitForEvent('download'), p.click('[data-x=backup]')]); await p.click('[data-close]'); const env = JSON.parse(fs.readFileSync(await d.path(), 'utf8')); return (await open(await deriveVault(PW, env.salt, env.iter), env)).items; };
-    let s = await saved(); const { updatedAt, ...tx } = s.t1; assert.deepEqual(tx, { ...items[2], note: 'поправил' });
+    let s = await savedItems(p); const { updatedAt, ...tx } = s.t1; assert.deepEqual(tx, { ...items[2], note: 'поправил' });
     assert.equal(s.p1.future, 'y'); assert.deepEqual(s.p1.skips, ['2027-02-10']); assert.equal(s.p1.amount, 20); assert.equal(s.a1.serviceId, 's1');
     // другой способ: описание прежнего больше не подходит
-    await p.click('main [data-act=tx]'); await pick(p, 'route', 'Мой способ'); await save(p); s = await saved(); assert.equal(s.t1.routeId, undefined); assert.equal(s.t1.fee, 2);
+    await p.click('main [data-act=tx]'); await pick(p, 'route', 'Мой способ'); await save(p); s = await savedItems(p); assert.equal(s.t1.routeId, undefined); assert.equal(s.t1.fee, 2);
   },
   'сервисы, доступ, тарифы, комиссия и сравнение способов': async () => {
     const p = await fresh(); await acc(p, 'Один', '1000'); await acc(p, 'Два', '1000');
@@ -416,6 +421,30 @@ const CASES = {
       assert.match(await bal(), /995,5/);
     }
   },
+  'подсказки при вводе: как раньше, категория по заметке, сумма и комиссия перевода': async () => {
+    const items = [{ id: 'a', type: 'account', name: 'Один', currency: 'USD', opening: 5000 }, { id: 'b', type: 'account', name: 'Два', currency: 'USD', opening: 5000 }, { id: 'c', type: 'account', name: 'Три', currency: 'USD', opening: 0 },
+      { id: 'm', type: 'term', kind: 'transfer', accountId: 'b', value: 2, unit: 'pct', min: 5, currency: 'USD', text: 'Исходящий', confirmed: true },
+      ...[1, 2].map((n) => ({ id: `e${n}`, type: 'tx', kind: 'expense', date: `2026-12-2${n}`, accountId: 'b', amount: 3, category: 'Транспорт', note: 'Метро <b>' })),
+      { id: 't1', type: 'tx', kind: 'transfer', date: '2026-12-20', accountId: 'a', toAccountId: 'b', amount: 100, toAmount: 98, route: 'P2P', loss: 2 },
+      { id: 't2', type: 'tx', kind: 'transfer', date: '2026-12-21', accountId: 'a', toAccountId: 'c', amount: 100, toAmount: 100, route: 'SWIFT', loss: (1 - 100 / 101) * 100, fee: 1 }];
+    for (const k of ['light', 'dark']) {
+      const p = await fresh({ colorScheme: k }); await restore(p, items);
+      const type = (n, v) => p.fill(`#sheet [name=${n}]`, v); const val = (n) => p.inputValue(`#sheet [name=${n}]`); const on = (n) => p.locator(`#sheet [name=${n}]:checked + span`).innerText();
+      await p.click('[data-act=add]'); await type('amount', '7'); assert.equal(await p.locator('#sheet [data-like]').innerText(), 'Метро <b>'); await shot(p, `50-usual-${k}`);
+      await pick(p, 'accountId', 'Один'); await type('note', 'метро <b>'); assert.equal(await on('category'), 'Транспорт'); await type('note', 'другое'); assert.equal(await p.locator('#sheet [name=category]:checked').count(), 0);
+      await pick(p, 'category', 'Еда'); await type('note', 'Метро <b>'); assert.equal(await on('category'), 'Еда'); // свой выбор не меняем
+      await p.click('#sheet [data-like]'); assert.equal(await on('category'), 'Транспорт'); assert.equal(await on('accountId'), 'Два'); await save(p);
+      await p.click('[data-act=add]'); await p.locator('#sheet .seg label', { hasText: 'Перевод' }).click(); assert.ok(!(await p.locator('#sheet [data-usual]').isVisible()));
+      await type('amount', '200'); await pick(p, 'accountId', 'Один'); await pick(p, 'toAccountId', 'Три'); assert.equal(await on('route'), 'SWIFT'); await pick(p, 'toAccountId', 'Два'); assert.equal(await on('route'), 'P2P');
+      assert.match(await p.locator('#sheet [data-tariff]').innerText(), /терялось около 2%/); await p.locator('#sheet [data-got]').click(); assert.equal(await val('toAmount'), '196');
+      await type('amount', '300'); assert.equal(await val('toAmount'), '294'); await type('toAmount', '290'); await type('amount', '400'); assert.equal(await val('toAmount'), '290');
+      await pick(p, 'toAccountId', 'Три'); await pick(p, 'route', 'SWIFT'); await p.locator('#sheet [data-fee]').click(); assert.equal(await val('fee'), '1'); await type('fee', '');
+      // комиссия по условиям счёта: 2 %, не меньше 5 USD
+      await pick(p, 'accountId', 'Два'); await type('toAmount', ''); await type('amount', '100'); assert.match(await p.locator('#sheet [data-fee]').innerText(), /комиссию 5 USD[\s\S]*Исходящий/);
+      await p.locator('#sheet [data-hints]').scrollIntoViewIfNeeded(); await narrow(p, `51-hints-${k}`); await p.click('#sheet [data-fee]'); assert.equal(await val('fee'), '5'); await save(p);
+      const last = Object.values(await savedItems(p)).sort((x, y) => y.updatedAt - x.updatedAt)[0]; assert.equal(last.fee, 5); assert.equal(last.feeCurrency, undefined);
+    }
+  },
   'Gemini: ключ, тарифы из PDF, выписка с фото': async () => {
     for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
       const p = await fresh(o); await acc(p, 'Один', '1000'); gemini.asked = [];
@@ -544,7 +573,6 @@ const failed = [];
 for (const [name, run] of Object.entries(CASES)) try { await run(); console.log('✓', name); } catch (e) { failed.push(name); console.log('✗', name, '\n ', e.message.split('\n').slice(0, 6).join('\n  ')); }
 assert.deepEqual(failed, []);
 // пример, светлая и тёмная
-const narrow = async (d, n) => { await shot(d, n); await d.setViewportSize({ width: 320, height: 700 }); assert.ok(await d.evaluate(() => { const b = document.querySelector('#sheet .body'); return b.scrollWidth <= b.clientWidth; }), `${n}@320`); await d.setViewportSize({ width: 390, height: 844 }); };
 for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
   const d = await mk(o); await d.goto(U); await d.click('[data-g=demo]'); await d.locator('.now').waitFor(); await shot(d, `10-home-${k}`, true);
   await d.click('nav [data-go=forecast]'); await shot(d, `11-forecast-${k}`, true);
