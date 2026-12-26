@@ -1,7 +1,9 @@
 import * as D from './domain.js';
 import * as store from './store.js';
 import { deriveVault, seal, open } from './crypto.js';
-import { sync, pull, checkRepo } from './sync.js';
+import * as github from './sync.js';
+import * as drive from './drive.js';
+import * as google from './google.js';
 import { fetchRates, ARS_SOURCES } from './rates.js';
 import { esc, field, day } from './format.js';
 import { home, plan, forecastView, chartData, operations } from './views.js';
@@ -24,10 +26,10 @@ const app = {
     render(); persist(); scheduleSync();
     if (message) app.toast(message);
   },
-  toast(text) {
+  toast(text, ms = 2200) {
     const t = $('#toast');
     t.textContent = text; t.classList.add('on');
-    clearTimeout(app.toastTimer); app.toastTimer = setTimeout(() => t.classList.remove('on'), 2200);
+    clearTimeout(app.toastTimer); app.toastTimer = setTimeout(() => t.classList.remove('on'), ms);
   },
 };
 
@@ -41,10 +43,12 @@ const render = () => {
   const c = $('#chart');
   if (c) drawChart(c, chartData(app));
 };
-const SYNC = { off: 'Только здесь', busy: 'Синхронизация', ok: 'Сохранено на GitHub', wait: 'Ждёт отправки', error: 'Не синхронизировано' };
+const SYNC = { off: 'Только здесь', busy: 'Синхронизация', ok: 'Сохранено', wait: 'Ждёт отправки', error: 'Не синхронизировано', login: 'Войти в Google' };
+const onDrive = () => app.cfg?.type === 'drive';
+const place = () => (onDrive() ? 'Google Drive' : 'GitHub');
 const updateChrome = () => {
   const s = $('#sync'); s.className = `sync ${app.unsaved ? 'error' : app.sync.status}`;
-  s.querySelector('span').textContent = app.demo ? 'Пример' : app.unsaved ? 'Не сохранено на устройстве' : SYNC[app.sync.status];
+  s.querySelector('span').textContent = app.demo ? 'Пример' : app.unsaved ? 'Не сохранено на устройстве' : app.sync.status === 'ok' ? `Сохранено на ${place()}` : SYNC[app.sync.status];
 };
 const go = (tab) => { app.tab = tab; app.limit = 100; render(); window.scrollTo(0, 0); };
 
@@ -88,7 +92,7 @@ let timer; let running = null; let dirty = false;
 const scheduleSync = () => {
   if (!app.cfg || app.demo) return;
   dirty = true;
-  if (!running) { setSync('wait'); render(); }
+  if (!running) { if (app.sync.status !== 'login') setSync('wait'); render(); }
   clearTimeout(timer); timer = setTimeout(runSync, 2500);
 };
 const runSync = async () => {
@@ -98,7 +102,10 @@ const runSync = async () => {
   running = (async () => {
     setSync('busy'); updateChrome();
     try {
-      const merged = await sync(app.cfg, app.vault, app.state);
+      const cfg = app.cfg;
+      const merged = onDrive()
+        ? await drive.sync(cfg, app.vault, app.state, async (fileId) => { if (app.cfg === cfg) { cfg.fileId = fileId; await saveCfg(); } })
+        : await github.sync(cfg, app.vault, app.state);
       const next = D.merge(app.state, merged); // за время запроса могли добавить операцию
       const changed = !D.sameState(next, app.state);
       app.state = next;
@@ -106,7 +113,7 @@ const runSync = async () => {
       setSync('ok');
       changed ? render() : updateChrome();
     } catch (e) {
-      setSync(e.code === 'OFFLINE' ? 'wait' : 'error', e.message);
+      setSync({ OFFLINE: 'wait', LOGIN: 'login' }[e.code] ?? 'error', e.message);
       updateChrome();
       if (e.code === 'SALT' && !$('#sheet').open) askRemotePassword(e.env);
     }
@@ -123,14 +130,50 @@ const adoptVault = async (vault) => {
   await saveCfg();
 };
 const askRemotePassword = (env) => sheet({
-  title: 'Пароль от данных на GitHub', save: 'Открыть',
-  body: `<p class="note">Файл в репозитории зашифрован другим паролем. После ввода данные объединятся, и на этом устройстве будет действовать тот же пароль.</p>${input('Пароль', 'password', '', 'type="password" autocomplete="current-password"')}`,
+  title: 'Пароль от данных', save: 'Открыть',
+  body: `<p class="note">Данные на ${place()} зашифрованы другим паролем. После ввода данные объединятся, и на этом устройстве будет действовать тот же пароль.${onDrive() ? ' Если это старый ненужный файл, удали его на Google Drive.' : ''}</p>${input('Пароль', 'password', '', 'type="password" autocomplete="current-password"')}`,
   onSave: async (v) => {
     const vault = await deriveVault(v.password, env.salt, env.iter);
     app.state = D.merge(app.state, await open(vault, env));
     await adoptVault(vault); render(); runSync();
   },
 });
+
+// ---------- вход в Google ----------
+const loginHome = () => new URL('./', location.href).href; // этот адрес записан в Google Cloud
+/** Уходим на страницу Google в том же окне: у приложения с экрана «Домой» своё хранилище, из другого окна токен не вернётся. */
+const googleLogin = async (mode = 'connect') => {
+  if (!navigator.onLine) throw new Error('Нет сети. Войти в Google можно, когда она появится');
+  await queue;
+  if (app.unsaved) throw new Error('Сначала дождись сохранения на устройстве');
+  const { url, pending } = google.loginRequest({ redirect: loginHome(), mode, email: onDrive() ? app.cfg.email : '' });
+  await store.write('oauth', pending);
+  location.assign(url);
+};
+const tryLogin = (mode) => googleLogin(mode).catch((e) => app.toast(e.message, 5000));
+/** Ответ Google в адресе страницы. Токен сразу убираем из адреса и истории, до ввода пароля он только в памяти. */
+const takeLogin = async () => {
+  const { hash } = location;
+  if (!google.isReturn(hash)) return null;
+  history.replaceState(null, '', location.pathname);
+  try {
+    const pending = await store.read('oauth');
+    await store.drop('oauth');
+    return google.readReturn(hash, pending);
+  } catch (e) { return { error: e.message }; }
+};
+let login = null;
+const applyLogin = async () => {
+  const got = login; login = null;
+  if (!got) return;
+  if (got.error) return app.toast(got.error, 6000);
+  try {
+    const next = { type: 'drive', token: got.token, exp: got.exp };
+    next.email = await drive.account(next);
+    if (onDrive() && app.cfg.email === next.email && app.cfg.fileId) next.fileId = app.cfg.fileId;
+    app.cfg = next; await saveCfg();
+  } catch (e) { app.toast(e.message, 6000); }
+};
 
 // ---------- курсы ----------
 const updateRates = async (force = false) => {
@@ -162,7 +205,7 @@ const settings = () => {
   const s = sheet({
     title: 'Настройки',
     body: `<section><h3>Синхронизация</h3>
-        ${app.demo ? '<p class="note">В примере выключена.</p>' : app.cfg ? `<p class="note">${esc(app.cfg.owner)}/${esc(app.cfg.repo)}. ${esc(app.sync.text || { ok: 'Всё сохранено.', wait: 'Отправится, когда появится связь.', busy: 'Идёт отправка.' }[app.sync.status] || '')}</p><button type="button" class="btn ghost" data-x="now">Синхронизировать</button><button type="button" class="btn ghost" data-x="github">Изменить подключение</button>` : '<p class="note">Данные только на этом устройстве.</p><button type="button" class="btn ghost" data-x="github">Подключить GitHub</button>'}</section>
+        ${app.demo ? '<p class="note">В примере выключена.</p>' : app.cfg ? `<p class="note">${esc(onDrive() ? `Google Drive${app.cfg.email ? `, ${app.cfg.email}` : ''}` : `${app.cfg.owner}/${app.cfg.repo}`)}. ${esc(app.sync.text || { ok: 'Всё сохранено.', wait: 'Отправится, когда появится связь.', busy: 'Идёт отправка.' }[app.sync.status] || '')}</p>${app.sync.status === 'login' ? '<button type="button" class="btn ghost" data-x="google">Войти в Google</button>' : '<button type="button" class="btn ghost" data-x="now">Синхронизировать</button>'}${onDrive() ? '<button type="button" class="btn ghost" data-x="github">Перейти на GitHub</button>' : `<button type="button" class="btn ghost" data-x="github">Изменить подключение</button>${google.available() ? '<button type="button" class="btn ghost" data-x="google">Перейти на Google Drive</button>' : ''}`}` : `<p class="note">Данные только на этом устройстве.</p>${google.available() ? '<button type="button" class="btn ghost" data-x="google">Подключить Google Drive</button>' : ''}<button type="button" class="btn ghost" data-x="github">Подключить GitHub</button>`}</section>
       <section><h3>Валюты</h3>
         ${select('Итоги показывать в', 'base', D.CURRENCIES.map((c) => [c, c]), st.base ?? 'USD')}
         ${select('Курс песо', 'arsSource', Object.entries(ARS_SOURCES), src)}
@@ -205,6 +248,7 @@ const settings = () => {
     if (!b) return;
     const x = b.dataset.x;
     if (x === 'github') githubForm();
+    if (x === 'google') { b.disabled = true; try { await googleLogin(); } catch (err) { b.disabled = false; s.complain(err); } }
     if (x === 'now') { b.disabled = true; await runSync(); settings(); }
     if (x === 'rates') { b.disabled = true; if (await updateRates(true)) settings(); else { b.disabled = false; s.complain(new Error('Источники курсов не ответили. Впиши курс вручную')); } }
     if (x === 'csv') download(`priliv-${app.today}.csv`, 'text/csv', `\ufeff${D.toCsv(app.state)}`);
@@ -213,7 +257,7 @@ const settings = () => {
     if (x === 'exit') location.reload();
     if (x === 'lock') { await queue; await store.drop('key'); location.reload(); }
     if (x === 'wipe') {
-      if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = app.cfg && app.sync.status === 'ok' ? 'Точно стереть? Копия останется на GitHub' : 'Точно стереть? Копии на GitHub нет'; return; }
+      if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = app.cfg && app.sync.status === 'ok' ? `Точно стереть? Копия останется на ${place()}` : 'Точно стереть? Другой копии может не быть'; return; }
       await queue; await store.wipe(); location.reload();
     }
   });
@@ -243,10 +287,10 @@ const readCfg = (v, old) => {
 };
 const githubForm = () => sheet({
   title: 'GitHub', save: 'Подключить',
-  body: `${githubFields(app.cfg)}${app.cfg ? '<p class="note">Оставь токен пустым, чтобы не менять его.</p>' : ''}`,
+  body: `${githubFields(onDrive() ? null : app.cfg)}${app.cfg && !onDrive() ? '<p class="note">Оставь токен пустым, чтобы не менять его.</p>' : ''}`,
   onSave: async (v) => {
-    const cfg = readCfg(v, app.cfg);
-    await checkRepo(cfg);
+    const cfg = readCfg(v, onDrive() ? null : app.cfg);
+    await github.checkRepo(cfg);
     app.cfg = cfg; await saveCfg();
     setTimeout(runSync); // после закрытия листа: может понадобиться пароль
   },
@@ -257,7 +301,7 @@ const enter = () => {
   document.body.classList.remove('locked');
   $('#gate').hidden = true; $('#gate').innerHTML = '';
   render();
-  updateRates(); runSync();
+  updateRates(); applyLogin().then(runSync);
   if (!app.demo) navigator.storage?.persist?.().catch(() => {});
 };
 const gate = (html, onSubmit) => {
@@ -272,14 +316,14 @@ const gate = (html, onSubmit) => {
     btn.disabled = true; err.hidden = true;
     try { await onSubmit(Object.fromEntries(new FormData(form))); } catch (x) { err.textContent = x.message; err.hidden = false; } finally { btn.disabled = false; }
   };
-  g.onclick = (e) => { const x = e.target.dataset?.g; if (x === 'demo') startDemo(); if (x === 'join') joinGate(); if (x === 'new') newGate(); };
+  g.onclick = (e) => { const x = e.target.dataset?.g; if (x === 'demo') startDemo(); if (x === 'join') joinGate(); if (x === 'drive') tryLogin('join'); if (x === 'new') newGate(); };
 };
 const REMEMBER = check('Не спрашивать пароль на этом устройстве', 'remember', false, 'Удобно, если телефон закрыт Face ID.');
 const remember = async (v) => { if (v.remember) await store.write('key', app.vault); };
 const newGate = () => gate(`<h1>Прилив</h1><p>Счета в разных странах, ожидаемые доходы и прогноз на полгода. Данные шифруются на этом устройстве твоим паролем.</p>
   ${input('Придумай пароль', 'password', '', 'type="password" autocomplete="new-password" minlength="12"', 'От 12 символов. Восстановить его нельзя, поэтому запиши в KeePass.')}
   ${input('Ещё раз', 'again', '', 'type="password" autocomplete="new-password"')}${REMEMBER}
-  <button class="btn" type="submit">Создать</button><button class="btn ghost" type="button" data-g="join">Данные уже есть на GitHub</button><button class="btn ghost" type="button" data-g="demo">Посмотреть на примере</button>`,
+  <button class="btn" type="submit">Создать</button><button class="btn ghost" type="button" data-g="join">Данные уже есть на GitHub</button>${google.available() ? '<button class="btn ghost" type="button" data-g="drive">Данные уже есть на Google Drive</button>' : ''}<button class="btn ghost" type="button" data-g="demo">Посмотреть на примере</button>`,
 async (v) => {
   if (v.password.length < 12) throw new Error('Пароль короче 12 символов');
   if (v.password !== v.again) throw new Error('Пароли не совпадают');
@@ -290,11 +334,22 @@ const joinGate = () => gate(`<h1>Подключить данные</h1>${githubF
   <button class="btn" type="submit">Открыть</button><button class="btn ghost" type="button" data-g="new">Назад</button>`,
 async (v) => {
   const cfg = readCfg(v);
-  await checkRepo(cfg);
-  const remote = await pull(cfg);
+  await github.checkRepo(cfg);
+  const remote = await github.pull(cfg);
   if (!remote) throw new Error('В этом репозитории ещё нет данных. Вернись и создай новое хранилище');
   const vault = await deriveVault(v.password, remote.env.salt, remote.env.iter);
   app.state = await open(vault, remote.env);
+  await saveState(vault); app.cfg = cfg;
+  await saveCfg(); await remember(v); enter();
+});
+const joinDriveGate = (cfg) => gate(`<h1>Данные на Google Drive</h1><p>Вход выполнен. Введи пароль, которым зашифрованы данные.</p>${input('Пароль от данных', 'password', '', 'type="password" autocomplete="current-password"')}${REMEMBER}
+  <button class="btn" type="submit">Открыть</button><button class="btn ghost" type="button" data-g="new">Назад</button>`,
+async (v) => {
+  const [first] = await drive.pullAll(cfg);
+  if (!first) throw new Error('На этом Google Drive ещё нет данных. Вернись и создай новое хранилище');
+  const vault = await deriveVault(v.password, first.env.salt, first.env.iter);
+  app.state = await open(vault, first.env); // остальные файлы добавит первая синхронизация
+  cfg.email = await drive.account(cfg).catch(() => '');
   await saveState(vault); app.cfg = cfg;
   await saveCfg(); await remember(v); enter();
 });
@@ -314,6 +369,7 @@ const startDemo = () => { app.demo = true; app.state = demoState(app.today); ent
 // ---------- события ----------
 const ACTIONS = {
   settings,
+  sync: () => (app.sync.status === 'login' ? tryLogin() : settings()),
   account: (d) => accountForm(app, D.get(app.state, d.id)),
   tx: (d) => txForm(app, { tx: D.get(app.state, d.id) }),
   add: () => txForm(app),
@@ -348,7 +404,14 @@ const boot = async () => {
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   let env;
   try { env = await store.read('state'); } catch { return gate('<h1>Прилив</h1><p>Браузер не даёт хранить данные. Выйди из приватного режима и открой снова.</p>', () => {}); }
-  if (!env) return newGate();
+  login = await takeLogin();
+  if (!env) {
+    const got = login; login = null;
+    if (got?.token && got.mode === 'join') return joinDriveGate({ type: 'drive', token: got.token, exp: got.exp });
+    newGate();
+    if (got?.error) app.toast(got.error, 6000);
+    return undefined;
+  }
   const vault = await store.read('key').catch(() => null);
   if (vault) try { await load(vault, env); return enter(); } catch { /* ключ устарел — спросим пароль */ }
   unlockGate(env);
