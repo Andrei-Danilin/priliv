@@ -1,6 +1,8 @@
 // Сквозной сценарий в мобильном Chromium с имитацией GitHub и источников курсов.
 import { chromium } from 'playwright';
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import assert from 'node:assert/strict'; import { once } from 'node:events';
+import { deriveVault, seal, open } from '../../js/crypto.js';
+import { emptyState, put } from '../../js/domain.js';
 const root = path.resolve(import.meta.dirname, '../..');
 const out = path.join(import.meta.dirname, 'shots'); fs.mkdirSync(out, { recursive: true });
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
@@ -16,7 +18,7 @@ const mk = async (o = {}) => {
   const c = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, locale: 'ru-RU', timezoneId: 'America/Argentina/Buenos_Aires', ...o });
   const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
   const j = (r, status, b) => r.fulfill({ status, headers: cors, contentType: 'application/json', body: JSON.stringify(b ?? {}) });
-  await c.route('https://open.er-api.com/**', (r) => j(r, 200, { rates: { EUR: 0.934, RUB: 82.4, ARS: 1630 } }));
+  await c.route('https://open.er-api.com/**', (r) => j(r, 200, { rates: { EUR: 0.934, RUB: 82.4, ARS: 1630, BRL: 5.4 } }));
   await c.route('https://dolarapi.com/**', (r) => j(r, 200, [{ casa: 'cripto', compra: 1744, venta: 1750 }, { casa: 'blue', compra: 1685, venta: 1705 }]));
   await c.route('https://api.github.com/**', (r) => {
     const q = r.request();
@@ -106,6 +108,43 @@ const main = (p) => p.locator('main').innerText();
 const delAcc = async (p, n) => { await p.locator('main [data-act=account]', { hasText: n }).click(); await p.click('#sheet [data-del]'); const sure = await p.locator('#sheet [data-del]').innerText(); await p.click('#sheet [data-del]'); await S(p).waitFor({ state: 'hidden' }); return sure; };
 const pick = (p, name, text) => p.locator(`#sheet [name=${name}] + span`, { hasText: text }).click();
 const CASES = {
+  'свои валюты и способы перевода, правка не теряет поля вне формы': async () => {
+    const p = await fresh();
+    await p.click('.gear'); await p.fill('#sheet [name=currencies]', 'USD\nреал'); await p.click('#sheet [type=submit]'); assert.match(await p.locator('#sheet .err').first().innerText(), /РЕАЛ/);
+    await p.fill('#sheet [name=currencies]', 'USD\nbrl'); await p.fill('#sheet [name=routes]', 'Мой способ\nSWIFT'); await p.locator('#sheet [name=routes]').scrollIntoViewIfNeeded(); await shot(p, '26-lists'); await save(p);
+    await p.waitForTimeout(500); await p.click('.gear'); assert.equal(await p.inputValue('#sheet [name=rate_BRL]'), '5,4'); assert.equal(await p.locator('#sheet [name=arsSource]').count(), 0); await p.click('[data-close]');
+    // запись с полями, которых нет в форме: их внёс агент или новая версия
+    const items = [{ id: 'a1', type: 'account', name: 'Реальный', currency: 'BRL', opening: 1000, serviceId: 's1' }, { id: 'a2', type: 'account', name: 'Песо', currency: 'ARS', opening: 0 },
+      { id: 't1', type: 'tx', kind: 'transfer', date: '2026-12-20', accountId: 'a1', toAccountId: 'a2', amount: 100, toAmount: 30000, route: 'SWIFT', routeId: 'r1', loss: 1, fee: 2, feeCurrency: 'SOL', future: 'x' },
+      { id: 'p1', type: 'rule', kind: 'expense', name: 'Аренда', amount: 10, currency: 'BRL', accountId: 'a1', freq: 'month', interval: 1, start: '2027-01-10', category: 'Дом', skips: ['2027-02-10'], future: 'y' }];
+    const file = path.join(out, 'agent.json'); fs.writeFileSync(file, JSON.stringify(await seal(await deriveVault(PW), items.reduce((s, i) => put(s, i, 1), emptyState()))));
+    await p.click('.gear'); await p.click('[data-x=restore]'); await p.setInputFiles('#sheet [name=file]', file); await p.fill('#sheet [name=password]', PW); await save(p);
+    await p.click('nav [data-go=plan]'); await p.locator('main [data-act=rule]', { hasText: 'Аренда' }).click(); await p.fill('#sheet [name=amount]', '20'); await save(p);
+    await p.click('nav [data-go=ops]'); await p.click('main [data-act=tx]'); assert.equal(await p.locator('#sheet [name=route]').count(), 2); await p.fill('#sheet [name=note]', 'поправил'); await save(p);
+    const saved = async () => { await p.click('.gear'); const [d] = await Promise.all([p.waitForEvent('download'), p.click('[data-x=backup]')]); await p.click('[data-close]'); const env = JSON.parse(fs.readFileSync(await d.path(), 'utf8')); return (await open(await deriveVault(PW, env.salt, env.iter), env)).items; };
+    let s = await saved(); const { updatedAt, ...tx } = s.t1; assert.deepEqual(tx, { ...items[2], note: 'поправил' });
+    assert.equal(s.p1.future, 'y'); assert.deepEqual(s.p1.skips, ['2027-02-10']); assert.equal(s.p1.amount, 20); assert.equal(s.a1.serviceId, 's1');
+    // другой способ: описание прежнего больше не подходит
+    await p.click('main [data-act=tx]'); await pick(p, 'route', 'Мой способ'); await save(p); s = await saved(); assert.equal(s.t1.routeId, undefined); assert.equal(s.t1.fee, 2);
+  },
+  'условия и документы счёта': async () => {
+    const p = await fresh(); await acc(p, 'Один', '1000');
+    const papers = async () => { await p.click('nav [data-go=home]'); await p.locator('main [data-act=account]', { hasText: 'Один' }).click(); await p.click('#sheet [data-papers]'); };
+    const submit = async () => { await p.click('#sheet [type=submit]'); await p.locator('#sheet [data-new=term]').waitFor(); };
+    await papers(); await p.click('#sheet [data-new=doc]'); await p.fill('#sheet [name=name]', 'Тарифы <b>'); await p.click('#sheet [type=submit]'); assert.match(await p.locator('#sheet .err').innerText(), /Дата документа/);
+    await p.fill('#sheet [name=date]', '2026-12-01'); await submit(); assert.match(await S(p).innerText(), /Тарифы <b>/);
+    await p.click('#sheet [data-new=term]'); await p.click('#sheet [type=submit]'); assert.match(await p.locator('#sheet .err').innerText(), /Значение: не заполнено/);
+    assert.equal(await p.locator('#sheet [name=currency]').isVisible(), false);
+    await p.fill('#sheet [name=value]', '1,125'); await p.fill('#sheet [name=min]', '10'); assert.equal(await p.locator('#sheet [name=currency]').isVisible(), true);
+    await p.fill('#sheet [name=text]', 'Только SWIFT'); await p.click('#sheet summary'); await p.selectOption('#sheet [name=docId]', { label: 'Тарифы <b>' }); await p.fill('#sheet [name=page]', '3'); await shot(p, '27-term'); await submit();
+    const row = p.locator('#sheet [data-term]'); assert.match(await row.innerText(), /1,125%, не меньше 10 USD/); assert.match(await row.innerText(), /Тарифы <b>, с\. 3/);
+    // правка без изменения числа его не портит
+    await row.click(); await p.fill('#sheet [name=to]', '2026-12-20'); await submit(); assert.match(await row.innerText(), /1,125%/); assert.match(await row.innerText(), /Действовало до 20 дек/);
+    // документ удалён, условие осталось
+    await p.click('#sheet [data-doc]'); await p.click('#sheet [data-del]'); assert.match(await p.locator('#sheet [data-del]').innerText(), /Условия из него останутся/); await p.click('#sheet [data-del]'); assert.equal(await p.locator('#sheet [data-doc]').count(), 0); assert.equal(await row.count(), 1);
+    await p.click('[data-close]'); await p.waitForTimeout(400); await p.reload(); await p.locator('.now').waitFor(); await papers(); assert.equal(await row.count(), 1); await p.click('[data-close]');
+    assert.match(await delAcc(p, 'Один'), /Удалятся условия и документы: 1/);
+  },
   'правка перевода с удалённым счётом не меняет остаток': async () => {
     const p = await fresh(); await acc(p, 'Один', '1000'); await acc(p, 'Два', '0');
     await p.click('[data-act=add]'); await p.locator('#sheet .seg span', { hasText: 'Перевод' }).click(); await pick(p, 'accountId', 'Один'); await pick(p, 'toAccountId', 'Два');
@@ -186,10 +225,11 @@ for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
   const d = await mk(o); await d.goto(U); await d.click('[data-g=demo]'); await d.locator('.now').waitFor(); await shot(d, `10-home-${k}`, true);
   await d.click('nav [data-go=forecast]'); await shot(d, `11-forecast-${k}`, true);
   if (k === 'light') { await d.locator('.table details').nth(1).click(); await d.locator('.chips.scroll button', { hasText: 'Аргентине' }).click(); await d.locator('#chart svg').hover({ position: { x: 200, y: 80 } }); await shot(d, '12-forecast-acc', true); }
+  await d.click('nav [data-go=home]'); await d.locator('main [data-act=account]', { hasText: 'Аргентине' }).click(); await shot(d, `18-account-${k}`); await d.click('#sheet [data-papers]'); await shot(d, `19-papers-${k}`); await d.setViewportSize({ width: 320, height: 700 }); assert.ok(await d.evaluate(() => { const b = document.querySelector('#sheet .body'); return b.scrollWidth <= b.clientWidth; }), 'условия@320'); await d.setViewportSize({ width: 390, height: 844 }); await d.click('[data-close]');
   await d.click('nav [data-go=plan]'); await shot(d, `13-plan-${k}`, true);
   await d.click('nav [data-go=ops]'); await d.locator('[data-k=transfer]').click(); await shot(d, `14-ops-${k}`);
   await d.click('[data-act=add]'); await shot(d, `15-add-${k}`); await d.click('[data-close]');
-  await d.click('.gear'); await shot(d, `16-settings-${k}`); await d.click('[data-close]');
+  await d.click('.gear'); await shot(d, `16-settings-${k}`); await d.locator('#sheet [name=routes]').scrollIntoViewIfNeeded(); await shot(d, `17-lists-${k}`); await d.click('[data-close]');
   for (const w of [320, 390]) { await d.setViewportSize({ width: w, height: 700 }); for (const t of ['home', 'forecast', 'plan', 'ops']) { await d.click(`nav [data-go=${t}]`); const over = await d.evaluate(() => document.documentElement.scrollWidth - innerWidth); assert.ok(over <= 0, `${t}@${w}: ${over}`); } }
 }
 console.log('errors:', errors); console.log('E2E OK'); await browser.close(); srv.close(); process.exit(errors.length ? 1 : 0);

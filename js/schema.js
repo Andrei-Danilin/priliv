@@ -1,0 +1,246 @@
+// Описание данных: какие бывают записи, какие у них поля и что обязательно.
+// Из него строятся проверка записей и справочник docs/fields.md. Без данных, DOM и сети.
+//
+// Поле: { t — вид значения, label, hint, req, kinds, def, agent, private }
+//   req      true или функция от записи
+//   kinds    поле есть только у записей этих видов (item.kind)
+//   def      начальное значение, если поле пустое
+//   agent    агент обязан заполнить, человек может оставить пустым
+//   private  агент видит, только если владелец отдельно разрешил
+// Незнакомое поле — не ошибка: его могла записать более новая версия приложения.
+
+const text = (label, o) => ({ t: 'text', label, ...o });
+const num = (label, o) => ({ t: 'num', label, min: 0, ...o });
+const date = (label, o) => ({ t: 'date', label, ...o });
+const bool = (label, o) => ({ t: 'bool', label, ...o });
+const country = (label, o) => ({ t: 'country', label, ...o });
+const currency = (label, o) => ({ t: 'currency', label, ...o });
+const ref = (to, label, o) => ({ t: 'ref', to, label, ...o });
+const pick = (label, options, o) => ({ t: 'enum', label, options, ...o });
+const list = (of, label, o) => ({ t: 'list', of, label, ...o });
+
+const NAME = text('Название', { req: true });
+/** Откуда сведения и когда их проверить снова. */
+const CHECKED = {
+  source: text('Источник', { agent: true, hint: 'Ссылка или описание' }),
+  checkedOn: date('Проверено', { agent: true }),
+  checkAgain: date('Проверить снова'),
+};
+const PERIOD = { from: date('Действует с'), to: date('Действует по', { hint: 'Пусто — действует сейчас' }) };
+
+export const TYPES = {
+  status: {
+    label: 'Гражданство или резидентство', private: true, order: [Object.keys(PERIOD)],
+    fields: {
+      kind: pick('Вид', { citizenship: 'Гражданство', residency: 'Налоговое резидентство' }, { req: true }),
+      country: country('Страна', { req: true }),
+      ...PERIOD, from: date('Действует с', { req: (i) => i.kind === 'residency', hint: 'Обязательно для резидентства' }),
+    },
+  },
+  service: {
+    label: 'Сервис',
+    fields: {
+      name: NAME,
+      kind: pick('Вид', { bank: 'Банк', broker: 'Брокер', exchange: 'Биржа', wallet: 'Свой кошелёк', cash: 'Наличные' }, { req: true }),
+      country: country('Страна', { req: (i) => i.kind !== 'wallet' && i.kind !== 'cash', hint: 'Где открыт счёт. Не нужна для кошелька и наличных' }),
+      residencies: list('country', 'Известные сервису резидентства', { private: true, hint: 'Страны, указанные в анкете' }),
+      docsUntil: date('Документы до', { hint: 'Когда истекает ближайший документ, который есть у сервиса' }),
+    },
+  },
+  account: {
+    label: 'Счёт',
+    fields: {
+      name: NAME, currency: currency('Валюта', { req: true }),
+      opening: num('Начальный остаток', { min: -Infinity, hint: 'До первой операции' }),
+      locked: bool('Деньги трудно вывести'),
+      serviceId: ref('service', 'Сервис'),
+      access: pick('Доступ', { ok: 'Работает', limited: 'Ограничен', blocked: 'Заблокирован' }, { def: 'ok' }),
+      proof: text('Подтверждение начального остатка', { private: true, hint: 'Где лежит документ' }),
+    },
+  },
+  route: {
+    label: 'Способ перевода', order: [['min', 'max'], ['daysMin', 'daysMax']],
+    fields: {
+      name: NAME,
+      fromServiceId: ref('service', 'Откуда', { hint: 'Пусто — любой сервис' }), toServiceId: ref('service', 'Куда', { hint: 'Пусто — любой сервис' }),
+      fromCurrency: currency('Валюта отправки', { req: true }), toCurrency: currency('Валюта получения', { req: true }),
+      network: text('Сеть', { hint: 'Для криптовалют, например Solana или Tron' }),
+      feePct: num('Комиссия, %', { req: true, max: 100, hint: 'Можно 0' }),
+      feeFixed: num('Фиксированная комиссия'), feeCurrency: currency('Валюта комиссии', { req: (i) => i.feeFixed > 0, hint: 'Нужна, если есть фиксированная комиссия' }),
+      markupPct: num('Наценка в курсе, %', { min: -100, max: 100, hint: 'К рыночному курсу. Пусто — цена с пометкой «неполная»' }),
+      min: num('Сумма от', { hint: 'В валюте отправки' }), max: num('Сумма до', { hint: 'В валюте отправки' }),
+      daysMin: num('Срок от, дней'), daysMax: num('Срок до, дней'),
+      ...CHECKED,
+    },
+  },
+  quote: {
+    label: 'Свой курс',
+    fields: {
+      from: currency('Отдаёшь', { req: true }), to: currency('Получаешь', { req: true }),
+      rate: num('Курс', { req: true, above: 0, hint: 'Сколько получаешь за единицу' }),
+      place: text('Где', { req: true }), date: date('Когда', { req: true }),
+      use: bool('Использовать в итогах', { hint: 'В первой версии только для пар с долларом' }),
+    },
+  },
+  law: {
+    label: 'Правило', order: [Object.keys(PERIOD)],
+    fields: {
+      name: NAME,
+      kind: pick('Вид', { exchange: 'Автообмен', declaration: 'Декларация', limit: 'Лимит', note: 'Заметка' }, { req: true }),
+      ...PERIOD,
+      country: country('Страна', { kinds: ['exchange', 'declaration', 'limit'], req: (i) => i.kind !== 'limit', hint: 'Для автообмена — страна счёта' }),
+      toCountry: country('Страна-получатель', { kinds: ['exchange'], req: true }),
+      system: pick('Система', { crs: 'CRS', fatca: 'FATCA', carf: 'CARF', other: 'Другая' }, { kinds: ['exchange'], req: true }),
+      state: pick('Состояние', { active: 'Передаётся', absent: 'Нет в списке', paused: 'Приостановлено', unclear: 'Неясно' }, { kinds: ['exchange'], req: true }),
+      scope: pick('Чего касается', { income: 'Доходы', accounts: 'Счета', all: 'Всё' }, { kinds: ['declaration'], req: true }),
+      due: list('due', 'Срок подачи за каждый год', { kinds: ['declaration'], req: true, hint: 'Записи { year, date }: отчётный год и крайняя дата' }),
+      serviceId: ref('service', 'Сервис', { kinds: ['limit'] }), routeId: ref('route', 'Способ перевода', { kinds: ['limit'] }),
+      amount: num('Сумма', { kinds: ['limit'], req: true, above: 0 }), currency: currency('Валюта', { kinds: ['limit'], req: true }),
+      period: pick('Период', { day: 'День', month: 'Месяц', year: 'Год' }, { kinds: ['limit'], req: true }),
+      text: text('Текст', { kinds: ['note'], req: true, hint: 'В расчётах не участвует' }),
+      ...CHECKED,
+    },
+    check: (i) => (i.kind === 'limit' && !i.serviceId && !i.routeId && !i.country ? 'Лимит: укажи сервис, способ перевода или страну' : ''),
+  },
+  filing: {
+    label: 'Подача декларации', private: true,
+    fields: {
+      lawId: ref('law', 'Декларация', { req: true }), year: num('За какой год', { req: true, min: 1900, max: 9999 }),
+      date: date('Дата подачи', { req: true }),
+    },
+  },
+  tx: {
+    label: 'Операция',
+    fields: {
+      kind: pick('Вид', { income: 'Доход', expense: 'Расход', transfer: 'Перевод' }, { req: true }),
+      date: date('Дата', { req: true }), accountId: ref('account', 'Счёт', { req: true }),
+      amount: num('Сумма', { req: true, above: 0, hint: 'В валюте счёта' }), note: text('Заметка'),
+      category: text('Категория', { kinds: ['expense'], req: true }),
+      toAccountId: ref('account', 'На счёт', { kinds: ['transfer'], req: true }),
+      toAmount: num('Пришло', { kinds: ['transfer'], req: true, above: 0, hint: 'В валюте счёта получения' }),
+      route: text('Как переводил', { kinds: ['transfer'] }), routeId: ref('route', 'Способ перевода', { kinds: ['transfer'] }),
+      loss: num('Потери, %', { kinds: ['transfer'], min: -Infinity, hint: 'По курсу на момент записи, потом не пересчитываются' }),
+      fee: num('Комиссия, списанная отдельно', { kinds: ['transfer'], hint: 'Не входит в сумму операции' }),
+      feeCurrency: currency('Валюта комиссии', { kinds: ['transfer'], hint: 'Пусто — валюта счёта отправки. У сетей бывает своя, например SOL' }),
+      feeAccountId: ref('account', 'Счёт комиссии', { kinds: ['transfer'], hint: 'Пусто: комиссия в валюте счёта отправки списывается с него, в другой валюте — входит только в цену и не меняет остатки' }),
+      origin: pick('Происхождение', { salary: 'Зарплата', contract: 'Контракт', sale: 'Продажа', gift: 'Подарок', other: 'Другое' }, { kinds: ['income'] }),
+      proof: text('Подтверждение', { kinds: ['income'], private: true, hint: 'Где лежит документ' }),
+      declarationIds: list('ref', 'В какие декларации входит', { to: 'law', kinds: ['income'], private: true }),
+      ruleId: ref('rule', 'Запись плана'), ruleDate: date('Дата по плану'),
+    },
+  },
+  rule: {
+    label: 'Запись плана', order: [['start', 'end']],
+    fields: {
+      kind: pick('Вид', { income: 'Доход', expense: 'Расход', transfer: 'Перевод' }, { req: true }),
+      name: NAME, amount: num('Сумма', { req: true, above: 0 }), currency: currency('Валюта', { req: true }),
+      accountId: ref('account', 'Счёт', { req: true }), toAccountId: ref('account', 'На счёт', { kinds: ['transfer'], req: true }),
+      freq: pick('Как часто', { once: 'Один раз', week: 'По неделям', month: 'По месяцам', budget: 'Понемногу весь месяц' }, { req: true }),
+      interval: num('Раз в сколько недель или месяцев', { min: 1, def: 1 }),
+      start: date('Ближайшая дата', { req: true }), end: date('Последняя дата'), paused: bool('На паузе'),
+      from: date('Расписание действует с', { hint: 'Ставит приложение при смене расписания' }), skips: list('date', 'Пропущенные даты'),
+      category: text('Категория', { kinds: ['expense'] }), delay: num('Может задержаться, дней', { kinds: ['income'] }),
+      loss: num('Потери на переводе, %', { kinds: ['transfer'], max: 99 }),
+      index: { t: 'index', label: 'Индексация', hint: '{ pct, every, next }: рост в %, раз в сколько месяцев, ближайшее повышение' },
+    },
+  },
+  doc: {
+    label: 'Документ', order: [Object.keys(PERIOD)],
+    fields: {
+      name: NAME,
+      kind: pick('Вид', { terms: 'Условия', statement: 'Выписка', other: 'Другое' }, { req: true }),
+      serviceId: ref('service', 'Сервис'), accountId: ref('account', 'Счёт'),
+      date: date('Дата документа', { kinds: ['terms', 'other'], req: true }),
+      from: date('Начало периода', { kinds: ['statement'], req: true }), to: date('Конец периода', { kinds: ['statement'], req: true }),
+      original: text('Где лежит оригинал', { private: true, hint: 'Папка или ссылка. Сам файл в приложении не хранится' }),
+      hash: text('Отпечаток файла', { hint: 'Ставит приложение при загрузке, чтобы не принять файл дважды' }),
+    },
+    check: (i) => (!i.serviceId && !i.accountId ? 'Укажи сервис или счёт' : ''),
+  },
+  term: {
+    label: 'Условие', order: [Object.keys(PERIOD), ['min', 'max']],
+    fields: {
+      kind: pick('Вид', { transfer: 'Комиссия за перевод', conversion: 'Конвертация', upkeep: 'Обслуживание', withdrawal: 'Снятие', limit: 'Лимит', deadline: 'Срок', interest: 'Процент на остаток', restriction: 'Ограничение', other: 'Другое' }, { req: true }),
+      serviceId: ref('service', 'Сервис'), accountId: ref('account', 'Счёт'),
+      value: num('Значение', { req: (i) => i.kind !== 'restriction' && i.kind !== 'other', hint: 'Можно 0' }),
+      unit: pick('Единица', { pct: '%', sum: 'Сумма', days: 'Дни' }, { req: (i) => !empty(i.value) }),
+      min: num('Не меньше'), max: num('Не больше'),
+      currency: currency('Валюта', { req: (i) => i.unit === 'sum' || !empty(i.min) || !empty(i.max), hint: 'Для суммы, минимума и максимума' }),
+      text: text('Когда действует', { req: (i) => empty(i.value), hint: 'Своими словами, например «только для SWIFT»' }),
+      ...PERIOD,
+      docId: ref('doc', 'Документ', { agent: true }), page: num('Страница', { agent: true, min: 1 }), quote: text('Цитата', { agent: true }),
+      confirmed: bool('Проверено владельцем', { hint: 'Непроверенное условие в расчёты не входит' }),
+    },
+    check: (i) => (!i.serviceId && !i.accountId ? 'Укажи сервис или счёт' : ''),
+  },
+  settings: {
+    label: 'Общие настройки',
+    fields: {
+      base: currency('Валюта итогов', { def: 'USD' }),
+      currencies: list('currency', 'Валюты'), categories: list('text', 'Категории'), routes: list('text', 'Названия способов перевода'),
+      quoteDays: num('Свой курс устарел через, дней', { def: 7 }), docsDays: num('Предупредить о документах за, дней', { def: 60 }),
+      sharePct: num('Много денег в одном сервисе, %', { def: 50, max: 100 }), reviewDays: num('Перепроверять правила через, дней', { def: 365 }),
+    },
+  },
+  rates: {
+    label: 'Рыночные курсы',
+    fields: {
+      values: { t: 'rates', label: 'Курсы', req: true, hint: '{ ВАЛЮТА: { v, manual } }, единиц валюты за 1 USD' },
+      arsSource: text('Источник курса песо'), date: date('Обновлены'),
+    },
+  },
+};
+
+const empty = (v) => v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length);
+const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
+const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+const isDate = (v) => {
+  if (typeof v !== 'string' || !/^\d{4}-\d\d-\d\d$/.test(v)) return false;
+  const t = Date.parse(`${v}T00:00:00Z`);
+  return !Number.isNaN(t) && new Date(t).toISOString().startsWith(v); // 31 февраля — не дата
+};
+export const isCurrency = (v) => typeof v === 'string' && /^[A-Z][A-Z0-9]{1,9}$/.test(v);
+
+const OK = {
+  text: (v) => typeof v === 'string',
+  num: (v, f) => isNum(v) && v >= (f.min ?? -Infinity) && v <= (f.max ?? Infinity) && !(v <= f.above),
+  date: isDate,
+  bool: (v) => typeof v === 'boolean',
+  country: (v) => typeof v === 'string' && /^[A-Z]{2}$/.test(v),
+  currency: isCurrency,
+  ref: (v) => typeof v === 'string',
+  enum: (v, f) => typeof v === 'string' && Object.hasOwn(f.options, v),
+  list: (v, f) => Array.isArray(v) && v.every((x) => OK[f.of](x, {})),
+  due: (v) => isObj(v) && Number.isInteger(v.year) && isDate(v.date),
+  index: (v) => isObj(v) && isNum(v.pct) && isNum(v.every) && v.every >= 1 && isDate(v.next),
+  rates: (v) => isObj(v) && Object.entries(v).every(([c, x]) => isCurrency(c) && isNum(x?.v) && x.v > 0),
+};
+const applies = (f, kind) => !f.kinds || f.kinds.includes(kind);
+
+/** Что не так с записью: [{ field, text }]. Пустой список — запись верна. by: 'agent' требует источник и дату проверки. */
+export const problems = (item, { by } = {}) => {
+  const type = Object.hasOwn(TYPES, item?.type ?? '') ? TYPES[item.type] : null;
+  if (!type) return [{ field: 'type', text: 'Неизвестный вид записи' }];
+  if (item.deleted) return [];
+  const out = [];
+  for (const [field, f] of Object.entries(type.fields)) {
+    const v = item[field];
+    if (!applies(f, item.kind)) { if (!empty(v)) out.push({ field, text: `${f.label}: не для этого вида записи` }); continue; }
+    if (empty(v)) {
+      if ((typeof f.req === 'function' ? f.req(item) : f.req) || (by === 'agent' && f.agent)) out.push({ field, text: `${f.label}: не заполнено` });
+    } else if (!OK[f.t](v, f)) out.push({ field, text: `${f.label}: неверное значение` });
+  }
+  for (const [a, b] of type.order ?? []) if (!empty(item[a]) && !empty(item[b]) && item[a] > item[b]) out.push({ field: b, text: `${type.fields[b].label}: раньше или меньше, чем «${type.fields[a].label}»` });
+  const extra = type.check?.(item);
+  if (extra) out.push({ field: 'kind', text: extra });
+  return out;
+};
+
+/**
+ * Поля прежней записи, которых нет в форме. Без этого правка через форму стёрла бы то, что внёс агент
+ * или новая версия приложения. Поля, не подходящие новому виду записи, отбрасываются.
+ */
+export const carry = (prev, managed, kind = prev?.kind) => {
+  const fields = TYPES[prev?.type]?.fields ?? {};
+  return Object.fromEntries(Object.entries(prev ?? {}).filter(([k]) => !managed.includes(k) && !(Object.hasOwn(fields, k) && !applies(fields[k], kind))));
+};

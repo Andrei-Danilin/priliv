@@ -1,9 +1,10 @@
 // Расчётное ядро: чистые функции без DOM и сети.
 // Даты везде — строки 'YYYY-MM-DD', курсы — единиц валюты за 1 USD.
 
-export const CURRENCIES = ['USD', 'ARS', 'EUR', 'RUB', 'USDT'];
+// Начальные списки. Свои хранятся в записи settings.
+export const DEFAULT_CURRENCIES = ['USD', 'ARS', 'EUR', 'RUB', 'USDT'];
 export const DEFAULT_CATEGORIES = ['Еда', 'Аренда', 'Школа', 'Кружки', 'Подписки', 'Транспорт', 'Здоровье', 'Дом', 'Досуг', 'Другое'];
-export const ROUTES = ['SWIFT', 'USDT', 'P2P', 'Обмен', 'Свой счёт'];
+export const DEFAULT_ROUTES = ['SWIFT', 'USDT', 'P2P', 'Обмен', 'Свой счёт'];
 
 // ---------- даты ----------
 const DAY = 86400000;
@@ -46,6 +47,10 @@ export const remove = (state, id, now = Date.now()) => {
   return prev ? put(state, { id, type: prev.type, deleted: true }, now) : state;
 };
 
+/** Документы и условия счёта. Удаляются вместе с ним. */
+export const papersOf = (state, accountId) => ['doc', 'term'].flatMap((t) => list(state, t)).filter((i) => i.accountId === accountId);
+export const removeAccount = (state, id, now = Date.now()) => papersOf(state, id).reduce((s, i) => remove(s, i.id, now), remove(state, id, now));
+
 /** Побеждает более поздняя правка записи; при равенстве — удаление. */
 export const merge = (a, b) => {
   const items = { ...a.items };
@@ -60,6 +65,17 @@ export const sameState = (a, b) => {
   return ka.length === Object.keys(b.items).length
     && ka.every((k) => b.items[k] && b.items[k].updatedAt === a.items[k].updatedAt && !!b.items[k].deleted === !!a.items[k].deleted);
 };
+
+// ---------- списки пользователя ----------
+/** Валюты для выбора. Валюта, которая уже используется, остаётся в списке, даже если её убрали в настройках. */
+export const currencies = (state) => {
+  const st = get(state, 'settings');
+  return [...new Set([...(st?.currencies ?? DEFAULT_CURRENCIES), ...(st?.base ? [st.base] : []), ...list(state, 'account').map((a) => a.currency), ...list(state, 'rule').map((r) => r.currency)])];
+};
+export const categories = (state) => get(state, 'settings')?.categories ?? DEFAULT_CATEGORIES;
+export const routes = (state) => get(state, 'settings')?.routes ?? DEFAULT_ROUTES;
+/** Валюты, для которых нужен курс к доллару. USDT приравнен к доллару. */
+export const ratedCurrencies = (state) => currencies(state).filter((c) => c !== 'USD' && c !== 'USDT');
 
 // ---------- валюты ----------
 export const ratesOf = (state) => {

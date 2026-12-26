@@ -3,7 +3,7 @@ import { esc, money, about, num, round, pct, day, dayHuman, monthName, plural } 
 
 const sign = { income: '+', expense: '−', transfer: '' };
 const accName = (state, id) => esc(D.get(state, id)?.name ?? 'удалённый счёт');
-const missingNote = (missing) => (missing.length ? `<button class="alert warn" data-act="settings"><b>Нет курса ${missing.join(', ')}</b><span>Эти суммы не вошли в итоги. Укажи курс в настройках.</span></button>` : '');
+const missingNote = (missing) => (missing.length ? `<button class="alert warn" data-act="settings"><b>Нет курса ${esc(missing.join(', '))}</b><span>Эти суммы не вошли в итоги. Укажи курс в настройках.</span></button>` : '');
 /** Удалённый счёт убирает платежи из прогноза, об этом нельзя молчать. */
 const orphanNote = (state, today) => {
   const rs = D.orphanRules(state, today);

@@ -1,6 +1,6 @@
 # Прилив: контекст проекта
 
-Личное веб-приложение (PWA) для учёта денег на счетах в разных странах и прогноза на 2–6 месяцев. Один пользователь, основной клиент — iPhone. Версия 1.0.1.
+Личное веб-приложение (PWA) для учёта денег на счетах в разных странах и прогноза на 2–6 месяцев. Один пользователь, основной клиент — iPhone. Версия 1.1.0.
 
 ## Зачем оно
 
@@ -35,6 +35,7 @@ npx playwright install chromium   # один раз
 npm run test:e2e    # сценарий в мобильном Chromium, GitHub и курсы имитируются
 npm start           # http://localhost:8080
 npm run demo        # dist/priliv-demo.html с вымышленными данными
+npm run fields      # docs/fields.md из js/schema.js
 ```
 
 `CHROME_PATH=/путь/к/chrome` запускает e2e в уже установленном Chrome.
@@ -56,13 +57,15 @@ npm run demo        # dist/priliv-demo.html с вымышленными данн
 | Файл | Ответственность |
 |---|---|
 | `js/domain.js` | Все расчёты: даты, остатки, план, прогноз, слияние, разбор чисел, CSV. Без DOM и сети |
+| `js/schema.js` | Описание всех записей и полей, проверка записи `problems()`, `carry()`. Без данных, DOM и сети |
 | `js/crypto.js` | PBKDF2-SHA256 (600 000) → AES-256-GCM, gzip перед шифрованием |
 | `js/store.js` | IndexedDB, база `priliv`, таблица `kv` |
 | `js/sync.js` | GitHub Contents API: забрать, слить, записать, повторить при конфликте |
-| `js/rates.js` | Курсы: open.er-api.com (EUR, RUB, ARS) и dolarapi.com (песо) |
+| `js/rates.js` | Курсы: open.er-api.com (валюты из списка пользователя) и dolarapi.com (песо) |
 | `js/format.js` | Форматирование чисел и дат, `esc()` |
 | `js/views.js` | HTML четырёх экранов: Обзор, Прогноз, План, Операции |
 | `js/forms.js` | Нижний лист и формы операции, счёта, правила плана |
+| `js/papers.js` | Листы документов и условий счёта |
 | `js/chart.js` | SVG-график остатка |
 | `js/app.js` | Состояние, вход, настройки, события, планирование синхронизации |
 | `js/demo.js` | Вымышленные данные |
@@ -70,7 +73,7 @@ npm run demo        # dist/priliv-demo.html с вымышленными данн
 | `tests/repo.test.js` | Правила репозитория: список файлов в `sw.js`, CSP, зависимости, `var` |
 | `.github/workflows/` | `ci.yml` — проверки PR, `pages.yml` — публикация из `main` |
 
-Зависимости идут в одну сторону: `app → views, forms → domain, format`. `domain.js` ничего не импортирует.
+Зависимости идут в одну сторону: `app → views, forms → domain, format`. `forms` и `app` берут описание полей из `schema`. `domain.js` и `schema.js` ничего не импортируют.
 
 ## Модель данных
 
@@ -81,8 +84,15 @@ npm run demo        # dist/priliv-demo.html с вымышленными данн
 - **rule** (план): `kind, name, amount, currency, accountId, freq, interval, start`. Необязательные: `end, paused, skips[], from, category, delay` (доход), `toAccountId, loss` (перевод), `index { pct, every, next }`.
   - `freq`: `once | week | month | budget`. `budget` — трата, размазанная по дням месяца.
   - Валюта правила может отличаться от валюты счёта.
-- **settings** (`id: 'settings'`): `base, categories`.
+- **settings** (`id: 'settings'`): `base, categories, currencies, routes`. Списков нет — действуют начальные из `js/domain.js`. Читать через `D.currencies()`, `D.categories()`, `D.routes()`.
 - **rates** (`id: 'rates'`): `values { ARS: { v, manual } }, arsSource, date`. Курс — единиц валюты за 1 USD.
+
+Полный список полей — `docs/fields.md`. Он собран из `js/schema.js`: новое поле сначала описать там, затем `npm run fields`.
+
+- **status, service, route, quote, law, filing** и новые поля счёта и операции (`serviceId`, `access`, `fee`, `origin` и другие) описаны, но экранов для них ещё нет и в расчётах они не участвуют.
+- **doc, term**: документ и условие из него (комиссия, лимит, срок). Вносятся вручную на листе счёта, удаляются вместе со счётом (`D.removeAccount()`). В расчётах пока не участвуют. `confirmed` ставится, когда владелец сохранил условие в форме. Сам файл не хранится.
+- Форма не должна терять поля, которых в ней нет: запись собирать через `carry()`.
+- Приложение не хранит личных данных в коде: страны, сервисы, тарифы и правила вносит пользователь.
 
 Даты — строки `YYYY-MM-DD`, арифметика в UTC, «сегодня» берётся по местному времени.
 

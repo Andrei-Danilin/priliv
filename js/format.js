@@ -11,7 +11,7 @@ const clean = (s) => s.replace('-', '−');
 export const num = (v) => clean(f2.format(Math.abs(v) < 0.005 ? 0 : v));
 export const round = (v) => clean(f0.format(Math.abs(v) < 0.5 ? 0 : v));
 export const short = (v) => clean(compact.format(v));
-export const pct = (v) => `${clean(nf(1).format(v))}%`;
+export const pct = (v, digits = 1) => `${clean(nf(digits).format(v))}%`;
 export const money = (v, cur) => `<span class="num">${num(v)}</span> <span class="cur">${esc(cur)}</span>`;
 export const about = (v, cur) => `<span class="num">${round(v)}</span> <span class="cur">${esc(cur)}</span>`;
 /** Для подстановки в поле ввода. */
@@ -24,6 +24,8 @@ const mon = df({ month: 'long' });
 const monS = df({ month: 'short' });
 const wd = df({ weekday: 'short' });
 export const day = (s) => dm.format(utc(s)).replace('.', '');
+/** С годом: для документов и сроков, которые бывают давними. */
+export const dayYear = (s) => `${day(s)} ${s.slice(0, 4)}`;
 export const monthName = (m) => { const s = mon.format(utc(`${m}-01`)); return s[0].toUpperCase() + s.slice(1); };
 export const monthShort = (m) => monS.format(utc(`${m}-01`)).replace('.', '').slice(0, 3);
 export const dayHuman = (s) => {
