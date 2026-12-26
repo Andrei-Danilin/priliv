@@ -11,6 +11,12 @@ const bad = (item, opts) => problems(item, opts).map((p) => p.field);
 const route = { type: 'route', name: 'SWIFT', fromCurrency: 'USD', toCurrency: 'ARS', feePct: 0 };
 const limit = { type: 'law', kind: 'limit', name: 'Лимит', amount: 100, currency: 'USD', period: 'month' };
 
+test('доход входит в несколько деклараций, у комиссии перевода есть свой счёт', () => {
+  const income = { type: 'tx', kind: 'income', date: '2026-12-01', accountId: 'a', amount: 1 };
+  assert.deepEqual(bad({ ...income, declarationIds: ['d1', 'd2'] }), []); assert.deepEqual(bad({ ...income, declarationIds: 'd1' }), ['declarationIds']);
+  const move = { ...income, kind: 'transfer', toAccountId: 'b', toAmount: 1, fee: 0.01, feeCurrency: 'SOL', feeAccountId: 's' };
+  assert.deepEqual(bad(move), []); assert.deepEqual(bad({ ...income, feeAccountId: 's' }), ['feeAccountId']);
+});
 test('записи примера соответствуют описанию полей', () => {
   for (const i of Object.values(demoState('2026-12-26').items)) assert.deepEqual(problems(i), [], i.id);
 });
@@ -46,7 +52,7 @@ test('удалённая запись и незнакомое поле — не 
   assert.deepEqual(bad({ ...route, future: 1 }), []);
 });
 test('ссылки ведут на известные виды записей', () => {
-  for (const d of Object.values(TYPES)) for (const f of Object.values(d.fields)) if (f.t === 'ref') assert.ok(TYPES[f.to], f.label);
+  for (const d of Object.values(TYPES)) for (const f of Object.values(d.fields)) if (f.t === 'ref' || f.of === 'ref') assert.ok(TYPES[f.to], f.label);
 });
 test('правка сохраняет поля вне формы, но не поля другого вида операции', () => {
   const tx = { id: 't', type: 'tx', kind: 'transfer', amount: 5, fee: 2, routeId: 'r', future: 'x' };

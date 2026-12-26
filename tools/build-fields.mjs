@@ -6,6 +6,7 @@ const KIND = { text: 'текст', num: 'число', date: 'дата `ГГГГ-
 const value = (f) => {
   if (f.t === 'enum') return Object.entries(f.options).map(([k, v]) => `\`${k}\` — ${v}`).join('; ');
   if (f.t === 'ref') return `\`id\` записи \`${f.to}\``;
+  if (f.t === 'list' && f.of === 'ref') return `список \`id\` записей \`${f.to}\``;
   if (f.t === 'list') return `список: ${KIND[f.of]}`;
   return KIND[f.t];
 };
