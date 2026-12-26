@@ -3,6 +3,7 @@ import * as D from './domain.js';
 import { TYPES, problems, carry } from './schema.js';
 import { esc, num, pct, dayYear, plural } from './format.js';
 import { importSheet } from './import.js';
+import { readerSheet } from './reader.js';
 import { sheet, input, select, seg, showIf, uid } from './forms.js';
 
 const opts = (type, field) => Object.entries(TYPES[type].fields[field].options);
@@ -41,13 +42,15 @@ export const papersSheet = (app, accountId) => {
         <button type="button" class="btn ghost" data-new="term">Добавить условие</button></section>
       <section><h3>Документы</h3>${docs.length ? `<ul class="rows">${docs.map(docRow).join('')}</ul>` : '<p class="note">Запиши, какой документ есть и где он лежит. Сам файл в приложении не хранится.</p>'}
         <button type="button" class="btn ghost" data-new="doc">Добавить документ</button>
-        <button type="button" class="btn ghost" data-new="csv">Загрузить выписку CSV</button></section>`,
+        <button type="button" class="btn ghost" data-new="csv">Загрузить выписку CSV</button>
+        ${app.demo ? '' : '<button type="button" class="btn ghost" data-new="read">Прочитать PDF или фото</button>'}</section>`,
   });
   s.form.addEventListener('click', (e) => {
     const b = e.target.closest('[data-term],[data-doc],[data-new]');
     if (!b) return;
     const { term, doc, new: add } = b.dataset;
     if (add === 'csv') importSheet(app, accountId, () => papersSheet(app, accountId));
+    else if (add === 'read') readerSheet(app, accountId, () => papersSheet(app, accountId));
     else if (term || add === 'term') termForm(app, accountId, D.get(app.state, term), docs);
     else docForm(app, accountId, D.get(app.state, doc));
   });

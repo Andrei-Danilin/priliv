@@ -76,7 +76,7 @@ export const agentSheet = (app) => {
 };
 
 /** Список правок с отметками. Принимаются только отмеченные. */
-export const reviewSheet = (app, file) => {
+export const reviewSheet = (app, file, done = () => agentSheet(app)) => {
   const rows = prepare(app.state, file);
   const made = new Map(rows.filter((r) => r.after && r.id).map((r) => [r.id, r.after]));
   const find = (id) => made.get(id) ?? D.get(app.state, id);
@@ -96,7 +96,7 @@ export const reviewSheet = (app, file) => {
       // Принимаем ровно то, что показано: если запись успела измениться, правка не пройдёт
       const changes = take.map((i) => ({ ...file.changes[i], ...(rows[i].before && { base: rows[i].before.updatedAt }) }));
       app.commit((s) => applyChanges(s, { ...file, changes }, { today: app.today, uid }), `${plural(take.length, 'Принята', 'Приняты', 'Принято')} ${count(take.length)}`);
-      agentSheet(app);
+      done();
       return false;
     },
   });

@@ -11,6 +11,7 @@ await once(srv, 'listening');
 const U = `http://localhost:${srv.address().port}/`;
 const browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {});
 const gh = { file: null, sha: 0 };
+const gemini = { answer: null, asked: [] };
 const errors = [];
 // Суммы и даты сценария посчитаны для этого дня. Часы страницы идут от него, иначе тест сломается в следующем месяце.
 const START = Date.parse('2026-12-26T15:00:00Z');
@@ -28,10 +29,17 @@ const mk = async (o = {}) => {
     if (q.method() === 'PUT') { const b = q.postDataJSON(); if (gh.file && b.sha !== String(gh.sha)) return j(r, 409); gh.file = b.content; gh.sha++; return j(r, 200); }
     return gh.file ? j(r, 200, { sha: String(gh.sha), content: gh.file }) : j(r, 404);
   });
+  await c.route('https://generativelanguage.googleapis.com/**', async (r) => {
+    const q = r.request();
+    if (q.method() === 'OPTIONS') return j(r, 204);
+    if (q.headers()['x-goog-api-key'] !== 'g-key') return j(r, 400, [{ error: { details: [{ reason: 'API_KEY_INVALID' }] } }]);
+    gemini.asked.push(q.postDataJSON());
+    return j(r, 200, { status: 'completed', steps: [{ type: 'model_output', content: [{ type: 'text', text: JSON.stringify(gemini.answer) }] }] });
+  });
   await c.clock.install({ time: START + performance.now() });
   const p = await c.newPage();
   p.on('pageerror', (e) => errors.push(e.message));
-  p.on('console', (m) => { if (m.type() === 'error' && !/404|401/.test(m.text())) errors.push(m.text()); });
+  p.on('console', (m) => { if (m.type() === 'error' && !/404|401|status of 400/.test(m.text())) errors.push(m.text()); });
   return p;
 };
 const shot = async (p, n, full = false) => { await p.waitForTimeout(300); return p.screenshot({ path: path.join(out, `${n}.png`), fullPage: full }); };
@@ -191,6 +199,28 @@ const CASES = {
       const [file] = await Promise.all([p.waitForEvent('download'), p.click('#sheet [data-give=file]')]); const given = JSON.parse(fs.readFileSync(await file.path(), 'utf8')); assert.equal(file.suggestedFilename(), 'priliv-agent-2026-12-26.json'); assert.equal(given.items.find((i) => i.id === tx).amount, 6.125); assert.ok(!given.items.some((i) => i.type === 'log')); await p.click('#sheet [data-log]'); assert.match(await p.locator('#sheet .rows').innerText(), /Изменено: Операция «Кофе»/); await shot(p, `32-undo-${k}`);
       await p.click('#sheet [data-undo]'); await p.click('#sheet [data-undo]'); await p.locator('#sheet [data-log]').waitFor(); assert.match(await p.locator('#sheet [data-log]').innerText(), /отменено/); await p.click('#sheet [data-log]'); assert.equal(await p.locator('#sheet [data-undo]').count(), 0); await p.click('[data-close]');
       assert.match(await bal(), /995,5/);
+    }
+  },
+  'Gemini: ключ, тарифы из PDF, выписка с фото': async () => {
+    for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
+      const p = await fresh(o); await acc(p, 'Один', '1000'); gemini.asked = [];
+      const papers = async () => { await p.locator('main [data-act=account]', { hasText: 'Один' }).click(); await p.click('#sheet [data-papers]'); };
+      const title = (t) => p.locator('#sheet h2', { hasText: t }).waitFor();
+      const err = async (re) => { await p.locator('#sheet .err:not([hidden])').waitFor(); assert.match(await p.locator('#sheet .err').innerText(), re); };
+      const read = async (name, mimeType, kind) => { await p.click('#sheet [data-new=read]'); await title('PDF или фото'); if (kind) await p.locator('#sheet .seg span', { hasText: kind }).click(); await p.setInputFiles('#sheet [name=file]', { name, mimeType, buffer: Buffer.from('файл') }); };
+      const go = () => p.click('#sheet [type=submit]');
+      // без ключа сначала просим ключ; неверный ключ виден сразу при чтении
+      await papers(); await p.click('#sheet [data-new=read]'); await title('Gemini'); await shot(p, `33-gemini-${k}`); await p.fill('#sheet [name=key]', 'bad'); await go(); await title('PDF или фото');
+      await p.setInputFiles('#sheet [name=file]', { name: 'a.pdf', mimeType: 'application/pdf', buffer: Buffer.from('файл') }); await shot(p, `34-read-${k}`); await go(); await err(/не принял ключ/); await p.click('[data-close]');
+      await p.click('[data-act=settings]'); await p.click('#sheet [data-x=gemini]'); await p.fill('#sheet [name=key]', 'g-key'); await save(p); await p.reload(); await p.locator('.now').waitFor();
+      gemini.answer = { name: 'Тарифы <b>', date: '2026-11-01', terms: [{ kind: 'transfer', value: 1.125, unit: 'pct', min: 10, max: null, currency: 'USD', text: 'SWIFT', page: 3, quote: '1,125 %' }, { kind: 'upkeep', value: 5, unit: 'sum', min: null, max: null, currency: null, text: null, page: 1, quote: '5 в месяц' }] };
+      await papers(); await read('a.pdf', 'application/pdf'); await go(); await title('Проверь правки'); assert.match(await p.locator('[data-sum]').innerText(), /Отмечено 2 из 3/); assert.match(await S(p).innerText(), /Валюта: не заполнено/); await shot(p, `35-terms-${k}`);
+      await go(); await p.locator('#sheet [data-term]').waitFor(); assert.match(await p.locator('#sheet [data-term]').innerText(), /1,125%, не меньше 10 USD/); assert.match(await p.locator('#sheet [data-term]').innerText(), /не проверено/); assert.match(await p.locator('#sheet [data-doc]').innerText(), /Тарифы <b>/);
+      gemini.answer = { opening: 1000, closing: 1100, rows: [{ date: '2026-12-10', text: 'Tienda', amount: -1500, currency: 'USD' }, { date: '2026-12-11', text: 'Cliente', amount: 1500.5, currency: 'USD' }] };
+      await read('a.jpg', 'image/jpeg', 'Выписка'); await go(); await title('Проверь строки'); assert.match(await S(p).innerText(), /не сходятся с остатками выписки на 99,5/); assert.match(await p.locator('#sheet [data-list]').innerText(), /−1\s500 USD[\s\S]*\+1\s500,5 USD/); await shot(p, `36-photo-${k}`);
+      await go(); await p.locator('#sheet [data-doc]').nth(1).waitFor(); await p.click('[data-close]');
+      const [pdf, jpg] = gemini.asked; assert.equal(gemini.asked.length, 2); assert.equal(pdf.input[0].type, 'document'); assert.equal(jpg.input[0].type, 'image'); assert.ok(!JSON.stringify(gemini.asked).includes('Один')); // кроме файла ничего не уходит
+      const leak = await p.evaluate(() => new Promise((ok) => { const r = indexedDB.open('priliv'); r.onsuccess = () => { const q = r.result.transaction('kv').objectStore('kv').get('ai'); q.onsuccess = () => { r.result.close(); ok(JSON.stringify(q.result)); }; }; })); assert.ok(leak && !leak.includes('g-key'));
     }
   },
   'правка перевода с удалённым счётом не меняет остаток': async () => {
