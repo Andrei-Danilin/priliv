@@ -263,10 +263,12 @@ export const amountAt = (rule, date) => {
 /**
  * Смена расписания действует с сегодняшнего дня (rule.from): иначе прошлые даты нового
  * расписания не совпали бы с уже подтверждёнными и вернулись как «опоздавшие».
+ * Снятие с паузы — тоже: платежи, пропущенные за время паузы, не возвращаются.
  */
 export const reschedule = (prev, next, today) => {
   const same = prev && prev.start === next.start && prev.freq === next.freq && (prev.interval || 1) === (next.interval || 1);
-  if (prev && !same && next.freq !== 'budget' && next.start < today) return { ...next, from: today };
+  const resumed = !!prev?.paused && !next.paused;
+  if (prev && (!same || resumed) && next.freq !== 'budget' && next.start < today) return { ...next, from: today };
   return same && prev.from ? { ...next, from: prev.from } : next;
 };
 
@@ -310,12 +312,16 @@ export const budgetMonth = (state, rule, month, today) => {
   const planned = amountAt(rule, from) * ((diffDays(from, to) + 1) / (diffDays(first, last) + 1));
   const rates = ratesOf(state);
   let spent = 0;
+  const missing = new Set(); // траты без курса: остаток бюджета завышен, об этом нельзя молчать
   for (const tx of list(state, 'tx')) {
     if (tx.kind !== 'expense' || tx.ruleId || tx.category !== rule.category || tx.date < from || tx.date > to || tx.date > today) continue;
     const acc = state.items[tx.accountId];
-    if (acc) spent += convert(tx.amount, acc.currency, rule.currency, rates) ?? 0;
+    if (!acc) continue;
+    const v = convert(tx.amount, acc.currency, rule.currency, rates);
+    if (v === null) missing.add(rates[acc.currency] ? rule.currency : acc.currency);
+    spent += v ?? 0;
   }
-  return { planned, spent, left: Math.max(0, planned - spent), from, to };
+  return { planned, spent, left: Math.max(0, planned - spent), from, to, missing: [...missing] };
 };
 
 /** Средняя нагрузка правила в месяц, в валюте правила. */
@@ -389,6 +395,7 @@ export const forecast = (state, today, months) => {
     for (let m = 0; m <= months; m++) {
       const month = monthOf(addMonths(`${monthOf(today)}-01`, m));
       const b = budgetMonth(state, rule, month, today);
+      for (const c of b?.missing ?? []) missing.add(c);
       if (!b || b.left <= 0 || b.to < today) continue;
       const from = maxDate(b.from, today);
       const days = diffDays(from, b.to) + 1;

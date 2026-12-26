@@ -299,3 +299,21 @@ test('риски: причины по каждому счёту и сервис�
   const small = { ...ars, opening: 0 };
   assert.deepEqual(of({ ...linked, opening: 0 }, small, bank(), lim, sent(79)), []); assert.deepEqual(of({ ...linked, opening: 0 }, small, bank(), lim, sent(80)), ['near']); assert.deepEqual(of({ ...linked, opening: 0 }, small, bank(), lim, sent(101)), ['over']);
 });
+test('снятие с паузы не возвращает пропущенные платежи как опоздавшие', () => {
+  const r = rule({ id: 'p', kind: 'expense', name: 'Кружок', accountId: 'u', amount: 100, start: '2026-09-10', paused: true });
+  const { paused, ...on } = r;
+  const back = D.reschedule(r, on, '2026-12-26');
+  assert.equal(back.from, '2026-12-26');
+  assert.deepEqual(D.pending(build(usd, back), '2026-12-26', '2027-02-28').map((p) => p.date), ['2027-01-10', '2027-02-10']);
+  // Пауза и правка без смены расписания прошлое не трогают
+  assert.equal(D.reschedule(on, r, '2026-12-26').from, undefined);
+  assert.equal(D.reschedule(r, { ...r, amount: 200 }, '2026-12-26').from, undefined);
+});
+test('бюджет: трата в валюте без курса не считается нулём молча', () => {
+  const b = rule({ id: 'b', kind: 'expense', name: 'Еда', accountId: 'u', amount: 310, freq: 'budget', start: '2026-12-01', category: 'Еда' });
+  const gbp = { id: 'g', type: 'account', name: 'Фунты', currency: 'GBP', opening: 500 };
+  const s = build(usd, gbp, b, { id: 't', type: 'tx', kind: 'expense', date: '2026-12-20', accountId: 'g', amount: 50, category: 'Еда' });
+  assert.deepEqual(D.budgetMonth(s, b, '2026-12', '2026-12-26').missing, ['GBP']);
+  assert.ok(D.forecast(s, '2026-12-26', 1).missing.includes('GBP'));
+  assert.deepEqual(D.budgetMonth(build(usd, b), b, '2026-12', '2026-12-26').missing, []);
+});
