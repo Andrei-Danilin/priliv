@@ -153,6 +153,26 @@ const CASES = {
     await p.click('[data-close]'); await p.waitForTimeout(400); await p.reload(); await p.locator('.now').waitFor(); await papers(); assert.equal(await row.count(), 1); await p.click('[data-close]');
     assert.match(await delAcc(p, 'Один'), /Удалятся условия и документы: 1/);
   },
+  'повтор прямо из новой операции': async () => {
+    for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
+      const p = await fresh(o); await acc(p, 'Один', '5000'); await acc(p, 'Два', '0');
+      await p.click('[data-act=add]'); await p.fill('#sheet [name=amount]', '900'); await pick(p, 'accountId', 'Один'); await pick(p, 'category', 'Аренда');
+      await p.fill('#sheet [name=note]', 'Аренда <b>'); await p.selectOption('#sheet [name=repeat]', 'month1');
+      assert.match(await p.locator('#sheet [data-next]').innerText(), /Следующий раз 26 янв 2027/);
+      await p.locator('#sheet [data-next]').scrollIntoViewIfNeeded(); await shot(p, `30-repeat-${k}`);
+      await p.setViewportSize({ width: 320, height: 700 }); assert.ok(await p.evaluate(() => document.querySelector('#sheet .body').scrollWidth <= document.querySelector('#sheet .body').clientWidth)); await p.setViewportSize({ width: 390, height: 844 });
+      // у перевода повтора нет, даже если он был выбран до смены вида
+      await p.locator('#sheet .seg span', { hasText: 'Перевод' }).click(); assert.equal(await p.locator('#sheet [name=repeat]').isVisible(), false);
+      await p.locator('#sheet .seg span', { hasText: 'Расход' }).click(); await save(p);
+      assert.match(await main(p), /4\s100/); assert.equal(await p.locator('.tick-btn').count(), 0);
+      await p.click('nav [data-go=plan]'); assert.match(await main(p), /Аренда <b>/); await shot(p, `31-repeat-plan-${k}`, true);
+      // записанную операцию повторить второй раз нельзя
+      await p.click('nav [data-go=ops]'); assert.equal(await p.locator('main [data-act=tx]').count(), 1); await p.click('main [data-act=tx]'); assert.equal(await p.locator('#sheet [name=repeat]').count(), 0); await p.click('[data-close]');
+      // без повтора план не меняется
+      await p.click('[data-act=add]'); await p.locator('#sheet .seg span', { hasText: 'Доход' }).click(); assert.equal(await p.locator('#sheet [name=repeat]').isVisible(), true); await p.fill('#sheet [name=amount]', '10'); await save(p);
+      await p.click('nav [data-go=plan]'); assert.equal(await p.locator('main [data-act=rule][data-id]').count(), 1);
+    }
+  },
   'выписка CSV: загрузка, повтор, отмена': async () => {
     for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
       const p = await fresh(o); await acc(p, 'Один', '1000');
