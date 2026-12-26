@@ -8,7 +8,7 @@ const value = (f) => {
   if (f.t === 'ref') return `\`id\` записи \`${f.to}\``;
   if (f.t === 'list' && f.of === 'ref') return `список \`id\` записей \`${f.to}\``;
   if (f.t === 'list') return `список: ${KIND[f.of]}`;
-  return KIND[f.t];
+  return f.int ? 'целое число' : KIND[f.t];
 };
 const must = (f) => (typeof f.req === 'function' ? 'при условии' : f.req ? 'да' : f.agent ? 'для агента' : '');
 const note = (f) => [f.hint, f.def !== undefined && `Сначала: \`${f.def}\``, f.owner && 'Агент не меняет', f.private && 'Агенту только с разрешения'].filter(Boolean).join('. ');

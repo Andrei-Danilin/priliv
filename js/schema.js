@@ -4,6 +4,7 @@
 // Поле: { t — вид значения, label, hint, req, kinds, def, agent, private }
 //   req      true или функция от записи
 //   kinds    поле есть только у записей этих видов (item.kind)
+//   int      только целое число
 //   def      начальное значение, если поле пустое
 //   agent    агент обязан заполнить, человек может оставить пустым
 //   owner    ставит только приложение или владелец, правки агента это поле не меняют
@@ -95,7 +96,12 @@ export const TYPES = {
       system: pick('Система', { crs: 'CRS', fatca: 'FATCA', carf: 'CARF', other: 'Другая' }, { kinds: ['exchange'], req: true }),
       state: pick('Состояние', { active: 'Передаётся', absent: 'Нет в списке', paused: 'Приостановлено', unclear: 'Неясно' }, { kinds: ['exchange'], req: true }),
       scope: pick('Чего касается', { income: 'Доходы', accounts: 'Счета', all: 'Всё' }, { kinds: ['declaration'], req: true }),
-      due: list('due', 'Срок подачи за каждый год', { kinds: ['declaration'], req: true, hint: 'Записи { year, date }: отчётный год и крайняя дата' }),
+      due: list('due', 'Срок подачи за каждый год', { kinds: ['declaration'], req: (i) => !i.every, hint: 'Записи { year, date }: отчётный год и крайняя дата. Для подачи раз в месяц или квартал не нужен' }),
+      every: pick('Подаётся чаще раза в год', { month: 'Каждый месяц', quarter: 'Каждый квартал' }, { kinds: ['declaration'], hint: 'Пусто — раз в год, по списку due' }),
+      start: date('Первый срок подачи', { kinds: ['declaration'], req: (i) => !!i.every, hint: 'Остальные сроки считаются от него' }),
+      lag: num('На сколько периодов отчёт раньше срока', { kinds: ['declaration'], int: true, max: 12, def: 1, hint: '1 — в декабре за ноябрь, 0 — в декабре за декабрь. Квартальный период считается в кварталах' }),
+      pay: bool('После подачи нужно платить налог', { kinds: ['declaration'], hint: 'Приложение напомнит и о платеже' }),
+      payAfter: num('Платёж позже подачи, дней', { kinds: ['declaration'], int: true, max: 366, def: 0 }),
       serviceId: ref('service', 'Сервис', { kinds: ['limit'] }), routeId: ref('route', 'Способ перевода', { kinds: ['limit'] }),
       amount: num('Сумма', { kinds: ['limit'], req: true, above: 0 }), currency: currency('Валюта', { kinds: ['limit', 'declaration'], req: (i) => i.kind === 'limit', hint: 'У декларации — в какой валюте её подают' }),
       period: pick('Период', { day: 'День', month: 'Месяц', year: 'Год' }, { kinds: ['limit'], req: true }),
@@ -108,7 +114,19 @@ export const TYPES = {
     label: 'Подача декларации', private: true,
     fields: {
       lawId: ref('law', 'Декларация', { req: true }), year: num('За какой год', { req: true, min: 1900, max: 9999 }),
-      date: date('Дата подачи', { req: true }),
+      month: num('Первый месяц периода', { int: true, min: 1, max: 12, hint: 'Только у декларации раз в месяц или квартал' }),
+      date: date('Дата подачи', { req: true }), due: date('Какой был срок', { hint: 'Остаётся в истории, если расписание потом изменится' }),
+      noTax: bool('Платить нечего'),
+    },
+  },
+  reminder: {
+    label: 'Напоминание', private: true,
+    fields: {
+      name: NAME, start: date('Дата', { req: true, hint: 'У повторяющегося — первая' }),
+      freq: pick('Как часто', { once: 'Один раз', week: 'По неделям', month: 'По месяцам' }, { req: true }),
+      interval: num('Раз в сколько недель или месяцев', { int: true, min: 1, def: 1 }),
+      before: num('Предупредить за, дней', { int: true, max: 366, def: 7 }), note: text('Заметка'),
+      doneTo: date('Сделано по', { owner: true, hint: 'Все даты до этой включительно отмечены' }),
     },
   },
   tx: {
@@ -242,7 +260,7 @@ export const webUrl = (s) => {
 const OK = {
   url: (v) => typeof v === 'string' && !!v && webUrl(v) === v,
   text: (v) => typeof v === 'string',
-  num: (v, f) => isNum(v) && v >= (f.min ?? -Infinity) && v <= (f.max ?? Infinity) && !(v <= f.above),
+  num: (v, f) => isNum(v) && v >= (f.min ?? -Infinity) && v <= (f.max ?? Infinity) && !(v <= f.above) && (!f.int || Number.isInteger(v)),
   date: isDate,
   bool: (v) => typeof v === 'boolean',
   country: (v) => typeof v === 'string' && /^[A-Z]{2}$/.test(v),

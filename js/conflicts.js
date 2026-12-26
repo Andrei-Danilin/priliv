@@ -62,7 +62,7 @@ const RULES = {
       limit: () => eq(a, b, 'serviceId', 'routeId', 'currency', 'period') && alike(a.name, b.name, o.strict),
       note: () => alike(a.name, b.name, o.strict),
     }[a.kind]?.(),
-    facts: ['state', 'amount', 'text'], text: 'name',
+    facts: ['state', 'amount', 'text', 'every', 'start', 'lag', 'pay', 'payAfter'], text: 'name',
   },
   note: {
     // Записи без общего места сравниваем по заголовку: владелец мог не указать сервис
@@ -70,14 +70,15 @@ const RULES = {
     facts: ['text'], text: 'name',
   },
   status: { near: (a, b) => eq(a, b, 'kind', 'country') && overlap(a, b), facts: ['from', 'to'] },
-  filing: { near: (a, b) => eq(a, b, 'lawId', 'year'), facts: ['date'] },
+  filing: { near: (a, b) => eq(a, b, 'lawId', 'year', 'month'), facts: ['date'] },
 };
 
+const defOf = (type, k) => TYPES[type].fields[k].def ?? null;
 /** null — записи о разном; иначе { fields: чем расходятся, exact: повтор слово в слово }. */
 const compare = (a, b, o) => {
   const rule = RULES[a.type];
   if (!rule || a.type !== b.type || !rule.near(a, b, o)) return null;
-  const fields = rule.facts.filter((k) => (typeof a[k] === 'string' && typeof b[k] === 'string' ? plain(a[k]) !== plain(b[k]) : !eq(a, b, k)));
+  const fields = rule.facts.filter((k) => (typeof a[k] === 'string' && typeof b[k] === 'string' ? plain(a[k]) !== plain(b[k]) : (a[k] ?? defOf(a.type, k)) !== (b[k] ?? defOf(b.type, k))));
   let fresh = false;
   if (a.due) {
     const old = years(b);

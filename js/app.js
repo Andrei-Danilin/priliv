@@ -6,8 +6,9 @@ import { isCurrency } from './schema.js';
 import { restorePlan } from './changes.js';
 import { fetchRates, complete, ARS_SOURCES } from './rates.js';
 import { esc, field, day } from './format.js';
-import { home, plan, forecastView, chartData, operations } from './views.js';
+import { home, plan, forecastView, remindersView, chartData, operations } from './views.js';
 import { incomesSheet, lawsSheet, filingSheet, moneySheet } from './incomes.js';
+import { reminderForm, doneReminder } from './reminders.js';
 import { watchSheet } from './visibility.js';
 import { drawChart } from './chart.js';
 import { sheet, input, select, check, txForm, accountForm, ruleForm, confirmDue, dueSheet } from './forms.js';
@@ -59,11 +60,14 @@ const app = {
 };
 
 // ---------- отрисовка ----------
-const VIEWS = { home, plan, ops: operations, forecast: forecastView };
+const VIEWS = { home, plan, ops: operations, forecast: forecastView, reminders: remindersView };
 const render = () => {
   app.today = D.localToday();
   main.innerHTML = VIEWS[app.tab](app);
-  document.querySelectorAll('nav [data-go]').forEach((b) => (b.dataset.go === app.tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
+  document.querySelectorAll('nav [data-go], .top [data-go]').forEach((b) => (b.dataset.go === app.tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
+  const due = D.urgent(D.reminders(app.state, app.today)).length;
+  $('.bell b').textContent = due > 99 ? '99+' : due; $('.bell b').hidden = !due;
+  $('.bell').setAttribute('aria-label', due ? `Напоминания, срочных: ${due}` : 'Напоминания');
   updateChrome();
   const c = $('#chart');
   if (c) drawChart(c, chartData(app));
@@ -435,7 +439,12 @@ const ACTIONS = {
   subscription: () => ruleForm(app, { preset: { category: D.SUBSCRIPTIONS } }),
   watch: () => watchSheet(app),
   incomes: () => incomesSheet(app),
-  filing: (d) => filingSheet(app, d.id, +d.year),
+  filing: (d) => filingSheet(app, { id: d.id, year: +d.year, month: +d.month || undefined }),
+  remind: (d) => reminderForm(app, d.id),
+  reminded: (d) => doneReminder(app, d.id),
+  laws: () => lawsSheet(app),
+  calendar: () => moduleSheet(app, 'calendar'),
+  dueFilter: (d) => { app.dueFilter = d.k; render(); },
   rule: (d) => ruleForm(app, { rule: D.get(app.state, d.id), kind: d.kind }),
   confirm: (d) => confirmDue(app, D.get(app.state, d.id), d.date),
   due: (d) => dueSheet(app, D.get(app.state, d.id), d.date),

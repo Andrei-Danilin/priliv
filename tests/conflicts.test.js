@@ -51,6 +51,8 @@ test('тарифы, правила и сервисы', () => {
   const law = (due) => ({ type: 'law', set: { kind: 'declaration', name: 'Декларация годовая', country: 'ZZ', scope: 'income', due, source: 'закон', checkedOn: T } });
   assert.deepEqual(rivals(law([{ year: 2025, date: '2026-05-31' }]))[0].fields, ['due']);
   const [add] = rivals(law([{ year: 2026, date: '2027-04-30' }])); assert.deepEqual([add.fields, add.exact], [[], false]);
+  const often = (o) => ({ type: 'law', set: { kind: 'declaration', name: 'Квартальный отчёт', country: 'ZZ', scope: 'all', every: 'quarter', start: '2027-01-20', source: 'закон', checkedOn: T, ...o } });
+  const q = apply(file(often()), [true]); assert.equal(look(q, file(often({ lag: 1 })))[1][0].rival.exact, true); assert.deepEqual(look(q, file(often({ start: '2027-01-25' })))[1][0].rival.fields, ['start']);
   // новый год дополняет прежние сроки, а не стирает их
   assert.deepEqual(D.get(apply(file(law([{ year: 2026, date: '2027-04-30' }])), ['new']), 'l').due.map((d) => d.year), [2025, 2026]);
   assert.deepEqual(rivals({ type: 'service', set: { name: '«Биржа альфа»', kind: 'broker', country: 'ZZ' } })[0].fields, ['kind']);
