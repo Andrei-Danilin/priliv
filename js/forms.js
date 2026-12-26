@@ -1,6 +1,6 @@
 import * as D from './domain.js';
 import { TYPES, carry } from './schema.js';
-import { esc, field, num, pct, about, day, plural } from './format.js';
+import { esc, field, num, pct, about, day, dayYear, plural } from './format.js';
 
 const dlg = () => document.getElementById('sheet');
 export const uid = () => crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
@@ -58,6 +58,23 @@ const TX_FORM = 'kind date accountId amount note category toAccountId toAmount r
 const RULE_FORM = 'kind name amount currency accountId toAccountId freq interval start end from paused category delay loss index'.split(' ');
 export const showIf = (form, sel, on) => form.querySelectorAll(sel).forEach((n) => { n.hidden = !on; });
 
+// ---------- повтор ----------
+const FREQ = [['month1', 'Каждый месяц'], ['budget', 'Понемногу весь месяц'], ['once', 'Один раз'], ['week1', 'Каждую неделю'], ['week2', 'Раз в 2 недели'], ['month2', 'Раз в 2 месяца'], ['month3', 'Раз в 3 месяца'], ['month6', 'Раз в полгода'], ['month12', 'Раз в год']];
+const schedule = (f) => { const m = /^(month|week)(\d+)$/.exec(f); return { freq: m ? m[1] : f, interval: m ? Number(m[2]) : 1 }; };
+const REPEAT = [['', 'Не повторять'], ...FREQ.filter(([f]) => /\d$/.test(f))];
+/**
+ * Запись плана по операции. Начинается с даты самой операции, поэтому та подтверждает первое событие (ruleId + ruleDate).
+ * Повторы, прошедшие до сегодня, в план не попадают: остаток на счёте их уже учитывает.
+ */
+export const repeatRule = (tx, freq, currency, today, id) => ({
+  id, type: 'rule', kind: tx.kind, name: tx.note || tx.category || 'Доход', amount: tx.amount, currency, accountId: tx.accountId, ...schedule(freq), start: tx.date,
+  ...(tx.category && { category: tx.category }), ...(tx.date < today && { from: today }),
+});
+export const nextRepeat = (rule, today) => {
+  const from = rule.start < today ? today : D.addDays(rule.start, 1);
+  return D.occurrences(rule, from, D.addMonths(from, 13))[0];
+};
+
 // ---------- операция ----------
 export const txForm = (app, { tx, kind = 'expense', preset } = {}) => {
   const { state } = app;
@@ -74,6 +91,7 @@ export const txForm = (app, { tx, kind = 'expense', preset } = {}) => {
   const cats = [...new Set([...D.categories(state), ...(t.category ? [t.category] : [])])].sort((a, b) => (freq[b] || 0) - (freq[a] || 0));
   const kinds = [['expense', 'Расход'], ['transfer', 'Перевод'], ['income', 'Доход']].filter(([k]) => k !== 'transfer' || t.kind === k || accounts.length > 1);
   const rates = D.ratesOf(state);
+  const canRepeat = !tx && !t.ruleId; // у события плана повтор уже есть
   const cur = (id) => D.get(state, id)?.currency ?? '';
   // Откуда списана отдельная комиссия: '' — счёт отправки, 'a:id' — другой счёт, 'c:SOL' — счёт неизвестен
   const feeFrom = t.feeAccountId ? `a:${t.feeAccountId}` : t.feeCurrency && t.feeCurrency !== cur(t.accountId) ? `c:${t.feeCurrency}` : '';
@@ -113,6 +131,7 @@ export const txForm = (app, { tx, kind = 'expense', preset } = {}) => {
           <p class="note">Если банк или сеть списали её сверх отправленной суммы.</p></details></div>
       <div data-e>${chips('Категория', 'category', cats.map((c) => [c, c]), t.category)}</div>
       ${input('Дата', 'date', t.date, 'type="date" required')}
+      ${canRepeat ? `<div data-r>${select('Повторять', 'repeat', REPEAT, '')}<p class="note" data-next></p></div>` : ''}
       ${input('Заметка', 'note', t.note, 'maxlength="120" autocomplete="off"')}`,
     onInput: (v, form) => {
       showIf(form, '[data-t]', v.kind === 'transfer');
@@ -122,6 +141,11 @@ export const txForm = (app, { tx, kind = 'expense', preset } = {}) => {
       form.querySelector('[name=amount]').closest('.big').querySelector('span').textContent = v.kind === 'transfer' ? 'Отправлено' : 'Сумма';
       const [c1, c2] = form.querySelectorAll('[data-cur]');
       c1.textContent = cur(v.accountId); c2.textContent = cur(v.toAccountId);
+      if (canRepeat) {
+        showIf(form, '[data-r]', v.kind !== 'transfer');
+        const next = v.repeat && v.date ? nextRepeat({ ...schedule(v.repeat), start: v.date }, app.today) : null;
+        form.querySelector('[data-next]').textContent = next ? `Следующий раз ${dayYear(next)}. Изменить или остановить можно в «Плане».` : '';
+      }
       if (v.kind !== 'transfer') return;
       const { sent, fair, got } = calc(v);
       form.querySelector('[name=toAmount]').placeholder = fair ? field(fair) : '0';
@@ -169,6 +193,12 @@ export const txForm = (app, { tx, kind = 'expense', preset } = {}) => {
         const loss = same ? tx.loss : v.toAmount.trim() && cur(v.accountId) && cur(v.toAccountId) ? D.transferLoss(amount, cur(v.accountId), next.toAmount, cur(v.toAccountId), rates, inSent) : null;
         if (loss != null) next.loss = loss;
       }
+      if (v.repeat && v.kind !== 'transfer') {
+        const rule = repeatRule(next, v.repeat, cur(v.accountId), app.today, uid());
+        Object.assign(next, { ruleId: rule.id, ruleDate: next.date });
+        app.commit((s) => D.put(D.put(s, rule), next), 'Записано, повтор добавлен в план');
+        return;
+      }
       app.commit((s) => D.put(s, next), 'Записано');
     },
     onDelete: tx && (() => app.commit((s) => D.remove(s, tx.id), 'Удалено')),
@@ -214,7 +244,6 @@ export const accountForm = (app, acc) => {
 };
 
 // ---------- правило плана ----------
-const FREQ = [['month1', 'Каждый месяц'], ['budget', 'Понемногу весь месяц'], ['once', 'Один раз'], ['week1', 'Каждую неделю'], ['week2', 'Раз в 2 недели'], ['month2', 'Раз в 2 месяца'], ['month3', 'Раз в 3 месяца'], ['month6', 'Раз в полгода'], ['month12', 'Раз в год']];
 export const ruleForm = (app, { rule, kind = 'expense', preset } = {}) => {
   const { state } = app;
   const accounts = D.list(state, 'account');
@@ -267,8 +296,7 @@ export const ruleForm = (app, { rule, kind = 'expense', preset } = {}) => {
       needAccount(v.accountId);
       if (r.kind === 'transfer') needAccount(v.toAccountId);
       const amount = positive(v.amount);
-      const m = /^(month|week)(\d+)$/.exec(v.freq);
-      const next = { ...carry(rule, RULE_FORM), id: rule?.id ?? uid(), type: 'rule', kind: r.kind, name, amount, currency: v.currency, accountId: v.accountId, freq: m ? m[1] : v.freq, interval: m ? Number(m[2]) : 1, start: v.start };
+      const next = { ...carry(rule, RULE_FORM), id: rule?.id ?? uid(), type: 'rule', kind: r.kind, name, amount, currency: v.currency, accountId: v.accountId, ...schedule(v.freq), start: v.start };
       if (r.kind === 'expense') next.category = v.category;
       const p = (s, what, max) => { if (!s?.trim()) return 0; const x = D.parseNum(s, { thousands: false }); if (!(x >= 0 && x <= max)) throw new Error(`${what}: число от 0 до ${max}`); return x; };
       if (r.kind === 'income') next.delay = Math.round(p(v.delay, 'Задержка', 60));
