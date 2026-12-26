@@ -3,7 +3,7 @@ import * as store from './store.js';
 import { deriveVault, seal, open } from './crypto.js';
 import { sync, pull, checkRepo } from './sync.js';
 import { isCurrency } from './schema.js';
-import { fetchRates, ARS_SOURCES } from './rates.js';
+import { fetchRates, complete, ARS_SOURCES } from './rates.js';
 import { esc, field, day } from './format.js';
 import { home, plan, forecastView, chartData, operations } from './views.js';
 import { incomesSheet, lawsSheet, filingSheet, moneySheet } from './incomes.js';
@@ -14,6 +14,7 @@ import { bankForm } from './banks.js';
 import { papersSheet } from './papers.js';
 import { servicesSheet, tariffsSheet, compareSheet } from './catalog.js';
 import { agentSheet } from './review.js';
+import { INBOX, settle, waiting } from './inbox.js';
 import { geminiForm } from './reader.js';
 import { demoState } from './demo.js';
 
@@ -25,13 +26,16 @@ const local = { // мелкие настройки интерфейса; без 
 };
 
 const app = {
-  state: D.emptyState(), vault: null, cfg: null, ai: null, demo: false, tab: 'home', today: D.localToday(),
+  state: D.emptyState(), vault: null, cfg: null, ai: null, inbox: D.emptyState(), demo: false, tab: 'home', today: D.localToday(),
   months: Number(local.get('months', 6)) || 6, focus: '', filter: '', limit: 100, sync: { status: 'off', text: '' }, unsaved: '',
   commit(fn, message) {
     app.state = fn(app.state);
     render(); persist(); scheduleSync();
     if (message) app.toast(message);
   },
+  offers: () => waiting(app.state, app.inbox),
+  /** Решение по предложению агента: отметка уходит на GitHub вместе с данными. */
+  settle(id, result) { app.inbox = settle(app.inbox, id, result); render(); scheduleSync(); },
   saveAi: async (ai) => { app.ai = ai; await saveOwn('ai', ai); },
   papers: (id) => papersSheet(app, id),
   bank: (o) => bankForm(app, o),
@@ -122,6 +126,11 @@ const runSync = async () => {
       if (changed) { persist(); updateRates(); } // с другого устройства могла прийти запись со старыми курсами
       setSync('ok');
       changed ? render() : updateChrome();
+      const before = app.offers().length;
+      // Те же токен и репозиторий, что у данных. Не вышло — попробуем при следующей синхронизации
+      const inbox = await sync(app.cfg, app.vault, app.inbox, INBOX).catch(() => app.inbox);
+      app.inbox = D.merge(app.inbox, inbox);
+      if (app.offers().length !== before) render();
     } catch (e) {
       setSync(e.code === 'OFFLINE' ? 'wait' : 'error', e.message);
       updateChrome();
@@ -152,17 +161,23 @@ const askRemotePassword = (env) => sheet({
 });
 
 // ---------- курсы ----------
+let ratesTried = 0; // неполный ответ не помечается сегодняшним, поэтому повторяем не чаще раза в 10 минут
 const updateRates = async (force = false) => {
-  const fresh = () => !force && D.get(app.state, 'rates')?.date === app.today;
+  const fresh = () => !force && (D.get(app.state, 'rates')?.date === app.today || Date.now() - ratesTried < 600000);
   const source = () => D.get(app.state, 'rates')?.arsSource ?? 'cripto';
   if (app.demo || fresh()) return true;
   const asked = source();
+  ratesTried = Date.now();
   const got = await fetchRates(asked, D.ratedCurrencies(app.state)).catch(() => ({}));
   // Пока ждали ответ, синхронизация могла принести свежие курсы или другой источник
-  if (fresh()) return true;
-  if (source() !== asked) return updateRates(force);
+  if (D.get(app.state, 'rates')?.date === app.today && !force) return true;
+  if (source() !== asked) { ratesTried = 0; return updateRates(force); }
   if (!Object.keys(got).length) return false;
-  app.commit((s) => D.refreshRates(s, got, app.today));
+  const old = D.get(app.state, 'rates');
+  const done = complete(got, D.ratedCurrencies(app.state), old?.values);
+  // Неполный ответ с прежними числами не записываем: иначе каждая попытка уходила бы на GitHub
+  if (!done && Object.entries(got).every(([c, v]) => old?.values?.[c]?.manual || old?.values?.[c]?.v === v)) return true;
+  app.commit((s) => D.refreshRates(s, got, done ? app.today : old?.date));
   return true;
 };
 
@@ -357,11 +372,13 @@ const startDemo = () => { app.demo = true; app.state = demoState(app.today); ent
 // ---------- события ----------
 const ACTIONS = {
   settings,
+  offers: () => agentSheet(app),
   account: (d) => accountForm(app, D.get(app.state, d.id)),
   bank: (d) => bankForm(app, { service: D.get(app.state, d.id) }),
   tx: (d) => txForm(app, { tx: D.get(app.state, d.id) }),
   add: () => txForm(app),
   compare: () => compareSheet(app),
+  subscription: () => ruleForm(app, { preset: { category: D.SUBSCRIPTIONS } }),
   watch: () => watchSheet(app),
   incomes: () => incomesSheet(app),
   filing: (d) => filingSheet(app, d.id, +d.year),

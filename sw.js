@@ -1,7 +1,7 @@
 // Сначала сеть (свежая версия), без сети — сохранённая копия. Чужие адреса не трогаем.
-const CACHE = 'priliv-v10';
+const CACHE = 'priliv-v12';
 const FILES = ['./', 'css/style.css', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-180.png',
-  ...['agent', 'app', 'banks', 'catalog', 'changes', 'chart', 'crypto', 'demo', 'domain', 'format', 'forms', 'gemini', 'incomes', 'import', 'papers', 'rates', 'reader', 'review', 'schema', 'statement', 'store', 'sync', 'views', 'visibility'].map((f) => `js/${f}.js`)];
+  ...['agent', 'app', 'banks', 'catalog', 'changes', 'chart', 'crypto', 'demo', 'domain', 'format', 'forms', 'gemini', 'incomes', 'import', 'inbox', 'papers', 'rates', 'reader', 'review', 'schema', 'statement', 'store', 'sync', 'views', 'visibility'].map((f) => `js/${f}.js`)];
 self.addEventListener('install', (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys()
   .then((ks) => Promise.all(ks.filter((k) => k.startsWith('priliv-') && k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())));
@@ -9,12 +9,14 @@ self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET' || new URL(e.request.url).origin !== location.origin) return;
   e.respondWith((async () => {
     const cache = await caches.open(CACHE);
+    const saved = async () => (await cache.match(e.request, { ignoreSearch: true })) ?? (e.request.mode === 'navigate' ? cache.match('./') : undefined);
     try {
       const res = await fetch(e.request, { cache: 'no-cache', signal: AbortSignal.timeout(4000) });
       if (res.ok) await cache.put(e.request, res.clone());
-      return res;
+      // Сервер сломался (5xx): рабочая копия лучше страницы ошибки
+      return res.status >= 500 ? (await saved()) ?? res : res;
     } catch {
-      return (await cache.match(e.request, { ignoreSearch: true })) ?? (e.request.mode === 'navigate' ? cache.match('./') : Response.error());
+      return (await saved()) ?? Response.error();
     }
   })());
 });

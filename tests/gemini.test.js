@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { askGemini, termChanges, statementTable, TERMS } from '../js/gemini.js';
+import { askGemini, termChanges, statementTable, tariffTask, tariffValues, pageUrl, TERMS } from '../js/gemini.js';
 import { prepare } from '../js/changes.js';
 import { lines } from '../js/statement.js';
 import * as D from '../js/domain.js';
@@ -36,4 +36,13 @@ test('выписка: суммы не искажаются, остатки св�
   const { found, off } = statementTable({ opening: 2000, closing: 506.13, rows }); const { out, bad } = lines(found, { cols: found.cols, order: 'dmy' });
   assert.deepEqual(out.map((r) => r.amount), [-1500, 0.12345678, 1.005]); assert.equal(bad, 1); assert.equal(off, 0);
   assert.equal(statementTable({ opening: 2000, closing: 600, rows }).off, -93.87); assert.equal(statementTable({ opening: null, closing: 1, rows }).off, null); assert.throws(() => statementTable({ rows: [] }), /не нашлось/);
+});
+test('тариф по ссылке: запрос без лишнего, значения проверяются', async () => {
+  const task = tariffTask({ name: 'USDT', network: 'Solana', from: 'USDT', to: 'ARS' });
+  const [, [{ init }]] = await mock(200, answer('{"found":false}'), () => askGemini({ key: 'K' }, task, { url: 'https://example.com/fees' }));
+  const body = JSON.parse(init.body); assert.deepEqual(body.tools, [{ type: 'url_context' }]); assert.match(body.input, /Solana[\s\S]*https:\/\/example\.com\/fees/);
+  const ok = { found: true, feePct: 0, feeFixed: 0.5, feeCurrency: 'USDT', markupPct: null, min: -1, max: 'много', daysMin: null, daysMax: null, quote: 'Fee 0.5 USDT' };
+  assert.deepEqual(tariffValues(ok, ['USDT']).values, { feePct: 0, feeFixed: 0.5, feeCurrency: 'USDT' });
+  for (const [x, re] of [[{ ...ok, found: false }, /не нашлось/], [{ ...ok, quote: null }, /не нашлось/], [{ ...ok, feeCurrency: 'SOL' }, /SOL/], [{ found: true, quote: 'x' }, /не нашлось/], [null, /не нашлось/]]) assert.throws(() => tariffValues(x, ['USDT']), re);
+  assert.equal(pageUrl(' https://example.com/a '), 'https://example.com/a'); for (const u of ['тарифы', 'http://a.b', 'https://u:p@a.b', 'javascript:1']) assert.throws(() => pageUrl(u));
 });

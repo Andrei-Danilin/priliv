@@ -41,6 +41,37 @@ export const STATEMENT = {
   }),
 };
 
+/** Тариф одного способа со страницы по ссылке. way — { name, network, from, to }: сумм и счетов в запросе нет. */
+export const tariffTask = ({ name, network, from, to }) => ({
+  prompt: `Открой страницу по ссылке и найди, сколько стоит перевод${name ? ` способом «${name}»` : ''}${network ? ` в сети ${network}` : ''}: отправляют ${from}, получают ${to}. Бери только то, что написано на этой странице. Не открылась или тарифа там нет — found: false. ${COMMON}`,
+  schema: object({
+    found: { type: 'boolean', description: 'Страница открылась, и тариф этого перевода на ней есть' },
+    feePct: maybe('number', 'Комиссия в процентах от суммы'), feeFixed: maybe('number', 'Фиксированная комиссия'), feeCurrency: maybe('string', 'Код валюты фиксированной комиссии'),
+    markupPct: maybe('number', 'Насколько курс хуже рыночного, %. Только если это прямо написано'),
+    min: maybe('number', `Наименьшая сумма перевода в ${from}`), max: maybe('number', `Наибольшая сумма перевода в ${from}`),
+    daysMin: maybe('number', 'Срок от, дней'), daysMax: maybe('number', 'Срок до, дней'),
+    quote: maybe('string', 'Дословная цитата со страницы с размером комиссии, до 200 знаков'),
+  }),
+});
+const TARIFF_NUMS = ['feePct', 'feeFixed', 'markupPct', 'min', 'max', 'daysMin', 'daysMax'];
+/** Ответ → значения полей тарифа. Без цитаты не верим: подтвердить число нечем. */
+export const tariffValues = (got, currencies) => {
+  if (got?.found !== true || typeof got.quote !== 'string' || !got.quote.trim()) throw fail('Тарифа этого способа на странице не нашлось');
+  const out = Object.fromEntries(TARIFF_NUMS.filter((k) => Number.isFinite(got[k]) && got[k] >= 0 && !(k.endsWith('Pct') && got[k] > 100)).map((k) => [k, got[k]]));
+  if (out.feeFixed) {
+    if (!currencies.includes(got.feeCurrency)) throw fail(`Комиссия указана в ${got.feeCurrency || 'неизвестной валюте'}. Добавь эту валюту в настройках или внеси тариф вручную`);
+    out.feeCurrency = got.feeCurrency;
+  }
+  if (!Object.keys(out).length) throw fail('Тарифа этого способа на странице не нашлось');
+  return { values: out, quote: got.quote.trim().slice(0, 300) };
+};
+export const pageUrl = (s) => {
+  let u;
+  try { u = new URL(s.trim()); } catch { throw fail('Вставь в «Источник» ссылку на страницу с тарифом'); }
+  if (u.protocol !== 'https:' || u.username || u.password) throw fail('Нужна обычная ссылка, которая начинается с https://');
+  return u.href;
+};
+
 const explain = (status, body) => {
   const e = (Array.isArray(body) ? body[0] : body)?.error;
   const reason = e?.details?.find((d) => d.reason)?.reason;
@@ -52,8 +83,8 @@ const explain = (status, body) => {
   return status >= 500 ? 'Gemini сейчас не отвечает. Попробуй позже' : `Gemini не принял запрос (${status})`;
 };
 
-/** Один запрос с файлом. Возвращает разобранный JSON по схеме задачи. */
-export const askGemini = async ({ key, model }, { prompt, schema }, { bytes, mime }) => {
+/** Один запрос с файлом { bytes, mime } или страницей { url }. Возвращает разобранный JSON по схеме задачи. */
+export const askGemini = async ({ key, model }, { prompt, schema }, { bytes, mime, url }) => {
   let res; let body;
   try {
     res = await fetch(API, {
@@ -61,12 +92,13 @@ export const askGemini = async ({ key, model }, { prompt, schema }, { bytes, mim
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
       body: JSON.stringify({
         model: model || MODEL, store: false, // не хранить запрос у Google для продолжения разговора
-        input: [{ type: mime === 'application/pdf' ? 'document' : 'image', mime_type: mime, data: toB64(bytes) }, { type: 'text', text: prompt }],
+        ...(url ? { input: `${prompt}\n\nСсылка: ${url}`, tools: [{ type: 'url_context' }] }
+          : { input: [{ type: mime === 'application/pdf' ? 'document' : 'image', mime_type: mime, data: toB64(bytes) }, { type: 'text', text: prompt }] }),
         response_format: { type: 'text', mime_type: 'application/json', schema },
       }),
     });
     body = await res.json().catch(() => null);
-  } catch (e) { throw fail(e.name === 'TimeoutError' ? 'Gemini не ответил за 3 минуты. Попробуй файл поменьше' : 'Нет связи с Gemini'); }
+  } catch (e) { throw fail(e.name === 'TimeoutError' ? 'Gemini не ответил за 3 минуты. Попробуй позже или возьми файл поменьше' : 'Нет связи с Gemini'); }
   if (!res.ok) throw fail(explain(res.status, body));
   if (body?.status === 'incomplete') throw fail('Документ слишком длинный, ответ оборвался. Раздели файл на части');
   const text = (body?.steps ?? []).filter((s) => s.type === 'model_output').flatMap((s) => s.content ?? []).filter((c) => c.type === 'text').map((c) => c.text).join('');

@@ -16,8 +16,10 @@ export const short = (v) => clean(compact.format(v));
 export const pct = (v, digits = 1) => `${clean(nf(digits).format(v))}%`;
 export const money = (v, cur) => `<span class="num">${num(v)}</span> <span class="cur">${esc(cur)}</span>`;
 export const about = (v, cur) => `<span class="num">${round(v)}</span> <span class="cur">${esc(cur)}</span>`;
-/** Для подстановки в поле ввода. */
-export const field = (v) => (v == null || Number.isNaN(v) ? '' : f2.format(v).replace(/[\u00a0\u202f]/g, ' '));
+/** Сумма для записи: копейки, а у суммы меньше единицы — до 8 знаков (доли монеты). */
+export const tidy = (v) => { const k = Math.abs(v) < 1 ? 1e8 : 100; return Math.round(v * k) / k; };
+/** Для подстановки в поле ввода. До 8 знаков: иначе правка заметки округлила бы 0,00012 до нуля. */
+export const field = (v) => (v == null || Number.isNaN(v) ? '' : nf(8).format(v).replace(/[\u00a0\u202f]/g, ' '));
 
 const utc = (s) => new Date(`${s}T00:00:00Z`);
 const df = (o) => new Intl.DateTimeFormat('ru-RU', { timeZone: 'UTC', ...o });

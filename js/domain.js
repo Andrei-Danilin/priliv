@@ -308,10 +308,12 @@ export const amountAt = (rule, date) => {
 /**
  * Смена расписания действует с сегодняшнего дня (rule.from): иначе прошлые даты нового
  * расписания не совпали бы с уже подтверждёнными и вернулись как «опоздавшие».
+ * Снятие с паузы — тоже: платежи, пропущенные за время паузы, не возвращаются.
  */
 export const reschedule = (prev, next, today) => {
   const same = prev && prev.start === next.start && prev.freq === next.freq && (prev.interval || 1) === (next.interval || 1);
-  if (prev && !same && next.freq !== 'budget' && next.start < today) return { ...next, from: today };
+  const resumed = !!prev?.paused && !next.paused;
+  if (prev && (!same || resumed) && next.freq !== 'budget' && next.start < today) return { ...next, from: today };
   return same && prev.from ? { ...next, from: prev.from } : next;
 };
 
@@ -355,12 +357,16 @@ export const budgetMonth = (state, rule, month, today) => {
   const planned = amountAt(rule, from) * ((diffDays(from, to) + 1) / (diffDays(first, last) + 1));
   const rates = ratesOf(state);
   let spent = 0;
+  const missing = new Set(); // траты без курса: остаток бюджета завышен, об этом нельзя молчать
   for (const tx of list(state, 'tx')) {
     if (tx.kind !== 'expense' || tx.ruleId || tx.category !== rule.category || tx.date < from || tx.date > to || tx.date > today) continue;
     const acc = state.items[tx.accountId];
-    if (acc) spent += convert(tx.amount, acc.currency, rule.currency, rates) ?? 0;
+    if (!acc) continue;
+    const v = convert(tx.amount, acc.currency, rule.currency, rates);
+    if (v === null) missing.add(rates[acc.currency] ? rule.currency : acc.currency);
+    spent += v ?? 0;
   }
-  return { planned, spent, left: Math.max(0, planned - spent), from, to };
+  return { planned, spent, left: Math.max(0, planned - spent), from, to, missing: [...missing] };
 };
 
 /** Средняя нагрузка правила в месяц, в валюте правила. */
@@ -368,6 +374,30 @@ export const monthlyAmount = (rule) => {
   if (rule.freq === 'once') return 0;
   if (rule.freq === 'week') return (rule.amount * 52) / 12 / (rule.interval || 1);
   return rule.amount / (rule.interval || 1);
+};
+
+/** Подписка — обычный регулярный расход плана с этой категорией, поэтому она сразу входит в прогноз. */
+export const SUBSCRIPTIONS = 'Подписки';
+export const isSubscription = (r) => r.kind === 'expense' && r.category === SUBSCRIPTIONS && (r.freq === 'week' || r.freq === 'month');
+/** Подписки по дате ближайшего неподтверждённого списания. next: null — на паузе или закончилась. */
+export const subscriptions = (state, today) => {
+  const done = doneSet(state);
+  return list(state, 'rule').filter(isSubscription).map((rule) => {
+    const to = addMonths(maxDate(rule.start, today), Math.max(12, (rule.interval || 1) * 2));
+    return { rule, next: rule.paused || (rule.end && rule.end < today) ? null : openDates(rule, done, to)[0] ?? null };
+  }).sort((a, b) => (a.next ?? '9').localeCompare(b.next ?? '9') || a.rule.name.localeCompare(b.rule.name));
+};
+/** Сколько записи плана стоят или приносят в среднем за месяц, в валюте итогов. Валюты без курса — в missing. */
+export const monthlyTotal = (state, rules, today) => {
+  const base = get(state, 'settings')?.base ?? 'USD';
+  const rates = ratesOf(state);
+  const missing = new Set();
+  let month = 0;
+  for (const rule of rules) {
+    const v = convert(monthlyAmount({ ...rule, amount: amountAt(rule, today) }), rule.currency, base, rates);
+    if (v === null) missing.add(rates[rule.currency] ? base : rule.currency); else month += v;
+  }
+  return { month, base, missing: [...missing] };
 };
 
 /**
@@ -434,6 +464,7 @@ export const forecast = (state, today, months) => {
     for (let m = 0; m <= months; m++) {
       const month = monthOf(addMonths(`${monthOf(today)}-01`, m));
       const b = budgetMonth(state, rule, month, today);
+      for (const c of b?.missing ?? []) missing.add(c);
       if (!b || b.left <= 0 || b.to < today) continue;
       const from = maxDate(b.from, today);
       const days = diffDays(from, b.to) + 1;
