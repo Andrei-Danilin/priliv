@@ -212,3 +212,90 @@ test('удаление сервиса убирает его тарифы и от
   assert.equal(D.get(s, 'b1'), null); assert.equal(D.get(s, 'own'), null); assert.ok(D.get(s, 'any'));
   assert.equal('serviceId' in D.get(s, 'u'), false); assert.equal(D.get(s, 'a').serviceId, 'b2');
 });
+
+// ---------- доходы и декларации ----------
+const inc = (id, date, amount, o = {}) => ({ id, type: 'tx', kind: 'income', date, accountId: 'u', amount, ...o });
+const law = (o) => ({ id: 'l1', type: 'law', kind: 'declaration', name: 'Годовая', country: 'US', scope: 'income', due: [{ year: 2026, date: '2027-06-15' }, { year: 2025, date: '2026-06-15' }], ...o });
+test('декларации: срок, подача и суммы дохода за отчётный год', () => {
+  const s = build(usd, ars, law(), inc('i1', '2026-03-01', 100, { declarationIds: ['l1'] }), inc('i2', '2026-04-01', 50, { declarationIds: ['l1', 'l2'] }), inc('i3', '2026-04-01', 1000, { accountId: 'a', declarationIds: ['l1'] }),
+    inc('i4', '2025-04-01', 7, { declarationIds: ['l1'] }), inc('i5', '2026-05-01', 9), { id: 'f', type: 'filing', lawId: 'l1', year: 2025, date: '2026-06-01' });
+  const [a, b] = D.declarations(s, '2026-12-26');
+  assert.deepEqual([a.year, a.state, b.year, b.state], [2025, 'filed', 2026, 'later']);
+  assert.deepEqual(b.sums, { USD: 150, ARS: 1000 }); assert.equal(b.n, 3); assert.deepEqual(a.sums, { USD: 7 });
+  const at = (today) => D.declarations(build(usd, law()), today).map((d) => d.state);
+  assert.deepEqual(at('2026-06-16'), ['late', 'later']); assert.deepEqual(at('2026-06-15'), ['soon', 'later']); assert.deepEqual(at('2026-05-16'), ['soon', 'later']); assert.deepEqual(at('2026-05-15'), ['later', 'later']);
+});
+test('чего не хватает в учёте дохода', () => {
+  assert.deepEqual(D.incomeGaps({}), ['origin', 'proof', 'declarations']);
+  assert.deepEqual(D.incomeGaps({ origin: 'salary', proof: 'папка', declarationIds: ['l1'] }), []); assert.deepEqual(D.incomeGaps({ origin: 'gift', proof: 'x', declarationIds: [] }), ['declarations']);
+});
+test('удаление декларации убирает подачи и отвязывает доходы', () => {
+  const s = D.removeLaw(build(usd, law(), { id: 'f', type: 'filing', lawId: 'l1', year: 2025, date: '2026-06-01' }, inc('i1', '2026-03-01', 1, { declarationIds: ['l1', 'l2'] }), inc('i2', '2026-03-01', 1, { declarationIds: ['l1'] })), 'l1', 5);
+  assert.equal(D.get(s, 'l1'), null); assert.equal(D.get(s, 'f'), null); assert.deepEqual(D.get(s, 'i1').declarationIds, ['l2']); assert.equal('declarationIds' in D.get(s, 'i2'), false);
+});
+const flat = (parts) => parts.map((p) => [p.from, Math.round(p.amount * 100) / 100, p.confirmed]);
+test('откуда деньги: сначала уходят самые ранние поступления', () => {
+  const s = build({ ...usd, opening: 100 }, ars, inc('i1', '2026-01-10', 200, { proof: 'договор' }), inc('i2', '2026-02-10', 300),
+    { id: 'e', type: 'tx', kind: 'expense', date: '2026-02-15', accountId: 'u', amount: 150 },
+    { id: 't', type: 'tx', kind: 'transfer', date: '2026-03-01', accountId: 'u', toAccountId: 'a', amount: 200, toAmount: 190000 },
+    inc('i3', '2026-04-01', 999));
+  assert.deepEqual(flat(D.originOf(s, 't')), [['i1', 150, true], ['i2', 50, false]]);
+  assert.deepEqual(flat(D.moneyOf(s, 'u', '2026-03-01')), [['i2', 250, false]]);
+  // на счёте получателя сначала старый остаток, доли прихода сохраняются
+  assert.deepEqual(flat(D.moneyOf(s, 'a', '2026-03-01')), [['a', 500000, false], ['i1', 142500, true], ['i2', 47500, false]]);
+});
+test('откуда деньги: цепочка в один день, комиссия, нехватка', () => {
+  const eur = { id: 'e', type: 'account', name: 'Е', currency: 'EUR', opening: 0 };
+  const move = (id, a, b, amount, toAmount, o = {}) => ({ id, type: 'tx', kind: 'transfer', date: '2026-03-01', accountId: a, toAccountId: b, amount, toAmount, ...o });
+  // второй перевод записан раньше первого, но без первого его не из чего сделать
+  const s = build({ ...usd, opening: 0 }, { ...ars, opening: 0 }, eur, move('a2', 'a', 'e', 90000, 80), move('z1', 'u', 'a', 90, 90000, { fee: 10 }), inc('i1', '2026-03-01', 100, { proof: 'x' }));
+  assert.deepEqual(flat(D.originOf(s, 'a2')), [['i1', 90000, true]]); assert.deepEqual(D.moneyOf(s, 'u', '2026-03-01'), []);
+  // денег не хватило: недостача неизвестна, следующий доход сначала её закрывает
+  const m = build({ ...usd, opening: 40, proof: 'выписка' }, { ...ars, opening: 0 }, move('t', 'u', 'a', 100, 100000), inc('i1', '2026-03-05', 80));
+  assert.deepEqual(flat(D.originOf(m, 't')), [['u', 40, true], [null, 60, false]]); assert.deepEqual(flat(D.moneyOf(m, 'u', '2026-03-05')), [['i1', 20, false]]);
+  for (const d of ['2026-03-01', '2026-03-05']) near(D.moneyOf(m, 'u', d).reduce((x, p) => x + p.amount, 0), Math.max(0, D.balances(m, d).u));
+});
+
+// ---------- кто что видит и риски ----------
+const bank = (o) => ({ id: 'b1', type: 'service', name: 'Банк', kind: 'bank', country: 'US', ...o });
+const lives = (id, country, o = {}) => ({ id, type: 'status', kind: 'residency', country, from: '2020-01-01', ...o });
+const swap = (o) => ({ id: 'x1', type: 'law', kind: 'exchange', name: 'Обмен', country: 'US', toCountry: 'BR', system: 'crs', state: 'active', ...o });
+test('кто видит счёт: правило, нет правила, своя страна, счёт без страны', () => {
+  const s = build({ ...usd, serviceId: 'b1' }, { ...ars, serviceId: 'w' }, rub, bank({ residencies: ['BR', 'FR'] }), { id: 'w', type: 'service', name: 'К', kind: 'wallet' },
+    lives('s1', 'BR'), lives('s2', 'US'), lives('s3', 'DE'), lives('old', 'IT', { to: '2024-01-01' }), swap(), swap({ id: 'x2', system: 'carf', state: 'unclear' }), swap({ id: 'x3', toCountry: 'DE', to: '2025-12-31' }));
+  const { rows, blind } = D.visibility(s, '2026-12-26');
+  assert.deepEqual(rows.map((r) => [r.account.id, r.to, r.state, r.law?.id, r.known, r.current]), [
+    ['u', 'BR', 'active', 'x1', true, true], ['u', 'BR', 'unclear', 'x2', true, true], ['u', 'US', 'home', undefined, false, true],
+    ['u', 'DE', 'unknown', undefined, false, true], ['u', 'FR', 'unknown', undefined, true, false]]); // правило для DE уже не действует
+  assert.deepEqual(blind.map((a) => a.id), ['a', 'r']);
+  // анкета не внесена: знает ли сервис о резидентстве, неизвестно
+  assert.equal(D.visibility(build({ ...usd, serviceId: 'b1' }, bank(), lives('s1', 'BR')), '2026-12-26').rows[0].known, null);
+  // гражданство важно только для США: там налог и FATCA зависят от него
+  const c = D.visibility(build({ ...usd, serviceId: 'b1' }, bank({ country: 'FR' }), lives('s1', 'US', { kind: 'citizenship' }), lives('s2', 'IT', { kind: 'citizenship' })), '2026-12-26');
+  assert.deepEqual(c.rows.map((r) => r.to), ['US']);
+});
+test('лимит: сколько отправлено за период', () => {
+  const lim = (o) => ({ id: 'q', type: 'law', kind: 'limit', name: 'Лимит', serviceId: 'b1', amount: 1000, currency: 'USD', period: 'month', ...o });
+  const t = (id, date, amount, o = {}) => send({ id, date, amount, toAmount: 1, fee: 0, ...o });
+  const at = (l, ...tx) => D.limitUse(build(rates, { ...usd, serviceId: 'b1' }, ars, bank(), l, ...tx), l, '2026-12-26').used;
+  assert.equal(at(lim(), t('1', '2026-12-01', 300), t('2', '2026-11-30', 5), t('3', '2026-12-27', 7)), 300);
+  assert.equal(at(lim({ period: 'year' }), t('1', '2026-01-01', 300), t('2', '2026-11-30', 5)), 305); assert.equal(at(lim({ period: 'day' }), t('1', '2026-12-26', 3), t('2', '2026-12-25', 5)), 3);
+  assert.equal(at(lim({ serviceId: undefined, routeId: 'r9' }), t('1', '2026-12-01', 300, { routeId: 'r9' }), t('2', '2026-12-01', 5)), 300);
+  assert.equal(at(lim({ serviceId: undefined, country: 'US', currency: 'ARS' }), t('1', '2026-12-01', 2)), 2000); assert.equal(at(lim({ serviceId: undefined, country: 'FR' }), t('1', '2026-12-01', 2)), 0);
+  assert.equal(at(lim({ currency: 'SOL' }), t('1', '2026-12-01', 2)), null); // нет курса — неизвестно, а не ноль
+});
+test('риски: причины по каждому счёту и сервису', () => {
+  const day = '2026-12-26';
+  const of = (...items) => D.risks(build(rates, ...items), day).map((r) => r.kind);
+  const linked = { ...usd, serviceId: 'b1' };
+  assert.deepEqual(of(linked, bank(), ars), ['share']); // 1000 из 1500 USD в одном сервисе
+  assert.deepEqual(of(linked, bank()), []); // счёт один, сравнивать не с чем
+  assert.deepEqual(of(linked, bank({ docsUntil: '2026-12-01' })), ['expired']); assert.deepEqual(of(linked, bank({ docsUntil: '2027-02-01' })), ['docs']); assert.deepEqual(of(linked, bank({ docsUntil: '2027-04-01' })), []);
+  assert.deepEqual(of(linked, bank({ residencies: ['IT'] }), lives('s', 'BR')), ['residency']); assert.deepEqual(of(linked, bank({ residencies: ['BR'] }), lives('s', 'BR')), []); assert.deepEqual(of(linked, bank({ residencies: ['BR'] })), []);
+  assert.deepEqual(of({ ...linked, access: 'blocked' }, bank(), rule({ id: 'p', kind: 'expense', name: 'Аренда', amount: 5, accountId: 'u', start: '2027-01-10' })), ['blocked']);
+  assert.deepEqual(of(linked, bank(), inc('i', '2026-06-01', 5), inc('j', '2026-06-01', 5, { proof: 'x' }), inc('k', '2025-06-01', 5)), ['income']);
+  const lim = { id: 'q', type: 'law', kind: 'limit', name: 'Лимит', serviceId: 'b1', amount: 100, currency: 'USD', period: 'month' };
+  const sent = (amount) => send({ id: 't', date: '2026-12-02', amount, toAmount: 1, fee: 0 });
+  const small = { ...ars, opening: 0 };
+  assert.deepEqual(of({ ...linked, opening: 0 }, small, bank(), lim, sent(79)), []); assert.deepEqual(of({ ...linked, opening: 0 }, small, bank(), lim, sent(80)), ['near']); assert.deepEqual(of({ ...linked, opening: 0 }, small, bank(), lim, sent(101)), ['over']);
+});

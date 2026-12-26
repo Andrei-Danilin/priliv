@@ -6,6 +6,8 @@ import { isCurrency } from './schema.js';
 import { fetchRates, ARS_SOURCES } from './rates.js';
 import { esc, field, day } from './format.js';
 import { home, plan, forecastView, chartData, operations } from './views.js';
+import { incomesSheet, lawsSheet, filingSheet, moneySheet } from './incomes.js';
+import { watchSheet } from './visibility.js';
 import { drawChart } from './chart.js';
 import { sheet, input, select, check, txForm, accountForm, ruleForm, confirmDue, dueSheet } from './forms.js';
 import { papersSheet } from './papers.js';
@@ -31,6 +33,8 @@ const app = {
   },
   saveAi: async (ai) => { app.ai = ai; await saveOwn('ai', ai); },
   papers: (id) => papersSheet(app, id),
+  account: (acc) => accountForm(app, acc),
+  money: (what) => moneySheet(app, what),
   toast(text) {
     const t = $('#toast');
     t.textContent = text; t.classList.add('on');
@@ -182,9 +186,10 @@ const settings = () => {
         ${rated.map(rate).join('')}
         <p class="note">${r.date ? `Обновлены ${day(r.date)}. ` : ''}USDT считается равным доллару${app.demo ? '' : ', пока не задан курс'}.</p>
         ${app.demo ? '' : '<button type="button" class="btn ghost" data-x="rates">Обновить курсы</button>'}</section>
-      <section><h3>Справочники</h3><p class="note">Банки, биржи и кошельки, где открыты счета, и цены переводов между ними.</p>
+      <section><h3>Справочники</h3><p class="note">Банки, биржи и кошельки, где открыты счета, цены переводов между ними и декларации.</p>
         <button type="button" class="btn ghost" data-x="services">Сервисы: ${D.list(app.state, 'service').length}</button>
-        <button type="button" class="btn ghost" data-x="tariffs">Тарифы переводов: ${D.list(app.state, 'route').length}</button></section>
+        <button type="button" class="btn ghost" data-x="tariffs">Тарифы переводов: ${D.list(app.state, 'route').length}</button>
+        <button type="button" class="btn ghost" data-x="laws">Декларации: ${D.list(app.state, 'law').filter((l) => l.kind === 'declaration').length}</button></section>
       <section><h3>Списки</h3><p class="note">По одному в строке.</p>
         ${area('Валюты', 'currencies', shown.currencies, 'Например USD или BRL. Валюты твоих счетов и плана остаются в списке.', 'autocapitalize="characters" autocorrect="off" spellcheck="false"')}
         ${area('Способы перевода', 'routes', shown.routes)}
@@ -235,6 +240,7 @@ const settings = () => {
     if (x === 'github') githubForm();
     if (x === 'services') servicesSheet(app);
     if (x === 'tariffs') tariffsSheet(app);
+    if (x === 'laws') lawsSheet(app);
     if (x === 'now') { b.disabled = true; await runSync(); settings(); }
     if (x === 'rates') { b.disabled = true; if (await updateRates(true)) settings(); else { b.disabled = false; s.complain(new Error('Источники курсов не ответили. Впиши курс вручную')); } }
     if (x === 'agent') agentSheet(app);
@@ -350,6 +356,9 @@ const ACTIONS = {
   tx: (d) => txForm(app, { tx: D.get(app.state, d.id) }),
   add: () => txForm(app),
   compare: () => compareSheet(app),
+  watch: () => watchSheet(app),
+  incomes: () => incomesSheet(app),
+  filing: (d) => filingSheet(app, d.id, +d.year),
   rule: (d) => ruleForm(app, { rule: D.get(app.state, d.id), kind: d.kind }),
   confirm: (d) => confirmDue(app, D.get(app.state, d.id), d.date),
   due: (d) => dueSheet(app, D.get(app.state, d.id), d.date),
