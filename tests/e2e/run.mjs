@@ -169,6 +169,30 @@ const CASES = {
       assert.match(await bal(), /995,5/); await p.click('nav [data-go=ops]'); assert.doesNotMatch(await main(p), /Tienda/);
     }
   },
+  'правки агента: просмотр, принятие, отмена': async () => {
+    for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
+      const p = await fresh(o); await acc(p, 'Один', '1000');
+      await p.click('[data-act=add]'); await p.fill('#sheet [name=amount]', '4,50'); await p.fill('#sheet [name=note]', 'Кофе'); await save(p);
+      const openAgent = async () => { await p.click('[data-act=settings]'); await p.click('#sheet [data-x=agent]'); };
+      const send = async (changes) => { await openAgent(); await p.fill('#sheet [name=text]', JSON.stringify({ format: 'priliv-changes', v: 1, title: 'Тарифы <b>', by: 'Агент', changes })); await p.click('#sheet [type=submit]'); };
+      await openAgent(); await p.fill('#sheet [name=text]', 'привет'); await p.click('#sheet [type=submit]'); await p.locator('#sheet .err:not([hidden])').waitFor(); assert.match(await p.locator('#sheet .err').innerText(), /не удалось прочитать/); await p.click('[data-close]');
+      const account = await p.locator('main [data-act=account]', { hasText: 'Один' }).getAttribute('data-id'); await p.click('nav [data-go=ops]'); const tx = await p.locator('main [data-act=tx]').getAttribute('data-id'); await p.click('nav [data-go=home]');
+      const changes = [{ type: 'service', id: 'new-1', set: { name: 'Банк <i>', kind: 'bank', country: 'AR' } }, { id: account, set: { serviceId: 'new-1', access: 'limited' } }, { id: tx, set: { amount: 6.125 } }, { id: account, remove: true }, { id: tx, set: { summa: 1 } }];
+      await send(changes); const rows = p.locator('#sheet .rows li'); await rows.nth(4).waitFor();
+      assert.match(await rows.nth(1).innerText(), /Изменить: Счёт «Один»[\s\S]*Сервис: пусто → Банк <i>[\s\S]*Доступ: пусто → Ограничен/); assert.match(await rows.nth(2).innerText(), /Сумма: 4,5 → 6,125/); assert.match(await rows.nth(4).innerText(), /Неизвестное поле «summa»/);
+      assert.match(await p.locator('[data-sum]').innerText(), /Отмечено 3 из 5\. С ошибками: 2/); await shot(p, `30-changes-${k}`);
+      await p.setViewportSize({ width: 320, height: 700 }); assert.ok(await p.evaluate(() => { const b = document.querySelector('#sheet .body'); return b.scrollWidth <= b.clientWidth; }), 'правки@320'); await p.setViewportSize({ width: 390, height: 844 });
+      // счёт ссылается на новый сервис: по отдельности принять нельзя, ничего не записано
+      await rows.nth(0).locator('input').uncheck(); await p.click('#sheet [type=submit]'); await p.locator('#sheet .err:not([hidden])').waitFor(); assert.match(await p.locator('#sheet .err').innerText(), /Сервис: такой записи нет/); await rows.nth(0).locator('input').check();
+      await p.click('#sheet [type=submit]'); await p.locator('#sheet [data-log]').waitFor(); await p.click('[data-close]');
+      const bal = () => p.locator('main [data-act=account]', { hasText: 'Один' }).innerText(); assert.match(await bal(), /993,8[78]/);
+      await p.waitForTimeout(400); await p.reload(); await p.locator('.now').waitFor(); assert.match(await bal(), /993,8[78]/);
+      await openAgent(); await shot(p, `31-log-${k}`);
+      const [file] = await Promise.all([p.waitForEvent('download'), p.click('#sheet [data-give=file]')]); const given = JSON.parse(fs.readFileSync(await file.path(), 'utf8')); assert.equal(file.suggestedFilename(), 'priliv-agent-2026-12-26.json'); assert.equal(given.items.find((i) => i.id === tx).amount, 6.125); assert.ok(!given.items.some((i) => i.type === 'log')); await p.click('#sheet [data-log]'); assert.match(await p.locator('#sheet .rows').innerText(), /Изменено: Операция «Кофе»/); await shot(p, `32-undo-${k}`);
+      await p.click('#sheet [data-undo]'); await p.click('#sheet [data-undo]'); await p.locator('#sheet [data-log]').waitFor(); assert.match(await p.locator('#sheet [data-log]').innerText(), /отменено/); await p.click('#sheet [data-log]'); assert.equal(await p.locator('#sheet [data-undo]').count(), 0); await p.click('[data-close]');
+      assert.match(await bal(), /995,5/);
+    }
+  },
   'правка перевода с удалённым счётом не меняет остаток': async () => {
     const p = await fresh(); await acc(p, 'Один', '1000'); await acc(p, 'Два', '0');
     await p.click('[data-act=add]'); await p.locator('#sheet .seg span', { hasText: 'Перевод' }).click(); await pick(p, 'accountId', 'Один'); await pick(p, 'toAccountId', 'Два');

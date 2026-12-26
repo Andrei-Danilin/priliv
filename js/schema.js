@@ -6,6 +6,7 @@
 //   kinds    поле есть только у записей этих видов (item.kind)
 //   def      начальное значение, если поле пустое
 //   agent    агент обязан заполнить, человек может оставить пустым
+//   owner    ставит только приложение или владелец, правки агента это поле не меняют
 //   private  агент видит, только если владелец отдельно разрешил
 // Незнакомое поле — не ошибка: его могла записать более новая версия приложения.
 
@@ -127,7 +128,7 @@ export const TYPES = {
       proof: text('Подтверждение', { kinds: ['income'], private: true, hint: 'Где лежит документ' }),
       declarationIds: list('ref', 'В какие декларации входит', { to: 'law', kinds: ['income'], private: true }),
       ruleId: ref('rule', 'Запись плана'), ruleDate: date('Дата по плану'),
-      docId: ref('doc', 'Выписка', { hint: 'Из какой выписки загружена операция' }),
+      docId: ref('doc', 'Выписка', { owner: true, hint: 'Из какой выписки загружена операция' }),
     },
   },
   rule: {
@@ -154,8 +155,8 @@ export const TYPES = {
       date: date('Дата документа', { kinds: ['terms', 'other'], req: true }),
       from: date('Начало периода', { kinds: ['statement'], req: true }), to: date('Конец периода', { kinds: ['statement'], req: true }),
       original: text('Где лежит оригинал', { private: true, hint: 'Папка или ссылка. Сам файл в приложении не хранится' }),
-      hash: text('Отпечаток файла', { hint: 'Ставит приложение при загрузке, чтобы не принять файл дважды' }),
-      keep: bool('Загрузка не меняла остаток', { kinds: ['statement'], hint: 'Начальный остаток счёта сдвинут на сумму операций из выписки' }),
+      hash: text('Отпечаток файла', { owner: true, hint: 'Ставит приложение при загрузке, чтобы не принять файл дважды' }),
+      keep: bool('Загрузка не меняла остаток', { kinds: ['statement'], owner: true, hint: 'Начальный остаток счёта сдвинут на сумму операций из выписки' }),
     },
     check: (i) => (!i.serviceId && !i.accountId ? 'Укажи сервис или счёт' : ''),
   },
@@ -171,9 +172,17 @@ export const TYPES = {
       text: text('Когда действует', { req: (i) => empty(i.value), hint: 'Своими словами, например «только для SWIFT»' }),
       ...PERIOD,
       docId: ref('doc', 'Документ', { agent: true }), page: num('Страница', { agent: true, min: 1 }), quote: text('Цитата', { agent: true }),
-      confirmed: bool('Проверено владельцем', { hint: 'Непроверенное условие в расчёты не входит' }),
+      confirmed: bool('Проверено владельцем', { owner: true, hint: 'Непроверенное условие в расчёты не входит' }),
     },
     check: (i) => (!i.serviceId && !i.accountId ? 'Укажи сервис или счёт' : ''),
+  },
+  log: {
+    label: 'Журнал правок агента', system: true,
+    fields: {
+      title: text('Что сделано', { req: true }), by: text('Кто предложил'), date: date('Когда принято', { req: true }),
+      changes: { t: 'changes', label: 'Правки', req: true, hint: 'Записи { id, before, after, stamp }: вид до и после, метка для отмены' },
+      undone: bool('Отменено'),
+    },
   },
   settings: {
     label: 'Общие настройки',
@@ -215,6 +224,7 @@ const OK = {
   list: (v, f) => Array.isArray(v) && v.every((x) => OK[f.of](x, {})),
   due: (v) => isObj(v) && Number.isInteger(v.year) && isDate(v.date),
   index: (v) => isObj(v) && isNum(v.pct) && isNum(v.every) && v.every >= 1 && isDate(v.next),
+  changes: (v) => Array.isArray(v) && v.every((c) => isObj(c) && typeof c.id === 'string'),
   rates: (v) => isObj(v) && Object.entries(v).every(([c, x]) => isCurrency(c) && isNum(x?.v) && x.v > 0),
 };
 const applies = (f, kind) => !f.kinds || f.kinds.includes(kind);

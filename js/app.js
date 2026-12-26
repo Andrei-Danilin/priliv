@@ -9,6 +9,7 @@ import { home, plan, forecastView, chartData, operations } from './views.js';
 import { drawChart } from './chart.js';
 import { sheet, input, select, check, txForm, accountForm, ruleForm, confirmDue, dueSheet } from './forms.js';
 import { papersSheet } from './papers.js';
+import { agentSheet } from './review.js';
 import { demoState } from './demo.js';
 
 const $ = (s) => document.querySelector(s);
@@ -157,6 +158,7 @@ const download = async (name, type, text) => {
   const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(file), download: name });
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 };
+app.download = download;
 const settings = () => {
   const st = D.get(app.state, 'settings') ?? {};
   const r = D.get(app.state, 'rates') ?? { values: {}, arsSource: 'cripto' };
@@ -180,6 +182,7 @@ const settings = () => {
         ${area('Способы перевода', 'routes', shown.routes)}
         ${area('Категории', 'categories', D.categories(app.state).join('\n'))}</section>
       <section><h3>Данные</h3>${app.unsaved ? `<p class="err">${esc(app.unsaved)}</p>` : ''}<div class="stack">
+        <button type="button" class="btn ghost" data-x="agent">Правки агента</button>
         <button type="button" class="btn ghost" data-x="csv">Операции в CSV</button>
         ${app.demo ? '<button type="button" class="btn" data-x="exit">Выйти из примера</button>' : `<button type="button" class="btn ghost" data-x="backup">Сохранить зашифрованную копию</button>
         <button type="button" class="btn ghost" data-x="restore">Восстановить из копии</button>
@@ -223,6 +226,7 @@ const settings = () => {
     if (x === 'github') githubForm();
     if (x === 'now') { b.disabled = true; await runSync(); settings(); }
     if (x === 'rates') { b.disabled = true; if (await updateRates(true)) settings(); else { b.disabled = false; s.complain(new Error('Источники курсов не ответили. Впиши курс вручную')); } }
+    if (x === 'agent') agentSheet(app);
     if (x === 'csv') download(`priliv-${app.today}.csv`, 'text/csv', `\ufeff${D.toCsv(app.state)}`);
     if (x === 'backup') download(`priliv-${app.today}.enc.json`, 'application/json', JSON.stringify(await seal(app.vault, app.state)));
     if (x === 'restore') restoreForm();
