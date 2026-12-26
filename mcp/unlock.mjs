@@ -14,7 +14,7 @@ ${error ? `<p class="err" role="alert">${esc(error)}</p>` : ''}<form method="pos
 <label>Репозиторий с данными<input name="repo" value="${esc(v.repo)}" required autocomplete="off"></label>
 <label>Токен GitHub<input name="token" type="password" required autocomplete="off"></label>
 <label>Пароль от данных<input name="password" type="password" required autocomplete="off"></label>
-<label><input name="priv" type="checkbox"> Показать агенту личное: гражданства, резидентства, декларации, записи базы знаний, где лежат документы</label>
+<label><input name="priv" type="checkbox"> Показать агенту личное: гражданства, резидентства, декларации, записи базы знаний, где лежат документы. Отмеченное «Агенту можно читать» он увидит и так</label>
 <button>Открыть доступ</button></form>`;
 
 const login = async (v) => {

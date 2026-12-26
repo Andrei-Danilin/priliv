@@ -29,6 +29,9 @@ const CHECKED = {
   checkedOn: date('Проверено', { agent: true }),
   checkAgain: date('Проверить снова'),
 };
+/** Разрешение владельца на одну личную запись. Без него её не видят ни чат, ни внешний агент. */
+const SHARE = { share: bool('Агенту можно читать', { owner: true }) };
+export const isShared = (i) => i?.share === true && Object.hasOwn(TYPES[i.type]?.fields ?? {}, 'share');
 const PERIOD = { from: date('Действует с'), to: date('Действует по', { hint: 'Пусто — действует сейчас' }) };
 
 export const TYPES = {
@@ -38,6 +41,7 @@ export const TYPES = {
       kind: pick('Вид', { citizenship: 'Гражданство', residency: 'Налоговое резидентство' }, { req: true }),
       country: country('Страна', { req: true }),
       ...PERIOD, from: date('Действует с', { req: (i) => i.kind === 'residency', hint: 'Обязательно для резидентства' }),
+      ...SHARE,
     },
   },
   service: {
@@ -101,7 +105,7 @@ export const TYPES = {
       amount: num('Сумма', { kinds: ['limit'], req: true, above: 0 }), currency: currency('Валюта', { kinds: ['limit', 'declaration'], req: (i) => i.kind === 'limit', hint: 'У декларации — в какой валюте её подают' }),
       period: pick('Период', { day: 'День', month: 'Месяц', year: 'Год' }, { kinds: ['limit'], req: true }),
       text: text('Текст', { kinds: ['note'], req: true, hint: 'Вид прежних версий. Для новых заметок есть запись note' }),
-      ...CHECKED,
+      ...CHECKED, share: bool('Чату можно читать', { kinds: ['exchange', 'declaration', 'note'], owner: true, hint: 'Лимиты чат видит всегда' }),
     },
     check: (i) => (i.kind === 'limit' && !i.serviceId && !i.routeId && !i.country ? 'Лимит: укажи сервис, способ перевода или страну' : ''),
   },
@@ -113,13 +117,14 @@ export const TYPES = {
       country: country('Страна'), serviceId: ref('service', 'Сервис'), accountId: ref('account', 'Счёт'),
       docId: ref('doc', 'Документ'), page: num('Страница', { min: 1 }), quote: text('Цитата', { hint: 'Место в документе, на котором основана запись. Без номеров счетов и документов' }),
       ...CHECKED, from: date('Верно с'), to: date('Верно до', { hint: 'Последний день, когда это верно' }),
+      ...SHARE,
     },
   },
   filing: {
     label: 'Подача декларации', private: true,
     fields: {
       lawId: ref('law', 'Декларация', { req: true }), year: num('За какой год', { req: true, min: 1900, max: 9999 }),
-      date: date('Дата подачи', { req: true }),
+      date: date('Дата подачи', { req: true }), ...SHARE,
     },
   },
   tx: {

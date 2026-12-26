@@ -33,7 +33,7 @@ test('записи других разделов попадают в общий 
   assert.deepEqual(ids(all).sort(), ['d', 'l', 'n', 'p', 'r', 's', 't']);
   const by = Object.fromEntries(all.map((e) => [e.item.id, e]));
   assert.equal(by.r.value, '1,2%'); assert.equal(by.t.value, '5 EUR'); assert.ok(by.l.small.includes('подано за 2025'));
-  assert.deepEqual(topics(st, today), [...TOPICS.filter((t) => t !== 'ИП'), 'Моя тема']);
+  assert.deepEqual(topics(all), [...TOPICS.filter((t) => t !== 'ИП'), 'Моя тема']);
   assert.deepEqual(ids(search(all, { topic: 'Комиссии' })), ['t']);
 });
 test('поиск: все слова, любой регистр, «ё» и окончания не мешают', () => {
@@ -61,6 +61,27 @@ test('удаление сервиса и счёта не удаляет запи
   const st = make(bank, acc, note('n', { serviceId: 's' }), note('m', { accountId: 'a' }));
   const next = D.removeAccount(D.removeService(st, 's', 50), 'a', 60);
   assert.deepEqual(['n', 'm'].map((id) => { const { updatedAt, ...i } = D.get(next, id); return i; }), [note('n'), note('m')]);
+});
+const closed = (share) => make(bank, acc, note('n', { name: 'Перевод', text: 'ТЕКСТ', to: '2026-01-01', source: 'Сайт', share }), { id: 'p', type: 'status', kind: 'citizenship', country: 'PT', share },
+  { id: 'l', type: 'law', kind: 'declaration', name: 'ГОДОВАЯ', country: 'ES', scope: 'income', due: [{ year: 2025, date: '2026-06-30' }], share }, { id: 'f', type: 'filing', lawId: 'l', year: 2025, date: '2026-05-01', share },
+  { id: 'e', type: 'law', kind: 'exchange', name: 'x', country: 'ES', toCountry: 'PT', system: 'crs', state: 'active', share });
+test('чат находит только отмеченное владельцем', () => {
+  const ask = (st, args) => answer(st, today, 'knowledge', args);
+  for (const args of [{}, { query: 'перевод' }, { query: 'годовая' }, { query: 'Португалия' }, { topic: 'Банк' }]) assert.doesNotMatch(JSON.stringify(ask(closed(), args)), /ТЕКСТ|ГОДОВАЯ|Португал|Перевод/, JSON.stringify(args));
+  const st = closed(true); const [n] = ask(st, { query: 'переводы банк' }).records;
+  assert.deepEqual([n.title, n.text, n.source, n.outdated], ['Перевод', 'ТЕКСТ', 'Сайт', 'срок верности прошёл']);
+  assert.deepEqual(ask(st, { query: 'годовая' }).records[0].deadlines, [{ year: 2025, until: '2026-06-30', filedOn: '2026-05-01' }]);
+  assert.equal(ask(st, { query: 'португалия' }).total, 2); assert.match(ask(st, { topic: 'Яхты' }).error, /Есть:/); assert.ok(ask(st, {}).titles.length >= 4);
+  // декларация открыта, подача закрыта: дата подачи не уходит
+  const half = D.put(st, { ...D.get(st, 'f'), share: undefined }); assert.deepEqual(ask(half, { query: 'годовая' }).records[0].deadlines, [{ year: 2025, until: '2026-06-30' }]);
+});
+test('отмеченная запись видна внешнему агенту, соседние закрытые — нет', () => {
+  const st = D.put(closed(true), note('z', { text: 'ЗАКРЫТО' })); const out = forAgent(st, { today });
+  assert.ok(['n', 'p', 'f'].every((id) => out.items.some((i) => i.id === id))); assert.doesNotMatch(JSON.stringify(out), /ЗАКРЫТО/); assert.ok(out.hidden.includes('note')); assert.ok(out.fields.note);
+  assert.deepEqual(forAgent(closed(), { today }).items.map((i) => i.type).filter((t) => ['note', 'status', 'filing'].includes(t)), []);
+});
+test('агент не может открыть запись сам', () => {
+  const [r] = prepare(closed(), { format: FORMAT, v: 1, changes: [{ id: 'n', set: { share: true } }] }); assert.match(r.errors[0], /ставит только/);
 });
 test('файл владельца содержит базу знаний, но не другое личное', () => {
   const st = make(bank, acc, note('n', { text: 'ВИДНО' }), { id: 'p', type: 'status', kind: 'citizenship', country: 'ZZ' });

@@ -2,7 +2,7 @@
 import * as D from './domain.js';
 import { TYPES, carry, fresh, filled } from './schema.js';
 import { esc, num, pct, day, dayYear, plural, countries, countryName, raw } from './format.js';
-import { sheet, input, select, uid } from './forms.js';
+import { sheet, input, select, check, uid } from './forms.js';
 import { CHECK } from './catalog.js';
 
 const LAW = TYPES.law.fields;
@@ -88,6 +88,7 @@ const dates = (i, a = 'Действует с', b = 'Действует по') =>
 const checked = (app, item, isNew) => `${input('Источник', 'source', item.source, 'maxlength="300" autocomplete="off" placeholder="Ссылка или описание"')}
   <div class="two even">${input('Проверено', 'checkedOn', isNew ? app.today : item.checkedOn ?? '', 'type="date"')}${input('Проверить снова', 'checkAgain', item.checkAgain ?? '', 'type="date"')}</div>`;
 const checkedOf = (v) => ({ from: v.from, to: v.to, source: v.source.trim(), checkedOn: v.checkedOn, checkAgain: v.checkAgain });
+const share = (i) => check('Агенту можно читать', 'share', i.share, 'Чат сможет отправить эту запись в Google, когда ты о ней спросишь.');
 const land = (label, name, value) => select(label, name, [['', 'Выбери'], ...countries()], value ?? '');
 /** Сохранить и удалить одинаково у всех трёх видов: запись проверяется, лист возвращается назад. */
 const actions = (app, item, managed, build, done) => ({
@@ -99,8 +100,8 @@ export const FORMS = {
   status: (app, item) => sheet({
     title: item ? 'Гражданство или резидентство' : 'Новая запись',
     body: `${select('Вид', 'kind', Object.entries(TYPES.status.fields.kind.options), item?.kind ?? 'residency')}${land('Страна', 'country', item?.country)}${dates(item ?? {})}
-      <p class="note">Если резидентство сменилось, не удаляй прежнее, а впиши дату окончания.</p>`,
-    ...actions(app, item, ['kind', 'country', 'from', 'to'], (v) => ({ type: 'status', kind: v.kind, country: v.country, from: v.from, to: v.to }), () => listSheet(app, 'status')),
+      <p class="note">Если резидентство сменилось, не удаляй прежнее, а впиши дату окончания.</p>${share(item ?? {})}`,
+    ...actions(app, item, ['kind', 'country', 'from', 'to', 'share'], (v) => ({ type: 'status', kind: v.kind, country: v.country, from: v.from, to: v.to, share: v.share && true }), () => listSheet(app, 'status')),
   }),
   exchange: (app, item, preset) => {
     const i = item ?? { system: 'crs', state: 'unclear', ...preset };
@@ -108,8 +109,8 @@ export const FORMS = {
       title: item ? 'Правило обмена' : 'Новое правило',
       body: `${land('Страна счёта', 'country', i.country)}${land('Кому передаёт', 'toCountry', i.toCountry)}
         ${select('Система', 'system', Object.entries(LAW.system.options), i.system)}${select('Состояние', 'state', Object.entries(LAW.state.options), i.state)}
-        ${checked(app, i, !item)}${dates(i)}`,
-      ...actions(app, item, ['kind', 'name', 'country', 'toCountry', 'system', 'state', ...CHECKED], (v) => ({ type: 'law', kind: 'exchange', country: v.country, toCountry: v.toCountry, system: v.system, state: v.state, ...checkedOf(v),
+        ${checked(app, i, !item)}${dates(i)}${share(i)}`,
+      ...actions(app, item, ['kind', 'name', 'country', 'toCountry', 'system', 'state', 'share', ...CHECKED], (v) => ({ share: v.share && true, type: 'law', kind: 'exchange', country: v.country, toCountry: v.toCountry, system: v.system, state: v.state, ...checkedOf(v),
         // Название, которое внёс агент, сохраняется, пока пара стран та же
         name: item?.country === v.country && item?.toCountry === v.toCountry && item?.system === v.system ? item.name : `${LAW.system.options[v.system]}: ${v.country} → ${v.toCountry}` }), () => (preset ? watchSheet(app) : listSheet(app, 'exchange'))),
     });

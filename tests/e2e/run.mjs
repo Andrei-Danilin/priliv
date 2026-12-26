@@ -133,7 +133,7 @@ const savedItems = async (p) => { await p.click('.gear'); const [d] = await Prom
 const narrow = async (d, n) => { await shot(d, n); await d.setViewportSize({ width: 320, height: 700 }); assert.ok(await d.evaluate(() => { const b = document.querySelector('#sheet .body'); return b.scrollWidth <= b.clientWidth; }), `${n}@320`); await d.setViewportSize({ width: 390, height: 844 }); };
 const CASES = {
   'база знаний: запись, поиск, переход в другие разделы': async () => {
-    const p = await fresh(); const found = () => p.locator('#sheet [data-found]').innerText(); const sent = gemini.asked.length;
+    const p = await fresh(); const found = () => p.locator('#sheet [data-found]').innerText();
     await acc(p, 'Счёт А', '100'); await p.click('.book'); assert.match(await found(), /Запиши сюда/);
     await p.click('#sheet [data-new]'); await p.click('#sheet [type=submit]'); await p.locator('#sheet .err', { hasText: 'Заголовок' }).waitFor();
     await p.fill('#sheet [name=name]', '<b>Комиссии</b> биржи'); await p.fill('#sheet [name=text]', 'Вывод стоит дороже ввода'); await p.fill('#sheet [name=topic]', 'Моя тема');
@@ -150,15 +150,22 @@ const CASES = {
     const mine = data.items.find((i) => i.type === 'note'); assert.equal(mine.quote, 'Комиссия за вывод'); assert.ok(data.items.some((i) => i.type === 'account') && data.guide.length);
     await p.click('#sheet [data-agent]'); await p.fill('#sheet [name=text]', JSON.stringify({ format: 'priliv-changes', v: 1, title: 'Проверка', changes: [{ id: mine.id, base: mine.updatedAt, set: { text: 'Исправлено агентом' } }] })); await p.click('#sheet [type=submit]');
     await p.locator('#sheet h2', { hasText: 'Проверь правки' }).waitFor(); await p.click('#sheet [type=submit]'); await p.locator('#toast', { hasText: 'Принята' }).waitFor(); await p.click('[data-close]');
+    // чат: без отметки запись не уходит, с отметкой — уходит
+    const chat = async () => {
+      gemini.asked = []; gemini.steps = [[{ type: 'function_call', id: 'c', name: 'knowledge', arguments: { query: 'биржи' } }], [{ type: 'model_output', content: [{ type: 'text', text: 'Готово' }] }]];
+      await p.fill('#sheet [name=question]', 'Что с выводом?'); await p.click('#sheet [type=submit]'); await p.locator('#sheet .talk').waitFor(); assert.match(await p.locator('#sheet .talk').innerText(), /База знаний/); await p.click('[data-close]'); return JSON.stringify(gemini.asked);
+    };
+    await p.click('.gear'); await p.click('#sheet [data-x=chat]'); await p.fill('#sheet [name=key]', 'g-key'); await p.click('#sheet [type=submit]'); await p.locator('#sheet [name=question]').waitFor(); assert.doesNotMatch(await chat(), /Исправлено агентом/);
+    await p.click('.book'); await p.click('#sheet [data-id]'); await p.locator('#sheet .check span', { hasText: 'Агенту можно читать' }).click(); await p.click('#sheet [type=submit]'); await p.locator('#sheet [name=q]').waitFor(); await p.click('[data-close]');
+    await p.click('main [data-act=chat]'); assert.match(await chat(), /Исправлено агентом/);
     // удаление
     await p.click('.book'); assert.match(await found(), /Исправлено агентом/); await p.click('[data-close]');
     await p.click('.book'); await p.click('#sheet [data-id]'); await p.click('#sheet [data-del]'); await p.click('#sheet [data-del]'); await p.locator('#sheet h2', { hasText: 'База знаний' }).waitFor(); assert.match(await found(), /Запиши сюда/);
-    assert.equal(gemini.asked.length, sent);
     // сведения других разделов открываются в своих формах
     for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
       const d = await mk(o); await d.goto(U); await d.click('[data-g=demo]'); await d.click('.book'); await narrow(d, `50-knowledge-${k}`);
       for (const [id, title] of [['r1', 'Тариф перевода'], ['s1', 'Сервис'], ['c1', 'Условие'], ['d1', 'Документ'], ['p1', 'Гражданство или резидентство'], ['l1', 'Декларация'], ['l2', 'Правило обмена'], ['l3', 'Лимит'], ['n1', 'Запись']]) {
-        await d.click(`#sheet [data-id=${id}]`); await d.locator('#sheet h2').getByText(title, { exact: true }).waitFor(); if (id === 'n1') await narrow(d, `51-note-${k}`); await d.click('[data-close]'); if (!await S(d).isVisible()) await d.click('.book');
+        await d.click(`#sheet [data-id=${id}]`); await d.locator('#sheet h2').getByText(title, { exact: true }).waitFor(); if (id === 'n1') { await narrow(d, `51-note-${k}`); await d.click('#sheet summary'); await d.locator('#sheet [data-del]').scrollIntoViewIfNeeded(); await narrow(d, `51-note-end-${k}`); } await d.click('[data-close]'); if (!await S(d).isVisible()) await d.click('.book');
       }
       await d.locator('#sheet [name=topic] + span', { hasText: 'Налоги' }).click(); assert.doesNotMatch(await d.locator('#sheet [data-found]').innerText(), /SWIFT/); await shot(d, `52-knowledge-topic-${k}`);
     }

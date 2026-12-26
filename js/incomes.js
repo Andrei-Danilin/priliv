@@ -2,10 +2,11 @@
 import * as D from './domain.js';
 import { TYPES, carry, fresh, filled } from './schema.js';
 import { esc, num, pct, money, day, dayYear, plural, countries, countryName } from './format.js';
-import { sheet, input, select, txForm, uid } from './forms.js';
+import { sheet, input, select, check, txForm, uid } from './forms.js';
 import { CHECK } from './catalog.js';
 
-const LAW_FORM = 'name kind country scope currency due source checkedOn checkAgain'.split(' ');
+const LAW_FORM = 'name kind country scope currency due source checkedOn checkAgain share'.split(' ');
+const share = (i, hint) => check('Агенту можно читать', 'share', i?.share, hint);
 const STATE = { filed: ['', 'подана'], late: ['bad', 'срок прошёл, подача не отмечена'], soon: ['bad', 'срок скоро'], later: ['soft', 'ещё не подана'] };
 const GAP = { origin: 'происхождение', proof: 'подтверждение', declarations: 'декларация' };
 const incomeName = (t) => t.note || TYPES.tx.fields.origin.options[t.origin] || 'Доход';
@@ -51,10 +52,11 @@ export const filingSheet = (app, lawId, year) => {
     title: d.law.name,
     body: `<p class="note">За ${year} год, подать до ${dayYear(d.date)}. ${d.n ? `Отмечено доходов: ${d.n}, на сумму ${esc(sumText(d.sums))}.` : 'Ни один доход не отмечен.'}</p>
       ${input('Когда подана', 'date', d.filing?.date ?? app.today, 'type="date" required')}
+      ${share(d.filing, 'Чат сможет отправить дату подачи в Google. Отметь и саму декларацию, иначе он её не найдёт.')}
       <button type="button" class="btn ghost" data-report>Отчёт за год: PDF и таблица</button>`,
     save: 'Подана',
     onSave: (v) => {
-      app.commit((s) => D.put(s, fresh({ ...d.filing, id: d.filing?.id ?? uid(), type: 'filing', lawId, year, ...filled({ date: v.date }) })), 'Отмечено');
+      app.commit((s) => D.put(s, fresh({ ...d.filing, id: d.filing?.id ?? uid(), type: 'filing', lawId, year, date: v.date, share: v.share ? true : undefined })), 'Отмечено');
       incomesSheet(app, year); return false;
     },
     onDelete: d.filing && (() => { app.commit((s) => D.remove(s, d.filing.id), 'Отметка снята'); incomesSheet(app, year); return false; }),
@@ -86,14 +88,15 @@ export const lawForm = (app, law) => {
       ${rows.map((r, i) => `<div class="two even">${input('За год', `year${i}`, r.year, 'inputmode="numeric" maxlength="4" autocomplete="off"')}${input('Подать до', `date${i}`, r.date ?? '', 'type="date"')}</div>`).join('')}
       <p class="note">Год без даты не сохранится. Следующий появится после сохранения.</p>
       ${input('Источник', 'source', l.source, 'maxlength="300" autocomplete="off" placeholder="Ссылка или описание"')}
-      <div class="two even">${input('Проверено', 'checkedOn', law ? l.checkedOn ?? '' : app.today, 'type="date"')}${input('Проверить снова', 'checkAgain', l.checkAgain ?? '', 'type="date"')}</div>`,
+      <div class="two even">${input('Проверено', 'checkedOn', law ? l.checkedOn ?? '' : app.today, 'type="date"')}${input('Проверить снова', 'checkAgain', l.checkAgain ?? '', 'type="date"')}</div>
+      ${share(l, 'Чат сможет отправить название, страну и сроки в Google, когда ты о них спросишь.')}`,
     onSave: (v) => {
       const list = rows.map((_, i) => ({ year: Number(v[`year${i}`]), date: v[`date${i}`] })).filter((r) => r.date);
       if (list.some((r) => !Number.isInteger(r.year) || r.year < 1900 || r.year > 9999)) throw new Error('Год: введи четыре цифры');
       if (new Set(list.map((r) => r.year)).size < list.length) throw new Error('Один год указан дважды');
       if (!list.length) throw new Error('Укажи хотя бы один срок подачи');
       const item = { ...carry(law, LAW_FORM), id: law?.id ?? uid(), type: 'law', kind: 'declaration', due: list,
-        ...filled({ name: v.name.trim(), country: v.country, scope: v.scope, currency: v.currency, source: v.source.trim(), checkedOn: v.checkedOn, checkAgain: v.checkAgain }) };
+        ...filled({ name: v.name.trim(), country: v.country, scope: v.scope, currency: v.currency, source: v.source.trim(), checkedOn: v.checkedOn, checkAgain: v.checkAgain, share: v.share && true }) };
       return back((s) => D.put(s, fresh(item)), 'Декларация сохранена');
     },
     onDelete: law && (() => back((s) => D.removeLaw(s, law.id), 'Декларация удалена')),

@@ -52,19 +52,22 @@ export const entries = (state, today) => {
   return [...notes, ...rest];
 };
 /** Темы, по которым есть что показать: сначала начальные, потом свои. */
-export const topics = (state, today) => {
-  const used = new Set(entries(state, today).map((e) => e.topic).filter(Boolean));
+export const topics = (list) => {
+  const used = new Set(list.map((e) => e.topic).filter(Boolean));
   return [...TOPICS.filter((t) => used.has(t)), ...[...used].filter((t) => !TOPICS.includes(t)).sort((a, b) => a.localeCompare(b, 'ru'))];
 };
 
 // Грубая основа слова: «комиссия» находит «комиссии». Короткие слова не режем
 const ENDING = /(ами|ями|ов|ев|ей|ам|ям|ах|ях|ом|ем|[аеиоуыэюяйь]{1,2})$/;
 const stem = (w) => (w.length > 4 ? w.replace(ENDING, '') : w);
-/** Записи, где есть все слова запроса. Совпавшие заголовком — выше. */
-export const search = (list, { q = '', topic = '' } = {}) => {
+/** Записи, где есть все слова запроса. Совпавшие заголовком — выше. any: если таких нет, подойдут и с частью слов. */
+export const search = (list, { q = '', topic = '', any = false } = {}) => {
   const words = low(q).split(/[^\p{L}\p{N}]+/u).filter(Boolean).map(stem);
-  const found = list.filter((e) => (!topic || e.topic === topic) && words.every((w) => e.text.includes(w)));
+  const mine = list.filter((e) => !topic || low(e.topic) === low(topic));
+  const found = mine.filter((e) => words.every((w) => e.text.includes(w)));
   if (!words.length) return found;
+  const hits = (e) => words.filter((w) => e.text.includes(w)).length;
+  if (any && !found.length) return mine.filter(hits).sort((a, b) => hits(b) - hits(a));
   const inTitle = (e) => words.every((w) => e.name.includes(w));
   return [...found.filter(inTitle), ...found.filter((e) => !inTitle(e))];
 };

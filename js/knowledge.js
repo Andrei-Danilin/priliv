@@ -3,9 +3,9 @@ import * as D from './domain.js';
 import { TYPES, carry, fresh, filled, webUrl } from './schema.js';
 import { esc, dayYear, countries } from './format.js';
 import { TOPICS, entries, noteState, search, topics } from './notes.js';
-import { sheet, input, select, chips, area, uid } from './forms.js';
+import { sheet, input, select, check, chips, area, uid } from './forms.js';
 
-const FORM = 'type kind name text topic country serviceId accountId source checkedOn checkAgain to docId page quote'.split(' ');
+const FORM = 'type kind name text topic country serviceId accountId source checkedOn checkAgain to docId page quote share'.split(' ');
 const CUT = 90;
 const OLD = { expired: (i) => `<em>было верно до ${dayYear(i.to)}</em>`, stale: () => '<em>пора проверить снова</em>' };
 
@@ -20,7 +20,7 @@ const rows = (app, list) => `<ul class="rows">${list.map((e) => row(app, e)).joi
 /** view — что искали: после записи возвращаемся к тому же поиску. */
 export const knowledgeSheet = (app, view = {}) => {
   const all = entries(app.state, app.today);
-  const names = topics(app.state, app.today);
+  const names = topics(all);
   let now = { q: view.q ?? '', topic: names.includes(view.topic) ? view.topic : '' };
   const s = sheet({
     title: 'База знаний',
@@ -28,7 +28,7 @@ export const knowledgeSheet = (app, view = {}) => {
       ${names.length ? chips('Тема', 'topic', [['', 'Все'], ...names.map((t) => [t, t])], now.topic, 'scroll') : ''}
       <button type="button" class="btn ghost" data-new>Добавить запись</button>
       <div class="two even"><button type="button" class="btn ghost" data-export>Выгрузить всё</button><button type="button" class="btn ghost" data-agent>Правки агента</button></div>
-      <p class="note">Файл со всеми данными, чтобы агент их проверил. Не зашифрован, гражданств, резидентств и подач в нём нет.</p>
+      <p class="note">Файл со всеми данными, чтобы агент их проверил. Не зашифрован, гражданств, резидентств и подач в нём нет, кроме отмеченных «Агенту можно читать».</p>
       <div data-found role="status"></div>`,
     onInput: (v, form) => {
       now = { q: v.q, topic: v.topic ?? '' };
@@ -55,7 +55,7 @@ const noteForm = (app, note, view) => {
   const start = n.accountId ? `accountId:${n.accountId}` : n.serviceId ? `serviceId:${n.serviceId}` : '';
   const targets = [['', 'Не указан'], ...by('service', 'serviceId', 'Сервис'), ...by('account', 'accountId', 'Счёт')];
   if (!targets.some(([k]) => k === start)) targets.push([start, 'Удалённая запись']);
-  const known = [...new Set([...TOPICS, ...topics(state, app.today)])];
+  const known = [...new Set([...TOPICS, ...topics(entries(state, app.today))])];
   const docs = D.list(state, 'doc').sort((a, b) => a.name.localeCompare(b.name)).map((d) => [d.id, d.name]);
   if (n.docId && !D.get(state, n.docId)) docs.push([n.docId, 'Удалённый документ']);
   const link = /^https?:/i.test(n.source ?? '') && webUrl(n.source);
@@ -74,13 +74,14 @@ const noteForm = (app, note, view) => {
         ${docs.length ? select('Документ', 'docId', [['', 'Не указан'], ...docs], n.docId ?? '') : ''}
         ${input('Страница', 'page', n.page ?? '', 'inputmode="numeric" autocomplete="off"')}
         ${area('Цитата', 'quote', n.quote, 'rows="3" maxlength="1000"')}</details>
-      <p class="note">Пароли, номера карт и документов сюда не пиши. Чат её не видит. В файл из «Выгрузить всё» она попадает.</p>`,
+      ${check('Агенту можно читать', 'share', n.share, 'Чат сможет отправить эту запись в Google, когда ты о ней спросишь. Увидит её и агент через MCP.')}
+      <p class="note">Пароли, номера карт и документов сюда не пиши. В файл из «Выгрузить всё» запись входит и без отметки.</p>`,
     onSave: (v) => {
       const [key, id] = v.target.split(':');
       const page = v.page.trim() ? Number(v.page) : undefined;
       if (page !== undefined && !(Number.isInteger(page) && page > 0)) throw new Error('Страница: введи целое число');
       const next = { ...carry(note, FORM), id: note?.id ?? uid(), type: 'note',
-        ...filled({ name: v.name.trim(), text: v.text.trim(), topic: v.topic.trim(), country: v.country, source: v.source.trim(), checkedOn: v.checkedOn, checkAgain: v.checkAgain, to: v.to, docId: v.docId, page, quote: v.quote.trim(), ...(key && { [key]: id }) }) };
+        ...filled({ name: v.name.trim(), text: v.text.trim(), topic: v.topic.trim(), country: v.country, source: v.source.trim(), checkedOn: v.checkedOn, checkAgain: v.checkAgain, to: v.to, docId: v.docId, page, quote: v.quote.trim(), share: v.share && true, ...(key && { [key]: id }) }) };
       return back((s) => D.put(s, fresh(next)), 'Запись сохранена');
     },
     onDelete: note && (() => back((s) => D.remove(s, note.id), 'Запись удалена')),
