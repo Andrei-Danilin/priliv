@@ -1,0 +1,50 @@
+name: CI
+
+# Проверяет PR в dev и main. pages.yml вызывает эти же проверки перед публикацией.
+# На push в dev отдельного запуска нет: PR уже проверен вместе с базовой веткой.
+on:
+  pull_request:
+    branches: [dev, main]
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    name: Модульные тесты
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      # тесты используют только встроенные модули Node, npm ci здесь не нужен
+      - run: npm test
+
+  e2e:
+    name: Сценарий в браузере
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps --only-shell chromium
+      - run: npm run test:e2e
+      - name: Сохранить скриншоты
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: screenshots
+          path: tests/e2e/shots/*.png
+          retention-days: 7

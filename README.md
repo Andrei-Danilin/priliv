@@ -4,13 +4,7 @@
 
 ## Запуск
 
-1. **Публичный репозиторий `priliv`**: сюда идёт код из этой папки.
-   ```bash
-   cd priliv
-   git init -b main && git add . && git commit -m "Priliv 1.0"
-   git remote add origin git@github.com:<имя>/priliv.git && git push -u origin main
-   ```
-   Settings → Pages → Deploy from a branch → `main`, `/ (root)`. Адрес: `https://<имя>.github.io/priliv/`.
+1. **Публичный репозиторий `priliv`**: здесь лежит код. Один раз включи публикацию: Settings → Pages → Source → **GitHub Actions**. Дальше каждое слияние в `main` проверяется и публикуется само. Адрес: `https://<имя>.github.io/priliv/`.
 2. **Приватный репозиторий `priliv-data`**: создай с README, больше ничего не нужно.
 3. **Токен**: Settings → Developer settings → Fine-grained tokens. Repository access: только `priliv-data`. Permissions: Contents → Read and write. Больше никаких прав.
 4. **iPhone**: открой адрес в Safari, «Поделиться» → «На экран Домой», и дальше работай **только с иконки**. У приложения с иконки своё хранилище, а данные обычной вкладки Safari может удалить после недели без посещений.
@@ -38,3 +32,5 @@
 
 `npm install`, затем: `npm test` — быстрые тесты, `npm run test:e2e` — сценарий в браузере (один раз выполни `npx playwright install chromium`), `npm start` — локальный запуск, `npm run demo` — HTML-пример. Расчёты лежат в `js/domain.js`: чистые функции без DOM.
 При изменении списка файлов обнови `FILES` и `CACHE` в `sw.js`.
+
+Изменения идут через ветку и PR в `dev`, выпуск — PR из `dev` в `main`. Правила работы: `docs/workflow.md`.
