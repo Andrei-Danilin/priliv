@@ -20,7 +20,7 @@ const account = (state, name) => {
   throw new Error(found.length ? `Под «${name}» подходят несколько счетов: ${found.map((a) => a.name).join(', ')}` : `Счёта «${name}» нет. Названия есть в accounts`);
 };
 const nameOf = (state, id) => (id ? D.get(state, id)?.name ?? 'удалённый счёт' : undefined);
-const day = (v, what) => { if (v == null || v === '') return null; if (!DATE.test(v)) throw new Error(`${what}: нужна дата ГГГГ-ММ-ДД`); return v; };
+const day = (v, what) => { if (v == null || v === '') return null; if (!DATE.test(v) || Number.isNaN(Date.parse(v))) throw new Error(`${what}: нужна дата ГГГГ-ММ-ДД`); return v; };
 const base = (state) => D.get(state, 'settings')?.base ?? 'USD';
 
 const accounts = (state, _, today) => {
@@ -43,7 +43,8 @@ const forecast = (state, { months }, today) => {
 };
 
 const plan = (state, { until }, today) => {
-  const to = day(until, 'until') ?? D.addDays(today, 60);
+  const far = D.addDays(today, 366); // дальше считать долго, а ответа это не меняет
+  const asked = day(until, 'until') ?? D.addDays(today, 60); const to = asked < far ? asked : far;
   return { until: to, events: D.pending(state, today, to).slice(0, ROWS).map((p) => filled({ name: p.rule.name, kind: p.rule.kind, date: p.date, latest: p.latest === p.date ? null : p.latest, late: p.late, amount: sumUp(p.amount), currency: p.rule.currency, category: p.rule.category, account: nameOf(state, p.rule.accountId), toAccount: nameOf(state, p.rule.toAccountId) })),
     monthlyBudgets: D.list(state, 'rule').filter((r) => r.freq === 'budget' && !r.paused).map((r) => ({ name: r.name, category: r.category, amount: sumUp(r.amount), currency: r.currency })) };
 };
@@ -94,7 +95,7 @@ const fn = (name, label, description, properties, run, required = []) => ({ name
 const LIST = [
   fn('accounts', 'Счета и остатки', 'Счета, остатки на сегодня, сколько всего и сколько доступно.', {}, accounts),
   fn('forecast', 'Прогноз', 'Прогноз по месяцам: доход, расход, остаток на конец. Какие счета, когда и на сколько пополнить (topUp).', { months: { type: 'integer', description: 'На сколько месяцев вперёд, 0–12' } }, forecast),
-  fn('plan', 'План и просроченное', 'Ожидаемые доходы, платежи и переводы по плану, что опаздывает, месячные бюджеты.', { until: str('До какой даты, ГГГГ-ММ-ДД. Без неё 60 дней') }, plan),
+  fn('plan', 'План и просроченное', 'Ожидаемые доходы, платежи и переводы по плану, что опаздывает, месячные бюджеты.', { until: str('До какой даты, ГГГГ-ММ-ДД. Без неё 60 дней, не дальше года') }, plan),
   fn('operations', 'Операции', `Прошлые операции: итоги по видам и до ${ROWS} последних записей. Нужны только итоги — укажи group, тогда самих записей не будет. Это лучше, если записи не нужны для ответа.`, {
     kind: str('Вид', { enum: ['income', 'expense', 'transfer'] }), from: str('С даты, ГГГГ-ММ-ДД'), to: str('По дату, ГГГГ-ММ-ДД'), category: str('Категория расхода, точно'), account: str('Название счёта'), text: str('Часть заметки'),
     group: str('Разбить итоги', { enum: Object.keys(GROUPS) }) }, operations),

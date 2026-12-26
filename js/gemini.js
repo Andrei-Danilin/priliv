@@ -110,12 +110,15 @@ export const askGemini = async (ai, { prompt, schema }, { bytes, mime, url }) =>
 };
 
 const ROUNDS = 6; // запросов к приложению подряд на один вопрос
+export const TURNS = 5; // вопросов в памяти чата: вместе с ними заново уходят и прежние ответы приложения
+/** Последние вопросы целиком: запрос агента нельзя оторвать от ответа на него. */
+const recent = (steps) => { const from = steps.flatMap((s, i) => (s.type === 'user_input' ? [i] : [])).slice(-TURNS)[0] ?? 0; return steps.slice(from); };
 /**
  * Вопрос в чате. history — шаги прежнего разговора, run(name, args) — ответ приложения на запрос агента.
  * Между запросами проверяется alive(): чат закрыли — данные больше не уходят. Возвращает { text, history } или null.
  */
 export const chatGemini = async (ai, { rules, tools, run, alive = () => true }, history, question) => {
-  const steps = [...history, { type: 'user_input', content: [{ type: 'text', text: question }] }];
+  const steps = recent([...history, { type: 'user_input', content: [{ type: 'text', text: question }] }]);
   for (let i = 0; i < ROUNDS; i++) {
     const body = await send(ai, { system_instruction: rules, tools, input: steps }, 'Попробуй позже');
     if (!alive()) return null;

@@ -30,6 +30,10 @@ test('операции: отбор, итоги по валютам, группы
   assert.equal(ask(s, 'operations', { text: 'КОФ' }).rows[0].note, 'Кофе'); assert.equal(ask(s, 'operations', { account: 'банк', kind: 'income' }).totals[0].inBase, 50); assert.deepEqual(ask(s, 'operations', { to: '2020-01-01' }).totals, []);
   const many = Array.from({ length: 60 }, (_, i) => tx(`m${i}`, {})); const big = ask(make(acc('a', 'Банк'), ...many), 'operations', {}); assert.equal(big.totals[0].count, 60); assert.equal(big.shown, 50); assert.equal(big.rows.length, 50);
 });
+test('план: далёкая дата ограничена годом', () => {
+  const s = make(acc('a', 'А'), { id: 'r', type: 'rule', kind: 'expense', name: 'Аренда', amount: 1, currency: 'USD', accountId: 'a', freq: 'week', interval: 1, start: '2027-01-01', category: 'Дом' });
+  const p = ask(s, 'plan', { until: '9999-12-31' }); assert.equal(p.until, D.addDays(today, 366)); assert.equal(p.events.length, 50); assert.equal(ask(s, 'plan', { until: '2027-01-02' }).events.length, 1); assert.match(ask(s, 'plan', { until: '2027-99-99' }).error, /ГГГГ/);
+});
 test('ошибка в запросе возвращается агенту, а не ломает чат', () => {
   const s = make(acc('a', 'Банк USD'), acc('b', 'Банк ARS', 'ARS'));
   for (const [name, args, re] of [['operations', { account: 'Банк' }, /несколько/], ['operations', { account: 'Нет' }, /нет/], ['operations', { from: 'вчера' }, /ГГГГ/], ['operations', { category: 'Яхты' }, /Есть: Еда/], ['transfer_ways', { from: 'Банк USD', to: 'Банк ARS' }, /больше нуля/], ['wipe', {}, /нет/], ['constructor', {}, /нет/]]) assert.match(ask(s, name, args).error, re, name);
@@ -49,6 +53,8 @@ test('разговор: запрос к приложению, ответ, про
   assert.deepEqual(asked[1].input.map((x) => x.type), ['user_input', 'thought', 'function_call', 'function_result']); assert.deepEqual(asked[1].input[1], call.steps[0]);
   assert.deepEqual(asked[1].input[3], { type: 'function_result', call_id: 'c1', name: 'accounts', result: [{ type: 'text', text: '{"total":5}' }] });
   const next = await talk([said('Да')], {}, got.history); assert.equal(next.asked[0].input.length, 6);
+  let { history } = got; for (let i = 0; i < 8; i++) history = (await talk([call, said('Да')], {}, history)).got.history;
+  assert.equal(history.filter((x) => x.type === 'user_input').length, 5); assert.equal(history[0].type, 'user_input'); assert.equal(history.filter((x) => x.type === 'function_call').length, history.filter((x) => x.type === 'function_result').length);
 });
 test('разговор: чат закрыли, пустой ответ, бесконечные запросы', async () => {
   let runs = 0; const shut = await talk([call], { alive: () => false, run: () => { runs += 1; } }); assert.equal(shut.got, null); assert.equal(shut.asked.length, 1); assert.equal(runs, 0);

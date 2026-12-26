@@ -35,6 +35,7 @@ const mk = async (o = {}) => {
     if (q.method() === 'OPTIONS') return j(r, 204);
     if (q.headers()['x-goog-api-key'] !== 'g-key') return j(r, 400, [{ error: { details: [{ reason: 'API_KEY_INVALID' }] } }]);
     gemini.asked.push(q.postDataJSON());
+    if (gemini.wait) await gemini.wait;
     if (gemini.steps?.length) return j(r, 200, { status: 'completed', steps: gemini.steps.shift() });
     return j(r, 200, { status: 'completed', steps: [{ type: 'model_output', content: [{ type: 'text', text: JSON.stringify(gemini.answer) }] }] });
   });
@@ -470,7 +471,10 @@ const CASES = {
       assert.match(await p.locator('#sheet .talk').innerText(), /Сколько <u>денег<\/u>\?[\s\S]*<i>1234 USD<\/i>[\s\S]*Ушло в Google: Счета и остатки/); await p.click('#sheet .talk summary'); assert.match(await p.locator('#sheet .talk pre').innerText(), /Счёт <b>/); await narrow(p, `53-answer-${k}`);
       const [one, two] = gemini.asked; assert.ok(!JSON.stringify(one).includes('Счёт <b>')); assert.ok(!JSON.stringify(one).includes('1234')); assert.match(JSON.stringify(two.input.at(-1)), /1234/); assert.ok(!JSON.stringify(gemini.asked).includes('g-key'));
       await p.click('#sheet [type=submit]'); assert.match(await p.locator('#sheet .err').innerText(), /Напиши вопрос/);
-      await p.click('[data-close]'); await p.click('main [data-act=chat]'); assert.equal(await p.locator('#sheet .talk').count(), 0); await p.click('[data-close]');
+      await p.click('[data-close]'); await p.click('main [data-act=chat]'); assert.equal(await p.locator('#sheet .talk').count(), 0);
+      const before = gemini.asked.length; let go; gemini.wait = new Promise((r) => { go = r; }); gemini.steps = [[{ type: 'function_call', id: 'c', name: 'accounts', arguments: {} }]];
+      await p.fill('#sheet [name=question]', 'Сколько?'); await p.click('#sheet [type=submit]'); await p.locator('#sheet [data-wait]', { hasText: 'думает' }).waitFor(); await p.click('[data-close]'); go(); gemini.wait = null; // закрыли посреди ответа: остатки не уходят
+      await p.getByText('В Google уже ушло: вопрос').waitFor(); assert.equal(gemini.asked.length, before + 1);
     }
   },
   'Gemini: ключ, тарифы из PDF, выписка с фото': async () => {
