@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { TYPES, problems, carry } from '../js/schema.js';
+import { TYPES, problems, carry, webUrl } from '../js/schema.js';
 import * as D from '../js/domain.js';
 import { demoState } from '../js/demo.js';
 import { fieldsDoc } from '../tools/build-fields.mjs';
@@ -85,4 +85,16 @@ test('вместе со счётом удаляются его документ�
   const s = [{ id: 'a', type: 'account' }, { id: 'd', type: 'doc', accountId: 'a' }, { id: 't', type: 'term', accountId: 'a' }, { id: 'o', type: 'term', accountId: 'b' }, { id: 'x', type: 'tx', accountId: 'a' }].reduce((x, i) => D.put(x, i, 1), D.emptyState());
   const next = D.removeAccount(s, 'a', 2);
   assert.deepEqual(Object.values(next.items).filter((i) => !i.deleted).map((i) => i.id), ['o', 'x']);
+});
+
+test('адрес сервиса: только http и https, без пароля внутри', () => {
+  assert.equal(webUrl(' example.com/a?b=1 '), 'https://example.com/a?b=1');
+  assert.equal(webUrl('http://example.com'), 'http://example.com');
+  assert.equal(webUrl('пример.рф'), 'https://пример.рф');
+  for (const bad of ['', null, undefined, 'просто текст', 'example', 'javascript:alert(1)', 'javascript://example.com/%0aalert(1)', 'JavaScript://example.com', 'data:text/html,x', 'file:///etc/x.y', 'ftp://example.com', 'mailto:a@example.com', 'https://user:pass@example.com', 'java\nscript:alert(1)']) assert.equal(webUrl(bad), '', String(bad));
+  const rule = { id: 'p', type: 'rule', kind: 'expense', name: 'Облако', amount: 10, currency: 'USD', accountId: 'a', freq: 'month', interval: 1, start: '2027-01-10', category: 'Подписки' };
+  assert.deepEqual(problems(rule), []); // старая запись без новых полей
+  assert.deepEqual(problems({ ...rule, url: 'https://example.com', note: 'Семейный' }), []);
+  assert.deepEqual(problems({ ...rule, url: 'javascript:alert(1)' }).map((p) => p.field), ['url']);
+  assert.deepEqual(problems({ ...rule, kind: 'income', category: undefined, url: 'https://example.com' }).map((p) => p.field), ['url']);
 });

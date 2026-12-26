@@ -93,9 +93,11 @@ npm run fields      # docs/fields.md из js/schema.js
 
 - **account**: `name, currency, opening, locked`. `opening` — остаток до первой операции. Текущий остаток вычисляется, а не хранится. `locked` — деньги трудно вывести.
 - **tx**: `kind` (`income | expense | transfer`), `date, accountId, amount, note, category`. У перевода ещё `toAccountId, toAmount, route, loss`. `loss` — процент потерь по курсу на момент записи, потом не пересчитывается. `ruleId` + `ruleDate` связывают операцию с событием плана.
-- **rule** (план): `kind, name, amount, currency, accountId, freq, interval, start`. Необязательные: `end, paused, skips[], from, category, delay` (доход), `toAccountId, loss` (перевод), `index { pct, every, next }`.
+- **rule** (план): `kind, name, amount, currency, accountId, freq, interval, start`. Необязательные: `end, paused, skips[], from, category, note, url` (расход), `delay` (доход), `toAccountId, loss` (перевод), `index { pct, every, next }`.
   - `freq`: `once | week | month | budget`. `budget` — трата, размазанная по дням месяца.
   - Валюта правила может отличаться от валюты счёта.
+  - Подписка — не отдельный тип: это расход с `freq` `week` или `month` и категорией «Подписки» (`D.isSubscription()`). «План» показывает такие записи своим списком. Название категории хранится в самой записи, поэтому переименование в настройках список не опустошает. Но расход с новым названием в него не попадёт: подписки добавлять кнопкой в разделе «Подписки».
+  - `url` превращать в ссылку только через `webUrl()` из `js/schema.js`: он пропускает лишь `http` и `https`.
 - **settings** (`id: 'settings'`): `base, categories, currencies, routes`. Списков нет — действуют начальные из `js/domain.js`. Читать через `D.currencies()`, `D.categories()`, `D.routes()`.
 - **rates** (`id: 'rates'`): `values { ARS: { v, manual } }, arsSource, date`. Курс — единиц валюты за 1 USD.
 

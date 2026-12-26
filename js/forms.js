@@ -1,5 +1,5 @@
 import * as D from './domain.js';
-import { TYPES, carry } from './schema.js';
+import { TYPES, carry, webUrl } from './schema.js';
 import { esc, field, tidy, num, pct, about, day, dayYear, plural } from './format.js';
 
 const dlg = () => document.getElementById('sheet');
@@ -43,6 +43,7 @@ export const sheet = ({ title, body, save = 'Сохранить', onSave, onDele
 export const input = (label, name, value = '', attrs = '', hint = '') => `<label class="f"><span>${label}</span><input name="${name}" value="${esc(value)}" ${attrs}>${hint ? `<small>${hint}</small>` : ''}</label>`;
 export const select = (label, name, opts, value) => `<label class="f"><span>${label}</span><select name="${name}">${opts.map(([v, t]) => `<option value="${esc(v)}" ${String(v) === String(value) ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`;
 const chips = (label, name, opts, value) => `<fieldset class="f"><legend>${label}</legend><div class="chips">${opts.map(([v, t]) => `<label><input type="radio" name="${name}" value="${esc(v)}" ${v === value ? 'checked' : ''}><span>${esc(t)}</span></label>`).join('')}</div></fieldset>`;
+const area = (label, name, value = '', attrs = '') => `<label class="f"><span>${label}</span><textarea name="${name}" ${attrs}>${esc(value)}</textarea></label>`;
 export const check = (label, name, on, hint = '') => `<label class="check"><input type="checkbox" name="${name}" ${on ? 'checked' : ''}><span>${label}${hint ? `<small>${hint}</small>` : ''}</span></label>`;
 export const seg = (name, opts, value) => `<div class="seg" role="radiogroup">${opts.map(([v, t]) => `<label><input type="radio" name="${name}" value="${v}" ${v === value ? 'checked' : ''}><span>${t}</span></label>`).join('')}</div>`;
 const NUM = 'inputmode="decimal" autocomplete="off" data-num';
@@ -55,12 +56,26 @@ const withGone = (state, id) => (id && !D.get(state, id) ? [[id, 'Удалённ
 const needAccount = (id) => { if (!id) throw new Error('Выбери счёт'); };
 // Поля, которыми управляет форма. Остальные поля записи правка не трогает.
 const TX_FORM = 'kind date accountId amount note category toAccountId toAmount route routeId loss fee feeCurrency feeAccountId origin proof declarationIds ruleId ruleDate'.split(' ');
-const RULE_FORM = 'kind name amount currency accountId toAccountId freq interval start end from paused category delay loss index'.split(' ');
+const RULE_FORM = 'kind name amount currency accountId toAccountId freq interval start end from paused category delay loss index url note'.split(' ');
 export const showIf = (form, sel, on) => form.querySelectorAll(sel).forEach((n) => { n.hidden = !on; });
 
 // ---------- повтор ----------
-const FREQ = [['month1', 'Каждый месяц'], ['budget', 'Понемногу весь месяц'], ['once', 'Один раз'], ['week1', 'Каждую неделю'], ['week2', 'Раз в 2 недели'], ['month2', 'Раз в 2 месяца'], ['month3', 'Раз в 3 месяца'], ['month6', 'Раз в полгода'], ['month12', 'Раз в год']];
+const FREQ = [['month1', 'Каждый месяц'], ['budget', 'Понемногу весь месяц'], ['once', 'Один раз'], ['week1', 'Каждую неделю'], ['week2', 'Раз в 2 недели'], ['month2', 'Раз в 2 месяца'], ['month3', 'Раз в 3 месяца'], ['month6', 'Раз в полгода'], ['month12', 'Раз в год'], ['custom', 'Другой период']];
 const schedule = (f) => { const m = /^(month|week)(\d+)$/.exec(f); return { freq: m ? m[1] : f, interval: m ? Number(m[2]) : 1 }; };
+const UNITS = [['week', 'Недели'], ['month', 'Месяцы'], ['year', 'Годы']];
+/** Повтор записи для полей формы. Периода нет в списке — «Другой период», иначе сохранение подменило бы его. */
+export const repeatFields = ({ freq, interval }) => {
+  if (freq !== 'week' && freq !== 'month') return { freq, every: '', unit: 'month' };
+  const n = interval || 1;
+  if (FREQ.some(([f]) => f === freq + n)) return { freq: freq + n, every: '', unit: 'month' };
+  return freq === 'month' && n % 12 === 0 ? { freq: 'custom', every: n / 12, unit: 'year' } : { freq: 'custom', every: n, unit: freq };
+};
+export const readRepeat = (v) => {
+  if (v.freq !== 'custom') return schedule(v.freq);
+  const n = D.parseNum(v.every);
+  if (!Number.isInteger(n) || n < 1 || n > 99) throw new Error('Период: целое число от 1 до 99');
+  return v.unit === 'year' ? { freq: 'month', interval: n * 12 } : { freq: v.unit, interval: n };
+};
 const REPEAT = [['', 'Не повторять'], ...FREQ.filter(([f]) => /\d$/.test(f))];
 /**
  * Запись плана по операции. Начинается с даты самой операции, поэтому та подтверждает первое событие (ruleId + ruleDate).
@@ -273,23 +288,28 @@ export const ruleForm = (app, { rule, kind = 'expense', preset } = {}) => {
   const toId = r.toAccountId ?? accounts.find((a) => a.id !== accountId)?.id;
   const currency = r.currency ?? D.get(state, accountId)?.currency ?? 'USD';
   const names = { income: 'Доход', expense: 'Расход', transfer: 'Перевод' };
-  const freqs = FREQ.filter(([f]) => f !== 'budget' || r.kind === 'expense');
+  const sub = D.isSubscription(r);
+  const freqs = FREQ.filter(([f]) => (sub ? f !== 'budget' && f !== 'once' : f !== 'budget' || r.kind === 'expense'));
+  const rep = repeatFields(r);
   const cats = [...new Set([...D.categories(state), ...(r.category ? [r.category] : [])])];
   let curTouched = !!r.currency;
   let catTouched = !!r.category;
   sheet({
-    title: rule ? names[r.kind] : `${names[r.kind]} в план`,
-    focus: rule || preset ? null : '[name=name]',
-    body: `${input('Название', 'name', r.name, `required maxlength="60" autocomplete="off" placeholder="${{ income: 'Зарплата, контракт', expense: 'Аренда, школа, еда', transfer: 'Пополнение счёта' }[r.kind]}"`)}
+    title: sub ? (rule ? 'Подписка' : 'Новая подписка') : rule ? names[r.kind] : `${names[r.kind]} в план`,
+    focus: rule || r.name ? null : '[name=name]',
+    body: `${input('Название', 'name', r.name, `required maxlength="60" autocomplete="off" placeholder="${{ income: 'Зарплата, контракт', expense: sub ? 'Музыка, облако, связь' : 'Аренда, школа, еда', transfer: 'Пополнение счёта' }[r.kind]}"`)}
       <div class="two">${input('Сумма', 'amount', field(r.amount), `${NUM} placeholder="0"`)}${select('Валюта', 'currency', D.currencies(state).map((c) => [c, c]), currency)}</div>
       ${chips(r.kind === 'income' ? 'На счёт' : 'Со счёта', 'accountId', accOpts(state), accountId)}
       ${r.kind === 'transfer' ? chips('На счёт', 'toAccountId', accOpts(state), toId) : ''}
       ${r.kind === 'expense' ? select('Категория', 'category', cats.map((c) => [c, c]), r.category ?? (cats.includes('Другое') ? 'Другое' : cats[0])) : ''}
-      ${select('Как часто', 'freq', freqs, r.freq === 'month' || r.freq === 'week' ? r.freq + (r.interval || 1) : r.freq)}
+      ${select('Как часто', 'freq', freqs, rep.freq)}
+      <div class="two even" data-custom>${input('Раз в сколько', 'every', rep.every, 'inputmode="numeric" autocomplete="off" placeholder="4"')}${select('Период', 'unit', UNITS, rep.unit)}</div>
       <p class="note" data-budget>Для трат без точной даты, например еды. Записанные расходы этой категории уменьшают остаток на месяц.</p>
       ${input('<i data-start></i>', 'start', r.start, 'type="date" required')}
       ${r.kind === 'income' ? input('Может задержаться, дней', 'delay', r.delay || '', 'inputmode="numeric" autocomplete="off" placeholder="0"', 'Прогноз рассчитывает на самую позднюю дату.') : ''}
       ${r.kind === 'transfer' ? input('Потери на переводе, %', 'loss', field(r.loss), 'inputmode="decimal" autocomplete="off" placeholder="0"') : ''}
+      ${r.kind === 'expense' ? `<div data-url>${input('Адрес сервиса', 'url', r.url, 'inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" maxlength="500" placeholder="example.com"')}</div>` : ''}
+      ${area('Заметка', 'note', r.note, 'rows="2" maxlength="500"')}
       <details class="more" ${r.index || r.end || r.paused ? 'open' : ''}><summary>Индексация и срок</summary>
         ${r.kind === 'transfer' ? '' : `<div class="two">${input('Рост, %', 'ixPct', field(r.index?.pct), 'inputmode="decimal" autocomplete="off" placeholder="0"')}${input('Раз в N мес', 'ixEvery', r.index?.every ?? '', 'inputmode="numeric" autocomplete="off" placeholder="3"')}</div>
         ${input('Ближайшее повышение', 'ixNext', r.index?.next ?? '', 'type="date"')}`}
@@ -298,6 +318,7 @@ export const ruleForm = (app, { rule, kind = 'expense', preset } = {}) => {
       </details>`,
     onInput: (v, form, target) => {
       showIf(form, '[data-budget]', v.freq === 'budget');
+      showIf(form, '[data-custom]', v.freq === 'custom');
       form.querySelector('[data-start]').textContent = v.freq === 'once' ? 'Дата' : v.freq === 'budget' ? 'Считать с' : 'Ближайшая дата';
       if (target?.name === 'currency') curTouched = true;
       if (target?.name === 'category') catTouched = true;
@@ -306,6 +327,7 @@ export const ruleForm = (app, { rule, kind = 'expense', preset } = {}) => {
         const hit = cats.find((c) => v.name.toLowerCase().includes(c.toLowerCase()));
         if (hit) form.elements.category.value = hit;
       }
+      if (r.kind === 'expense') showIf(form, '[data-url]', !!r.url || form.elements.category.value === D.SUBSCRIPTIONS);
       if (target?.name === 'accountId' && !curTouched) form.elements.currency.value = D.get(state, v.accountId).currency;
     },
     onSave: (v) => {
@@ -315,8 +337,13 @@ export const ruleForm = (app, { rule, kind = 'expense', preset } = {}) => {
       needAccount(v.accountId);
       if (r.kind === 'transfer') needAccount(v.toAccountId);
       const amount = positive(v.amount);
-      const next = { ...carry(rule, RULE_FORM), id: rule?.id ?? uid(), type: 'rule', kind: r.kind, name, amount, currency: v.currency, accountId: v.accountId, ...schedule(v.freq), start: v.start };
+      const next = { ...carry(rule, RULE_FORM), id: rule?.id ?? uid(), type: 'rule', kind: r.kind, name, amount, currency: v.currency, accountId: v.accountId, ...readRepeat(v), start: v.start };
       if (r.kind === 'expense') next.category = v.category;
+      if (v.url?.trim()) {
+        next.url = webUrl(v.url);
+        if (!next.url) throw new Error('Адрес сервиса: нужен сайт, например example.com');
+      }
+      if (v.note.trim()) next.note = v.note.trim();
       const p = (s, what, max) => { if (!s?.trim()) return 0; const x = D.parseNum(s, { thousands: false }); if (!(x >= 0 && x <= max)) throw new Error(`${what}: число от 0 до ${max}`); return x; };
       if (r.kind === 'income') next.delay = Math.round(p(v.delay, 'Задержка', 60));
       if (r.kind === 'transfer') {
@@ -362,7 +389,7 @@ export const duePreset = (state, rule, date, today) => {
 export const confirmDue = (app, rule, date) => txForm(app, { kind: rule.kind, preset: duePreset(app.state, rule, date, app.today) });
 export const dueSheet = (app, rule, date) => {
   const verb = { income: 'Пришло', expense: 'Оплачено', transfer: 'Переведено' }[rule.kind];
-  const s = sheet({ title: `${rule.name}, ${day(date)}`, body: `<div class="stack"><button type="button" class="btn" data-x="ok">${verb}</button><button type="button" class="btn ghost" data-x="skip">Пропустить этот раз</button><button type="button" class="btn ghost" data-x="edit">Изменить в плане</button></div>` });
+  const s = sheet({ title: `${rule.name}, ${day(date)}`, body: `<div class="stack"><button type="button" class="btn" data-x="ok">${verb}</button><button type="button" class="btn ghost" data-x="skip">Пропустить этот раз</button><button type="button" class="btn ghost" data-x="edit">Изменить в плане</button>${webUrl(rule.url) ? `<a class="btn ghost" href="${esc(webUrl(rule.url))}" target="_blank" rel="noopener noreferrer">Открыть сайт сервиса</a>` : ''}</div>` });
   s.form.onclick = (e) => {
     const x = e.target.dataset?.x;
     if (x === 'ok') confirmDue(app, rule, date);

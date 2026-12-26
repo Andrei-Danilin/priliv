@@ -372,6 +372,7 @@ const ACTIONS = {
   tx: (d) => txForm(app, { tx: D.get(app.state, d.id) }),
   add: () => txForm(app),
   compare: () => compareSheet(app),
+  subscription: () => ruleForm(app, { preset: { category: D.SUBSCRIPTIONS } }),
   watch: () => watchSheet(app),
   incomes: () => incomesSheet(app),
   filing: (d) => filingSheet(app, d.id, +d.year),

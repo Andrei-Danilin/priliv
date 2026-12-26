@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as D from '../js/domain.js';
 import { problems } from '../js/schema.js';
-import { repeatRule, nextRepeat, duePreset } from '../js/forms.js';
+import { repeatRule, nextRepeat, repeatFields, readRepeat, duePreset } from '../js/forms.js';
 
 const today = '2026-12-26';
 const base = [{ id: 'u', type: 'account', name: 'Счёт', currency: 'USD', opening: 1000 }];
@@ -39,6 +39,16 @@ test('повтор: ближайшая дата и название без за�
   const rule = repeatRule(income, 'week2', 'USD', today, 'r');
   assert.equal(rule.name, 'Доход'); assert.deepEqual(problems(rule), []);
   assert.equal(repeatRule(pay(), 'month1', 'USD', today, 'r').name, 'Дом');
+});
+
+test('свой период: правка записи его не меняет', () => {
+  for (const r of [{ freq: 'month', interval: 1 }, { freq: 'month', interval: 4 }, { freq: 'month', interval: 12 }, { freq: 'month', interval: 24 }, { freq: 'week', interval: 2 }, { freq: 'week', interval: 6 }]) {
+    const f = repeatFields(r);
+    assert.deepEqual(readRepeat({ ...f, every: String(f.every) }), r);
+  }
+  assert.deepEqual(repeatFields({ freq: 'month', interval: 24 }), { freq: 'custom', every: 2, unit: 'year' });
+  assert.deepEqual(readRepeat({ freq: 'once' }), { freq: 'once', interval: 1 });
+  for (const every of ['', '0', '1,5', 'два', '100']) assert.throws(() => readRepeat({ freq: 'custom', every, unit: 'month' }), /от 1 до 99/);
 });
 test('подтверждение перевода: «Пришло» с плановыми потерями, как в прогнозе', () => {
   const eur = { id: 'e', type: 'account', name: 'Евро', currency: 'EUR', opening: 0 };
