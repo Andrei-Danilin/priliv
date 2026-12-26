@@ -49,7 +49,7 @@ const NUM = 'inputmode="decimal" autocomplete="off" data-num';
 const amountBox = (name, value, cur, label) => `<label class="big"><span>${label}</span><span class="line"><input name="${name}" value="${esc(value)}" ${NUM} placeholder="0"><b data-cur>${esc(cur)}</b></span></label>`;
 
 const positive = (s, what = 'сумму') => { const v = D.parseNum(s); if (!(v > 0)) throw new Error(`Введи ${what} больше нуля`); return v; };
-const accOpts = (state) => D.list(state, 'account').map((a) => [a.id, a.name]);
+const accOpts = (state) => D.accountGroups(state).flatMap((g) => g.accounts).map((a) => [a.id, a.name]);
 /** Удалённый счёт остаётся в выборе только у операции, которая на нём записана. */
 const withGone = (state, id) => (id && !D.get(state, id) ? [[id, 'Удалённый счёт']] : []);
 const needAccount = (id) => { if (!id) throw new Error('Выбери счёт'); };
@@ -206,41 +206,51 @@ export const txForm = (app, { tx, kind = 'expense', preset } = {}) => {
 };
 
 // ---------- счёт ----------
+export const readBalance = (s) => {
+  const v = s.trim() ? D.parseNum(s) : 0;
+  if (Number.isNaN(v)) throw new Error('Остаток должен быть числом');
+  return v;
+};
+/** На сколько сдвинуть начальный остаток. field() округляет до копеек: без правки пользователя остаток не трогаем. */
+export const movedOpening = (text, now) => (text === field(now) ? 0 : readBalance(text) - now);
+
+/** Правка счёта. Новый счёт открывает js/banks.js. */
 export const accountForm = (app, acc) => {
+  if (!acc) return app.bank();
   const services = D.list(app.state, 'service').sort((a, b) => a.name.localeCompare(b.name));
-  const now = acc ? D.balances(app.state, app.today)[acc.id] : null;
+  const now = D.balances(app.state, app.today)[acc.id];
   const orphans = (s) => D.orphanRules(s, app.today).length;
-  const papers = acc ? D.papersOf(app.state, acc.id).length : 0;
-  const lost = acc ? orphans(D.remove(app.state, acc.id)) - orphans(app.state) : 0;
+  const papers = D.papersOf(app.state, acc.id).length;
+  const lost = orphans(D.remove(app.state, acc.id)) - orphans(app.state);
   const after = [lost && `Из прогноза ${plural(lost, 'выпадет', 'выпадут', 'выпадут')} ${lost} ${plural(lost, 'запись', 'записи', 'записей')} плана`,
     papers && `${lost ? 'удалятся' : 'Удалятся'} условия и документы: ${papers}`].filter(Boolean).join(', ');
   const s = sheet({
-    title: acc ? 'Счёт' : 'Новый счёт',
-    focus: acc ? null : '[name=name]',
-    body: `${input('Название', 'name', acc?.name, 'required maxlength="40" autocomplete="off" placeholder="Банк, кошелёк или наличные"')}
-      ${acc ? `<p class="note">Валюта счёта: ${esc(acc.currency)}</p>` : select('Валюта', 'currency', D.currencies(app.state).map((c) => [c, c]), 'USD')}
-      ${input('Сейчас на счёте', 'balance', acc ? field(now) : '', `inputmode="text" autocomplete="off" data-num placeholder="0"`, acc ? 'Если сумма разошлась с банком, просто впиши верную.' : '')}
-      ${check('Деньги трудно вывести', 'locked', acc?.locked, 'Счёт войдёт в общую сумму, но не в «доступно».')}
-      ${services.length ? select('Сервис', 'serviceId', [['', 'Не указан'], ...services.map((x) => [x.id, x.name])], D.get(app.state, acc?.serviceId)?.id ?? '') : '<p class="note">Банки, биржи и кошельки можно описать в настройках, в разделе «Справочники».</p>'}
-      ${acc ? select('Доступ', 'access', Object.entries(TYPES.account.fields.access.options), acc.access ?? 'ok') : ''}
-      ${acc ? '<p class="note" data-blocked>Деньги останутся в общей сумме, но не в «доступно».</p>' : ''}
-      ${acc ? `<button type="button" class="btn ghost" data-papers>Условия и документы${papers ? `: ${papers}` : ''}</button>` : ''}`,
+    title: 'Счёт',
+    body: `${input('Название', 'name', acc.name, 'required maxlength="40" autocomplete="off" placeholder="Банк, кошелёк или наличные"')}
+      <p class="note">Валюта счёта: ${esc(acc.currency)}</p>
+      <button type="button" class="btn ghost" data-bank>${D.get(app.state, acc.serviceId) ? 'Добавить другую валюту' : 'Наличные, банк, другая валюта'}</button>${D.cashTargets(app.state, acc).length ? '<button type="button" class="btn ghost" data-move>Переложить в другое место</button>' : ''}
+      ${input('Сейчас на счёте', 'balance', field(now), 'inputmode="text" autocomplete="off" data-num placeholder="0"', 'Если сумма разошлась с банком, просто впиши верную.')}
+      ${check('Деньги трудно вывести', 'locked', acc.locked, 'Счёт войдёт в общую сумму, но не в «доступно».')}
+      ${services.length ? select('Сервис', 'serviceId', [['', 'Не указан'], ...services.map((x) => [x.id, x.name])], D.get(app.state, acc.serviceId)?.id ?? '') : '<p class="note">Банки, биржи и кошельки можно описать в настройках, в разделе «Справочники».</p>'}
+      ${select('Доступ', 'access', Object.entries(TYPES.account.fields.access.options), acc.access ?? 'ok')}
+      <p class="note" data-blocked>Деньги останутся в общей сумме, но не в «доступно».</p>
+      <button type="button" class="btn ghost" data-papers>Условия и документы${papers ? `: ${papers}` : ''}</button>`,
     onInput: (v, form) => showIf(form, '[data-blocked]', v.access === 'blocked'),
     onSave: (v) => {
       const name = v.name.trim();
       if (!name) throw new Error('Дай счёту название');
-      const bal = v.balance.trim() ? D.parseNum(v.balance) : 0;
-      if (Number.isNaN(bal)) throw new Error('Остаток должен быть числом');
-      // field() округляет до копеек: без правки пользователя остаток не трогаем
-      const opening = acc ? (v.balance === field(now) ? acc.opening : acc.opening + bal - now) : bal;
-      const next = { ...acc, id: acc?.id ?? uid(), type: 'account', name, currency: acc?.currency ?? v.currency, opening, locked: !!v.locked };
-      for (const [k, value] of [['serviceId', v.serviceId ?? acc?.serviceId], ['access', v.access === 'ok' ? '' : v.access]]) if (value) next[k] = value; else delete next[k];
+      const opening = (acc.opening || 0) + movedOpening(v.balance, now);
+      const next = { ...acc, name, opening, locked: !!v.locked };
+      for (const [k, value] of [['serviceId', v.serviceId ?? acc.serviceId], ['access', v.access === 'ok' ? '' : v.access]]) if (value) next[k] = value; else delete next[k];
       app.commit((s) => D.put(s, next), 'Счёт сохранён');
     },
-    onDelete: acc && (() => app.commit((s) => D.removeAccount(s, acc.id), 'Счёт удалён')),
+    onDelete: () => app.commit((s) => D.removeAccount(s, acc.id), 'Счёт удалён'),
     sure: after ? `Точно удалить? ${after}` : undefined,
   });
-  if (acc) s.form.querySelector('[data-papers]').onclick = () => app.papers(acc.id);
+  s.form.querySelector('[data-papers]').onclick = () => app.papers(acc.id);
+  const move = s.form.querySelector('[data-move]');
+  if (move) move.onclick = () => app.move(acc);
+  s.form.querySelector('[data-bank]').onclick = () => app.bank({ account: acc });
 };
 
 // ---------- правило плана ----------

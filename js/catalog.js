@@ -37,7 +37,9 @@ const serviceForm = (app, service) => {
     onInput: (v, form) => showIf(form, '[data-country]', !['wallet', 'cash'].includes(v.kind)),
     onSave: (v) => {
       const next = { ...carry(service, SERVICE_FORM), id: service?.id ?? uid(), type: 'service', ...filled({ name: v.name.trim(), kind: v.kind, country: ['wallet', 'cash'].includes(v.kind) ? '' : v.country, docsUntil: v.docsUntil }) };
-      return back(app, servicesSheet, (s) => D.put(s, fresh(next)), 'Сервис сохранён');
+      fresh(next);
+      // Счета с названием по образцу «Банк USD» следуют за новым названием
+      return back(app, servicesSheet, (s) => D.put(service && service.name !== next.name ? D.saveBank(s, { service: next }) : s, next), 'Сервис сохранён');
     },
     onDelete: service && (() => back(app, servicesSheet, (s) => D.removeService(s, service.id), 'Сервис удалён')),
     sure: tied ? `Точно удалить? Удалятся и связанные записи: ${tied}` : 'Точно удалить? Счета останутся',

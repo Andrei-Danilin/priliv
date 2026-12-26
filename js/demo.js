@@ -14,7 +14,7 @@ export const demoState = (today) => {
     { id: 's2', type: 'service', name: 'Банк в Аргентине', kind: 'bank', country: 'AR', docsUntil: addMonths(today, 20) },
     { id: 's3', type: 'service', name: 'Кошелёк', kind: 'wallet' },
     acc('us', 'Счёт в США', 'USD', 3400, false, { serviceId: 's1' }), acc('ar', 'Банк в Аргентине', 'ARS', 1950000, false, { serviceId: 's2' }), acc('eu', 'Счёт в Европе', 'EUR', 1250),
-    acc('ru', 'Банк в России', 'RUB', 212000, true, { access: 'limited' }), acc('usdt', 'Кошелёк USDT', 'USDT', 640, false, { serviceId: 's3' }),
+    acc('ru', 'Банк в России', 'RUB', 212000, true, { access: 'limited' }), acc('usdt', 'Кошелёк USDT', 'USDT', 640, false, { serviceId: 's3' }), acc('usdc', 'Кошелёк USDC', 'USDC', 150, false, { serviceId: 's3' }),
     { id: 'r1', type: 'route', name: 'SWIFT', fromServiceId: 's1', toServiceId: 's2', fromCurrency: 'USD', toCurrency: 'ARS', feePct: 0.5, feeFixed: 25, feeCurrency: 'USD', markupPct: 3.5, min: 100, daysMin: 2, daysMax: 4, source: 'Тарифы банка', checkedOn: ago(20) },
     { id: 'r2', type: 'route', name: 'Обменник', fromCurrency: 'USD', toCurrency: 'ARS', feePct: 2, max: 500, daysMin: 1, daysMax: 1 },
     { id: 'r3', type: 'route', name: 'P2P', fromCurrency: 'USDT', toCurrency: 'ARS', feePct: 0, markupPct: 1.2, source: 'Объявления на бирже', checkedOn: ago(400) },

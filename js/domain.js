@@ -74,6 +74,46 @@ export const removeService = (state, id, now = Date.now()) => {
   return list(next, 'account').filter((a) => a.serviceId === id).reduce((s, { serviceId, ...a }) => put(s, a, now), next);
 };
 
+// ---------- банк с несколькими валютами ----------
+// Валюта = отдельный счёт. Банк — это сервис, на который такие счета ссылаются.
+/** Счета по банкам: [{ service, accounts }]. Счёт без сервиса — сам по себе, service: null. */
+export const accountGroups = (state) => {
+  const out = []; const by = {};
+  for (const a of list(state, 'account')) {
+    const service = get(state, a.serviceId);
+    if (service && by[service.id]) by[service.id].accounts.push(a);
+    else { const g = { service, accounts: [a] }; out.push(g); if (service) by[service.id] = g; }
+  }
+  return out;
+};
+/** Наличные — счёт, который лежит в сервисе вида cash. Каждое место хранения («Дома», «С собой») — отдельный сервис. */
+export const isCash = (state, acc) => get(state, acc?.serviceId)?.kind === 'cash';
+/** Куда можно переложить наличные без обмена: та же валюта в другом месте. */
+export const cashTargets = (state, acc) => (isCash(state, acc) ? list(state, 'account').filter((a) => a.id !== acc.id && a.currency === acc.currency && isCash(state, a)) : []);
+export const bankAccountName = (name, currency) => `${name} ${currency}`;
+/**
+ * Записывает банк, присоединяет уже внесённые счета (join) и добавляет новые (add: { id, currency, opening, locked }).
+ * Название счёта вида «Банк» или «Банк USD» следует за названием банка, своё название остаётся.
+ */
+export const saveBank = (state, { service, name = service.name, join = [], add = [] }, now = Date.now()) => {
+  const old = get(state, service.id);
+  let next = old && old.name === service.name ? state : put(state, service, now);
+  const mine = () => list(next, 'account').filter((a) => a.serviceId === service.id);
+  const taken = (n) => mine().some((a) => a.name === n);
+  for (const a of [...mine(), ...join.map((id) => get(state, id)).filter(Boolean)]) {
+    const auto = [service.name, old?.name].some((n) => n && (a.name === n || a.name === bankAccountName(n, a.currency)));
+    const want = bankAccountName(service.name, a.currency);
+    const to = auto && !taken(want) ? want : a.name;
+    if (to !== a.name || a.serviceId !== service.id) next = put(next, { ...a, name: to, serviceId: service.id }, now);
+  }
+  for (const { id, currency, opening, locked } of add) {
+    const to = bankAccountName(name, currency);
+    if (taken(to)) throw new Error(`Счёт «${to}» уже есть. Второй счёт в той же валюте добавь отдельно, под другим названием`);
+    next = put(next, { id, type: 'account', name: to, currency, opening, locked: !!locked, serviceId: service.id }, now);
+  }
+  return next;
+};
+
 /** Побеждает более поздняя правка записи; при равенстве — удаление. */
 export const merge = (a, b) => {
   const items = { ...a.items };
@@ -97,13 +137,18 @@ export const currencies = (state) => {
 };
 export const categories = (state) => get(state, 'settings')?.categories ?? DEFAULT_CATEGORIES;
 export const routes = (state) => get(state, 'settings')?.routes ?? DEFAULT_ROUTES;
-/** Валюты, для которых нужен курс к доллару. USDT приравнен к доллару. */
-export const ratedCurrencies = (state) => currencies(state).filter((c) => c !== 'USD' && c !== 'USDT');
+/** Приравнены к доллару, пока не задан свой курс. */
+const PEGGED = ['USDT', 'USDC'];
+/** Валюты, для которых нужен курс к доллару. */
+export const ratedCurrencies = (state) => {
+  const own = get(state, 'rates')?.values ?? {};
+  return currencies(state).filter((c) => c !== 'USD' && (!PEGGED.includes(c) || own[c]));
+};
 
 // ---------- валюты ----------
 export const ratesOf = (state) => {
   const r = get(state, 'rates');
-  const out = { USD: 1, USDT: 1 };
+  const out = { USD: 1, ...Object.fromEntries(PEGGED.map((c) => [c, 1])) };
   for (const [c, x] of Object.entries(r?.values ?? {})) if (x?.v > 0) out[c] = x.v;
   out.USD = 1;
   return out;
