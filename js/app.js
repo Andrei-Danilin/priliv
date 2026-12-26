@@ -350,6 +350,7 @@ const ACTIONS = {
   tx: (d) => txForm(app, { tx: D.get(app.state, d.id) }),
   add: () => txForm(app),
   compare: () => compareSheet(app),
+  subscription: () => ruleForm(app, { preset: { category: D.SUBSCRIPTIONS } }),
   rule: (d) => ruleForm(app, { rule: D.get(app.state, d.id), kind: d.kind }),
   confirm: (d) => confirmDue(app, D.get(app.state, d.id), d.date),
   due: (d) => dueSheet(app, D.get(app.state, d.id), d.date),

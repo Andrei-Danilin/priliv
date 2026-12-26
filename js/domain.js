@@ -248,6 +248,31 @@ export const monthlyAmount = (rule) => {
   return rule.amount / (rule.interval || 1);
 };
 
+/** Подписка — обычный регулярный расход плана с этой категорией, поэтому она сразу входит в прогноз. */
+export const SUBSCRIPTIONS = 'Подписки';
+export const isSubscription = (r) => r.kind === 'expense' && r.category === SUBSCRIPTIONS && (r.freq === 'week' || r.freq === 'month');
+/** Подписки по дате ближайшего неподтверждённого списания. next: null — на паузе или закончилась. */
+export const subscriptions = (state, today) => {
+  const done = doneSet(state);
+  return list(state, 'rule').filter(isSubscription).map((rule) => {
+    const to = addMonths(maxDate(rule.start, today), Math.max(12, (rule.interval || 1) * 2));
+    return { rule, next: rule.paused || (rule.end && rule.end < today) ? null : openDates(rule, done, to)[0] ?? null };
+  }).sort((a, b) => (a.next ?? '9').localeCompare(b.next ?? '9') || a.rule.name.localeCompare(b.rule.name));
+};
+/** Сколько действующие подписки стоят в среднем за месяц, в валюте итогов. Валюты без курса — в missing. */
+export const subscriptionCost = (state, today) => {
+  const base = get(state, 'settings')?.base ?? 'USD';
+  const rates = ratesOf(state);
+  const missing = new Set();
+  let month = 0;
+  for (const { rule, next } of subscriptions(state, today)) {
+    if (!next) continue;
+    const v = convert(monthlyAmount({ ...rule, amount: amountAt(rule, today) }), rule.currency, base, rates);
+    if (v === null) missing.add(rates[rule.currency] ? base : rule.currency); else month += v;
+  }
+  return { month, base, missing: [...missing] };
+};
+
 /**
  * Прогноз по дням от today до конца месяца «текущий + months».
  * Доход учитывается по самой поздней ожидаемой дате, просроченное — сегодняшним днём.

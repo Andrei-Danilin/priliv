@@ -212,3 +212,20 @@ test('удаление сервиса убирает его тарифы и от
   assert.equal(D.get(s, 'b1'), null); assert.equal(D.get(s, 'own'), null); assert.ok(D.get(s, 'any'));
   assert.equal('serviceId' in D.get(s, 'u'), false); assert.equal(D.get(s, 'a').serviceId, 'b2');
 });
+
+test('подписки: отдельный список, стоимость в месяц и место в прогнозе', () => {
+  const now = '2026-12-26';
+  const sub = (id, amount, o = {}) => ({ id, type: 'rule', kind: 'expense', name: id, amount, currency: 'USD', accountId: 'u', freq: 'month', interval: 1, start: '2027-01-10', category: 'Подписки', ...o });
+  const items = [{ id: 'u', type: 'account', name: 'Счёт', currency: 'USD', opening: 1000 },
+    sub('месяц', 10), sub('год', 120, { interval: 12, start: '2027-01-05' }), sub('пауза', 50, { paused: true }), sub('конец', 50, { start: '2026-01-10', end: '2026-12-01' }),
+    sub('без курса', 5, { currency: 'BRL', start: '2027-02-01' }), sub('еда', 300, { category: 'Еда' }), sub('бюджет', 70, { freq: 'budget' }), sub('разово', 70, { freq: 'once' })];
+  const s = items.reduce((x, i) => D.put(x, i, 1), D.emptyState());
+  assert.deepEqual(D.subscriptions(s, now).map((x) => [x.rule.id, x.next]).slice(0, 3), [['год', '2027-01-05'], ['месяц', '2027-01-10'], ['без курса', '2027-02-01']]);
+  assert.deepEqual(D.subscriptions(s, now).slice(3).map((x) => x.next), [null, null]);
+  assert.deepEqual(D.subscriptionCost(s, now), { month: 20, base: 'USD', missing: ['BRL'] });
+  // подтверждённое списание уходит, следующим становится другое
+  const paid = D.put(s, { id: 't', type: 'tx', kind: 'expense', date: now, accountId: 'u', amount: 120, category: 'Подписки', ruleId: 'год', ruleDate: '2027-01-05' }, 1);
+  assert.equal(D.subscriptions(paid, now).find((x) => x.rule.id === 'год').next, '2028-01-05');
+  const only = [items[0], items[1], items[2]].reduce((x, i) => D.put(x, i, 1), D.emptyState());
+  assert.equal(D.forecast(only, now, 2).accounts.u.series.at(-1), 860);
+});
