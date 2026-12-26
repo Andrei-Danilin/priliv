@@ -13,6 +13,7 @@ import { sheet, input, select, check, txForm, accountForm, ruleForm, confirmDue,
 import { papersSheet } from './papers.js';
 import { servicesSheet, tariffsSheet, compareSheet } from './catalog.js';
 import { agentSheet } from './review.js';
+import { modulesSheet } from './modules.js';
 import { INBOX, settle, waiting } from './inbox.js';
 import { geminiForm } from './reader.js';
 import { demoState } from './demo.js';
@@ -212,7 +213,7 @@ const settings = () => {
       <section><h3>Данные</h3>${app.unsaved ? `<p class="err">${esc(app.unsaved)}</p>` : ''}<div class="stack">
         <button type="button" class="btn ghost" data-x="agent">Правки агента</button>
         ${app.demo ? '' : `<button type="button" class="btn ghost" data-x="gemini">${app.ai ? 'Ключ Gemini' : 'Подключить Gemini'}</button>`}
-        <button type="button" class="btn ghost" data-x="csv">Операции в CSV</button>
+        <button type="button" class="btn ghost" data-x="modules">Отчёты и выгрузки</button>
         ${app.demo ? '<button type="button" class="btn" data-x="exit">Выйти из примера</button>' : `<button type="button" class="btn ghost" data-x="backup">Сохранить зашифрованную копию</button>
         <button type="button" class="btn ghost" data-x="restore">Восстановить из копии</button>
         <button type="button" class="btn ghost" data-x="lock">Заблокировать</button>
@@ -260,7 +261,7 @@ const settings = () => {
     if (x === 'rates') { b.disabled = true; if (await updateRates(true)) settings(); else { b.disabled = false; s.complain(new Error('Источники курсов не ответили. Впиши курс вручную')); } }
     if (x === 'agent') agentSheet(app);
     if (x === 'gemini') geminiForm(app);
-    if (x === 'csv') download(`priliv-${app.today}.csv`, 'text/csv', `\ufeff${D.toCsv(app.state)}`);
+    if (x === 'modules') modulesSheet(app);
     if (x === 'backup') download(`priliv-${app.today}.enc.json`, 'application/json', JSON.stringify(await seal(app.vault, app.state)));
     if (x === 'restore') restoreForm();
     if (x === 'exit') location.reload();
