@@ -48,7 +48,7 @@ const filingAlerts = (state, today) => D.declarations(state, today).filter((d) =
     <span>${d.state === 'late' ? 'Срок прошёл. Отметить подачу' : 'Отметить подачу'}</span>
   </button>`).join('');
 
-export const home = ({ state, today, months, offers }) => {
+export const home = ({ state, today, months, offers, ai }) => {
   const accounts = D.list(state, 'account');
   if (!accounts.length) return empty('Начни со счетов', 'Добавь каждый счёт, кошелёк и наличные с текущим остатком. Потом внеси доходы и обязательные расходы в план, и появится прогноз.', '<button class="btn" data-act="account">Добавить счёт</button>');
   const f = D.forecast(state, today, months);
@@ -59,6 +59,7 @@ export const home = ({ state, today, months, offers }) => {
     <section class="now">
       <h1>${about(f.startTotal, f.base)}</h1>
       <p>на всех счетах${locked ? `, свободно доступно ${about(f.startFree, f.base)}` : ''}</p>
+      ${ai ? '<button class="btn ghost" data-act="chat">Спросить агента</button>' : ''}
     </section>
     ${offersNote(offers())}${missingNote(f.missing)}${orphanNote(state, today)}${topupAlerts(state, f, D.addDays(today, 31))}${lackNote(f)}${filingAlerts(state, today)}${riskAlert(state, today)}
     <section>
