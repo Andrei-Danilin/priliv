@@ -23,7 +23,7 @@ export const aiForm = (app, done) => {
   const use = app.ai?.use ?? 'claude';
   const names = Object.entries(SERVICES).map(([id, s]) => [id, s.name]);
   const s = sheet({
-    title: 'Ключ агента', save: 'Сохранить', sure: 'Точно удалить ключ?',
+    title: 'Ключ агента', save: 'Сохранить', sure: () => { const left = withoutKey(app.ai, s.form.elements.use.value); return left && left.use !== app.ai.use ? `Точно удалить? Отвечать будет ${SERVICES[left.use].name}` : 'Точно удалить ключ?'; },
     body: `<p class="note">Кто отвечает в чате и читает документы. Сам на другой сервис агент не переключается.</p>${seg('use', names, use)}
       ${names.map(([id, name]) => { const own = app.ai?.[id]; return `<div data-for="${id}"><p class="note">${HINTS[id]}</p>
         ${input(`Ключ ${name}`, `key_${id}`, '', 'type="password" autocomplete="off"', own ? 'Ключ сохранён. Оставь пустым, чтобы не менять.' : 'Хранится только на этом устройстве, зашифрован твоим паролем.')}

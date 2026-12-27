@@ -3,7 +3,9 @@ import { toB64 } from './crypto.js';
 
 const API = 'https://api.anthropic.com/v1/messages';
 const MAX_TOKENS = 64000; // вместе с размышлениями модели
-const SILENCE = 90000; // мс без единого байта; пока модель думает, сервер присылает ping
+const START = 300000; // мс до начала ответа: сюда входит отправка файла по медленной сети
+const SILENCE = 90000; // мс тишины посреди ответа; пока модель думает, сервер присылает ping
+const CUT = ['max_tokens', 'model_context_window_exceeded']; // ответ оборван на полуслове
 const PAUSES = 3; // сколько раз продолжить чтение страницы, если сервер прервался
 const fail = (message) => new Error(message);
 
@@ -25,7 +27,7 @@ const collect = (out, e) => {
   const b = out.blocks[e.index];
   if (e.type === 'error') throw fail(explain(200, e));
   if (e.type === 'content_block_start') out.blocks[e.index] = { ...e.content_block };
-  if (e.type === 'content_block_delta') {
+  if (e.type === 'content_block_delta' && b) {
     const d = e.delta;
     if (d.type === 'text_delta') b.text += d.text;
     if (d.type === 'thinking_delta') b.thinking += d.thinking;
@@ -49,15 +51,16 @@ const read = async (res, alive) => {
   }
   if (!out.done) throw fail('Связь с Claude оборвалась. Попробуй ещё раз и не закрывай приложение, пока он отвечает');
   // Вызов, оборванный на лимите, может не разобраться: ниже такой ответ всё равно отбрасывается по stop
-  if (out.stop !== 'max_tokens') for (const [i, s] of Object.entries(out.json)) if (s) out.blocks[i].input = JSON.parse(s);
+  if (!CUT.includes(out.stop)) for (const [i, s] of Object.entries(out.json)) if (s) out.blocks[i].input = JSON.parse(s);
   return out;
 };
 
 const send = async ({ key, model }, request) => {
   const control = new AbortController(); let timer;
-  const alive = () => { clearTimeout(timer); timer = setTimeout(() => control.abort(), SILENCE); };
+  let late = false;
+  const wait = (ms) => { clearTimeout(timer); timer = setTimeout(() => { late = true; control.abort(); }, ms); };
   try {
-    alive();
+    wait(START);
     const res = await fetch(API, {
       method: 'POST', cache: 'no-store', referrerPolicy: 'strict-origin', signal: control.signal,
       // Последний заголовок разрешает запрос из браузера: ключ здесь не общий, а самого владельца
@@ -65,15 +68,15 @@ const send = async ({ key, model }, request) => {
       body: JSON.stringify({ model: model || claude.model, max_tokens: MAX_TOKENS, stream: true, ...request, output_config: { effort: 'medium', ...request.output_config } }),
     });
     if (!res.ok) throw fail(explain(res.status, await res.json().catch(() => null)));
-    const { blocks, stop } = await read(res, alive);
+    const { blocks, stop } = await read(res, () => wait(SILENCE));
     if (stop === 'refusal') throw fail('Claude отказался отвечать на этот запрос');
-    return { blocks, stop, cut: stop === 'max_tokens' || stop === 'model_context_window_exceeded' };
+    return { blocks, stop, cut: CUT.includes(stop) };
   } catch (e) {
-    if (control.signal.aborted) throw fail('Claude перестал отвечать. Попробуй ещё раз');
+    if (late) throw fail('Claude перестал отвечать. Попробуй ещё раз');
     if (e instanceof TypeError || e.name === 'AbortError') throw fail('Нет связи с Claude');
     if (e instanceof SyntaxError) throw fail('Claude ответил не по форме. Попробуй ещё раз');
     throw e;
-  } finally { clearTimeout(timer); }
+  } finally { clearTimeout(timer); control.abort(); } // после ошибки остаток ответа не нужен, а он платный
 };
 
 /** Claude требует закрытые объекты, а null рядом с enum — отдельной веткой. */

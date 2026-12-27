@@ -59,7 +59,7 @@ test('понятные ошибки, ключа и текста сервера �
     [error(400, 'invalid_request_error', 'Your credit balance is too low to access the Anthropic API.'), /Деньги на Claude API кончились/], [error(402, 'billing_error'), /кончились/], [error(400, 'invalid_request_error', 'You have reached your specified API usage limits.'), /лимит расходов/],
     [error(400, 'invalid_request_error', 'КЛЮЧ'), /не принял запрос \(400\)/], [error(403, 'permission_error'), /нет доступа/], [error(404, 'not_found_error'), /модели/], [error(413, 'request_too_large'), /слишком большой/], [error(429, 'rate_limit_error'), /Слишком много/], [error(529, 'overloaded_error'), /не отвечает/],
     [new Response('data: {"type":"error","error":{"type":"overloaded_error"}}\n\n'), /не отвечает/], [new TypeError('КЛЮЧ'), /Нет связи/], [stream([text('{')], 'end_turn', { end: false }), /оборвалась/], [stream([text('{"a":')], 'max_tokens'), /слишком длинный/],
-    [stream([], 'refusal'), /отказался/], [stream([text('{}')], 'schema_enforcement_failed'), /не по форме/], [stream([text('нет')]), /не по форме/]];
+    [stream([use()], 'model_context_window_exceeded'), /слишком длинный/], [stream([], 'refusal'), /отказался/], [stream([text('{}')], 'schema_enforcement_failed'), /не по форме/], [stream([text('нет')]), /не по форме/]];
   for (const [reply, re] of bad) await assert.rejects(mock([reply], () => askAi(ai, TERMS, file)), (e) => re.test(e.message) && !e.message.includes('КЛЮЧ'), String(re));
   await assert.rejects(askAi(ai, TERMS, { ...file, mime: 'image/heic' }), /HEIC/);
 });
