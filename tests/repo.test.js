@@ -40,3 +40,8 @@ test('политика конфиденциальности публикуетс
   assert.match(page, /default-src 'none'; style-src 'self'; img-src 'self'/); assert.doesNotMatch(page, /<script|style=/);
   for (const part of page.split('<section id="en"')) for (const word of ['GitHub', 'Google Drive', 'Gemini', 'open.er-api.com', 'dolarapi.com', 'drive.file']) assert.ok(part.includes(word), word);
 });
+
+test('в js/config.js только открытый Client ID, без секрета Google', () => {
+  const config = read('js/config.js');
+  assert.match(config, /GOOGLE_CLIENT_ID = '(\d+-[a-z\d]+\.apps\.googleusercontent\.com)?';/); assert.doesNotMatch(config, /GOCSPX|client_secret/i);
+});
