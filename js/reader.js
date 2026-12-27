@@ -6,7 +6,8 @@ import { sheet, input, seg, select, showIf } from './forms.js';
 import { reviewSheet } from './review.js';
 import { named } from './conflicts.js';
 import { verify } from './prepare.js';
-import { reviewStatement, sha } from './import.js';
+import { reviewStatement } from './import.js';
+import { readSource } from './files.js';
 
 const LIMIT = 15e6;
 const TEXT_LIMIT = 300000; // знаков, это больше ста страниц
@@ -40,7 +41,7 @@ export const readerSheet = (app, accountId, done) => {
     body: `${acc ? seg('kind', [['terms', 'Тарифы, договор'], ['statement', 'Выписка']], 'terms') : select('О каком сервисе или счёте', 'place', places)}
       ${input('Файл', 'file', '', 'type="file" accept="application/pdf,image/jpeg,image/png,image/webp,.pdf,.jpg,.jpeg,.png"')}
       <label class="f" data-text><span>Или вставь текст</span><textarea name="text" rows="5" placeholder="Условия, письмо поддержки, выжимка из беседы"></textarea></label>
-      <p class="note">${acc ? `Счёт: ${esc(acc.name)}, ${esc(acc.currency)}. ` : ''}Файл или текст целиком уйдёт в Google Gemini. Остальные данные приложения туда не отправятся. Длинный документ лучше разделить на части по 20–30 страниц: так меньше риск, что что-то пропущено.</p>
+      <p class="note">${acc ? `Счёт: ${esc(acc.name)}, ${esc(acc.currency)}. ` : ''}Файл или текст целиком уйдёт в Google Gemini. Остальные данные приложения туда не отправятся. Исходник сохранится вместе с документом, зашифрованным. Длинный документ лучше разделить на части по 20–30 страниц: так меньше риск, что что-то пропущено.</p>
       <p class="note" data-wait role="status"></p>`,
     onInput: (v, f) => showIf(f, '[data-text]', v.kind !== 'statement'),
     onSave: async (v) => {
@@ -50,7 +51,8 @@ export const readerSheet = (app, accountId, done) => {
       if (v.file.size > LIMIT) throw new Error('Файл больше 15 МБ. Раздели его на части');
       const mime = pasted ? '' : Object.values(MIME).includes(v.file.type) ? v.file.type : MIME[v.file.name.split('.').pop().toLowerCase()];
       if (!pasted && !mime) throw new Error('Нужен PDF, JPG или PNG');
-      const bytes = pasted ? null : new Uint8Array(await v.file.arrayBuffer());
+      const source = pasted ? { name: 'Вставленный текст.txt', mime: 'text/plain', bytes: new TextEncoder().encode(pasted) } : { ...await readSource(v.file), mime };
+      const { bytes } = source;
       const wait = form.querySelector('[data-wait]');
       wait.textContent = 'Gemini читает. Это может занять минуту.';
       let got;
@@ -59,13 +61,13 @@ export const readerSheet = (app, accountId, done) => {
       if (v.kind !== 'statement') {
         const [field, id] = acc ? ['accountId', acc.id] : v.place.split(/:(.*)/s);
         const file = named(termChanges(got, { place: { [field]: id }, today: app.today, text: pasted }));
-        reviewSheet(app, file, done, undefined, { file, ...(pasted && verify([pasted], file)) });
+        reviewSheet(app, file, done, undefined, { file, source, ...(pasted && verify([pasted], file)) });
         return false;
       }
       const { found, off } = statementTable(got);
       const note = off === null ? 'В выписке не нашлось остатков для сверки. Проверь строки по документу.'
         : off ? `Строки не сходятся с остатками выписки на ${num(Math.abs(off))}. Gemini мог пропустить или исказить строку.` : 'Строки сошлись с остатками выписки.';
-      reviewStatement(app, accountId, found, await sha(bytes), done, `Прочитал Gemini. ${note}`);
+      await reviewStatement(app, accountId, found, source, done, `Прочитал Gemini. ${note}`);
       return false;
     },
   });

@@ -183,6 +183,7 @@ dialog header .link { white-space: nowrap; }
 
 .gate { min-height: 100dvh; display: grid; place-items: center; padding: calc(24px + env(safe-area-inset-top)) 20px calc(24px + env(safe-area-inset-bottom)); }
 .gate form { width: 100%; max-width: 400px; }
+.scan { display: block; max-width: 100%; border-radius: 12px; margin: 12px 0; }
 .gate img { border-radius: 15px; display: block; margin-bottom: 18px; }
 .gate h1 { font-size: 32px; line-height: 1.15; margin-bottom: 8px; }
 .gate p { color: var(--soft); } .gate .f { margin-top: 18px; } .gate .btn[type=submit] { margin-top: 24px; }
