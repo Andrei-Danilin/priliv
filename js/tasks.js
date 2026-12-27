@@ -60,8 +60,9 @@ export const webTask = ({ name, site, detail }, kind) => {
   };
 };
 const sameUrl = (s) => String(s ?? '').replace(/#.*$/, '').replace(/\/$/, '');
-/** Ответ без того, что взято не с открытых страниц: такой источник ничем не подтверждён. pages — [{ url, text }]. */
-export const fromPages = (got, pages) => {
+/** Ответ без того, что взято не с открытых страниц: такой источник ничем не подтверждён. pages — [{ url, text }], refused — отказы при открытии страниц. */
+export const fromPages = (got, pages, refused = []) => {
+  if (!pages.length && refused.length) throw fail('Страницы сервиса не открылись: сайт не пускает агента или не отвечает. Сохрани страницу как PDF и загрузи её как документ');
   const at = (x) => pages.find((p) => sameUrl(p.url) === sameUrl(x?.url));
   const terms = got?.found === true ? array(got.terms) : [];
   const kept = terms.flatMap((t) => { const p = at(t); return p ? [{ ...t, url: p.url }] : []; });

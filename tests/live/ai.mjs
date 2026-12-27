@@ -29,6 +29,21 @@ const accepted = (file) => {
   return { [`приложение принимает правки без ошибок${errors.length ? ` (${errors.join('; ')})` : ''}`]: !errors.length };
 };
 
+/** Поиск условий настоящего сервиса. В журнал идут только счётчики и коды отказов, не страницы и не ответ. */
+const online = (what) => async (_, ai) => {
+  if (!canSearch(ai)) return {};
+  const { got, pages, queries, refused } = await searchAi(ai, webTask(what, 'expense'), what.site);
+  const seen = ` (запросов ${queries.length}, страниц ${pages.length}, отказов: ${refused.filter((c) => /^[a-z_]+$/.test(c)).join(', ') || 'нет'}, сервис ${got.found ? '' : 'не '}найден)`;
+  if (!pages.length) return { [`страницы открыты${seen}`]: false };
+  const { terms, plan, lost } = fromPages(got, pages, refused);
+  const own = (url) => { const { hostname } = new URL(url); return hostname === what.site || hostname.endsWith(`.${what.site}`); };
+  return {
+    [`поиск был, страницы открыты${seen}`]: queries.length > 0, 'страницы только с указанного сайта': pages.every((p) => own(p.url)),
+    [`условия есть, источники открыты (условий ${terms.length}, без источника ${lost})`]: terms.length > 0 && lost === 0,
+    'цитаты дословные': terms.every((t) => inText(pages.find((p) => p.url === t.url).text, t.quote)), 'цена подтверждена цитатой': plan?.amount > 0 && plan.currency === 'USD',
+  };
+};
+
 /** Каждая проверка возвращает { что ожидалось: да или нет }. */
 export const CASES = {
   'Тарифы из PDF': async (ask) => {
@@ -77,13 +92,8 @@ export const CASES = {
     const { plan, terms } = await ask(planTask('expense'), { text: 'Example Music, Family plan. USD 11.99 per month, billed on the 5th. Next payment: January 5, 2027. The subscription renews automatically unless cancelled at least 24 hours before renewal. Support is available by email.' });
     return { 'сумма, повтор и дата': plan.amount === 11.99 && plan.currency === 'USD' && plan.freq === 'month' && (plan.interval ?? 1) === 1 && plan.start === '2027-01-05', 'автопродление отмечено как важное': terms.some((t) => t.warn && /24/.test(`${t.warn}${t.text}${t.quote}`)) };
   },
-  'Условия из интернета': async (_, ai) => {
-    if (!canSearch(ai)) return {};
-    const { got, pages, queries } = await searchAi(ai, webTask({ name: 'GitHub Pro', detail: 'personal account', site: 'github.com' }, 'expense'), 'github.com');
-    const { terms, plan, lost } = fromPages(got, pages);
-    return { 'поиск был, страницы открыты': queries.length > 0 && pages.length > 0, 'страницы только с указанного сайта': pages.every((p) => /(^|\.)github\.com$/.test(new URL(p.url).hostname)), 'условия есть, источники открыты': terms.length > 0 && lost === 0,
-      'цитаты дословные': terms.every((t) => inText(pages.find((p) => p.url === t.url).text, t.quote)), 'цена подтверждена цитатой': plan?.amount > 0 && plan.currency === 'USD' };
-  },
+  'Условия из интернета, GitHub': online({ name: 'GitHub Pro', detail: 'personal account', site: 'github.com' }),
+  'Условия из интернета, Pinboard': online({ name: 'Pinboard', detail: '', site: 'pinboard.in' }),
   'Чат о данных примера': async (_, ai) => {
     const today = '2026-12-26'; const data = demoState(today); const used = [];
     const o = { rules: rules(today), tools: TOOLS, run: (name, args) => { used.push(name); return answer(data, today, name, args); } };
@@ -117,7 +127,7 @@ export const check = async (ai, log) => {
   for (const [name, run] of Object.entries(CASES)) {
     log(name);
     // тексты ошибок сервиса и разбора — свои, но одна из них повторяет валюту из ответа, поэтому печатаем только известные
-    const results = await run(ask, ai).catch((e) => ({ [/^(Gemini |Claude |Деньги |Достигнут |Слишком |Связь |В этой |Нет связи|У ключа|Такой модели|Лимит|Файл |Документ |Условий |Операций |Тарифа |Ответ |Вопрос )/.test(e.message) ? e.message : 'ответ не удалось разобрать']: false }));
+    const results = await run(ask, ai).catch((e) => ({ [/^(Gemini |Claude |Деньги |Достигнут |Слишком |Связь |В этой |Нет связи|У ключа|Такой модели|Лимит|Файл |Документ |Условий |Операций |Тарифа |Ответ |Вопрос |На открытых |Страницы )/.test(e.message) ? e.message : 'ответ не удалось разобрать']: false }));
     for (const [what, ok] of Object.entries(results)) { log(`  ${ok ? '✓' : '✗'} ${what}`); if (!ok) failed += 1; }
   }
   return failed;
