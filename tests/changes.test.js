@@ -90,3 +90,13 @@ test('слишком длинный текст в правке агента от
   assert.deepEqual(errors(base, { id: 't', set: { note: 'я'.repeat(1000) } })[0], []);
   assert.match(errors(base, { type: 'settings', id: 'settings', set: { categories: ['Еда', 'ю'.repeat(1001)] } }).flat().join(' '), /длиннее 1000|только приложение/);
 });
+test('агент не заводит второй бюджет на ту же категорию, а прежнюю пару править можно', () => {
+  const budget = (o) => ({ type: 'rule', kind: 'expense', name: 'Еда', category: 'Еда', accountId: 'a', amount: 300, currency: 'USD', freq: 'budget', interval: 1, start: '2026-12-01', ...o });
+  const one = D.put(base, budget({ id: 'b1' }), 1);
+  const { id, type, ...set } = budget({ name: 'Рынок' });
+  assert.match(errors(one, { type, id: 'x', set })[0][0], /уже есть бюджет «Еда»/);
+  assert.deepEqual(errors(one, { type, id: 'x', set: { ...set, category: 'Дом' } }), [[]]);
+  assert.match(errors(base, { type, id: 'x', set }, { type, id: 'y', set })[1][0], /уже есть бюджет/); // два в одном файле
+  const two = D.put(one, budget({ id: 'b2', name: 'Рынок' }), 1);
+  assert.deepEqual(errors(two, { id: 'b2', set: { end: '2026-12-31' } }), [[]]);
+});

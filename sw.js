@@ -1,8 +1,8 @@
 // Сначала сеть (свежая версия), без сети — сохранённая копия. Чужие адреса не трогаем.
-const CACHE = 'priliv-v21';
+const CACHE = 'priliv-v22';
 const MODULES = ['index', 'analysis/module', 'analysis/report', 'calendar/module', 'ops-csv/module', 'year-report/module', 'year-report/report'];
 const FILES = ['./', 'css/style.css', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-180.png', 'css/fonts/report-regular.ttf', 'css/fonts/report-bold.ttf',
-  ...['agent', 'app', 'ask', 'banks', 'catalog', 'changes', 'chart', 'chat', 'conflicts', 'crypto', 'demo', 'domain', 'format', 'forms', 'gemini', 'hints', 'incomes', 'import', 'inbox', 'knowledge', 'modules', 'notes', 'papers', 'pdf', 'prepare', 'rates', 'reader', 'reminders', 'review', 'schema', 'snapshot', 'statement', 'store', 'sync', 'views', 'visibility'].map((f) => `js/${f}.js`),
+  ...['agent', 'app', 'ask', 'banks', 'catalog', 'changes', 'chart', 'chat', 'config', 'conflicts', 'crypto', 'demo', 'domain', 'drive', 'format', 'forms', 'gemini', 'google', 'hints', 'incomes', 'import', 'inbox', 'knowledge', 'modules', 'notes', 'papers', 'pdf', 'prepare', 'rates', 'reader', 'reminders', 'review', 'schema', 'snapshot', 'statement', 'store', 'sync', 'views', 'visibility'].map((f) => `js/${f}.js`),
   ...MODULES.map((f) => `modules/${f}.js`)];
 self.addEventListener('install', (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys()
@@ -14,7 +14,8 @@ self.addEventListener('fetch', (e) => {
     const saved = async () => (await cache.match(e.request, { ignoreSearch: true })) ?? (e.request.mode === 'navigate' ? cache.match('./') : undefined);
     try {
       const res = await fetch(e.request, { cache: 'no-cache', signal: AbortSignal.timeout(4000) });
-      if (res.ok) await cache.put(e.request, res.clone());
+      // Без части после #: при возвращении со входа Google там временный токен
+      if (res.ok) await cache.put(new Request(e.request.url.split('#')[0]), res.clone());
       // Сервер сломался (5xx): рабочая копия лучше страницы ошибки
       return res.status >= 500 ? (await saved()) ?? res : res;
     } catch {

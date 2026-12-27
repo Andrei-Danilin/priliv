@@ -26,10 +26,11 @@ small { display: block; font-size: 14px; color: var(--soft); }
 #app { max-width: 620px; margin: 0 auto; padding: env(safe-area-inset-top) 16px calc(104px + env(safe-area-inset-bottom)); }
 .locked #app { display: none; }
 .top { display: flex; justify-content: space-between; align-items: center; height: 48px; }
-.sync { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--soft); }
+.sync { display: flex; align-items: center; gap: 8px; min-height: 44px; font-size: 14px; color: var(--soft); }
 .sync i { width: 8px; height: 8px; border-radius: 50%; border: 2px solid var(--soft); }
 .sync.ok i { background: var(--s2); border-color: var(--s2); }
 .sync.error { color: var(--bad); } .sync.error i { background: var(--bad); border-color: var(--bad); }
+.sync.login { color: var(--main); font-weight: 600; } .sync.login i { border-color: var(--main); }
 .sync.busy i, .sync.wait i { background: var(--soft); }
 .gear, .bell, .book { width: 44px; height: 44px; display: grid; place-items: center; } .gear { margin-right: -10px; }
 .gear svg, .bell svg, .book svg { width: 24px; }

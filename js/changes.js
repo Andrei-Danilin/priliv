@@ -4,7 +4,7 @@
 //   { id, base?, set: { поле: значение } }   изменить поля; null очищает поле
 //   { id, base?, remove: true }              удалить
 // base — updatedAt записи, которую видел агент. Если она с тех пор изменилась, правка не применяется.
-import { get, list, put, remove, merge } from './domain.js';
+import { get, list, put, remove, merge, budgetClash } from './domain.js';
 import { TYPES, problems, isObj } from './schema.js';
 
 export const FORMAT = 'priliv-changes';
@@ -85,6 +85,11 @@ export const prepare = (state, file) => {
   for (const r of rows) {
     if (r.op === 'remove' && !r.errors.length && [...final.values()].some((i) => holds(i, r.id))) r.errors.push('На эту запись ссылаются другие');
     if (!r.after) continue;
+    if (r.type === 'rule' && !r.errors.length) {
+      const known = new Set(r.before ? budgetClash(list(state, 'rule'), r.before).map((x) => x.id) : []);
+      const twin = budgetClash([...final.values()].filter((i) => i.type === 'rule'), r.after).find((x) => !known.has(x.id));
+      if (twin) r.errors.push(`На категорию «${r.after.category ?? ''}» уже есть бюджет «${twin.name}»`);
+    }
     const old = new Set(r.before ? refs(r.before).map((x) => `${x.field}|${x.id}`) : []);
     for (const x of refs(r.after)) if (!old.has(`${x.field}|${x.id}`) && final.get(x.id)?.type !== x.to) r.errors.push(`${TYPES[r.type].fields[x.field].label}: такой записи нет`);
   }

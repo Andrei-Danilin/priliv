@@ -453,8 +453,23 @@ export const reminders = (state, today) => {
 /** О чём предупредить: расходы плана — когда день прошёл, остальное — и заранее. */
 export const urgent = (items) => items.filter((x) => x.state !== 'later' && (x.kind !== 'rule' || x.state === 'late'));
 
-/** Бюджет («понемногу весь месяц»): сколько запланировано, потрачено и осталось в месяце. */
-export const budgetMonth = (state, rule, month, today) => {
+/** Другие бюджеты той же категории, чей срок пересекается со сроком этого. Такой пары быть не должно: трата относилась бы к обоим. */
+export const budgetClash = (rules, rule) => {
+  const budget = (r) => r.kind === 'expense' && r.freq === 'budget';
+  if (!budget(rule)) return [];
+  return rules.filter((r) => r.id !== rule.id && budget(r) && (r.category ?? '') === (rule.category ?? '') && !(r.end && r.end < rule.start) && !(rule.end && rule.end < r.start));
+};
+const budgetOrder = (a, b) => a.start.localeCompare(b.start) || String(a.id).localeCompare(String(b.id));
+/** Уже заведённые пары бюджетов одной категории, которые ещё действуют: [{ category, rules }]. Молча их не убираем, владелец решает сам. */
+export const budgetTwins = (state, today) => {
+  const rules = list(state, 'rule').filter((r) => !(r.end && r.end < today));
+  const out = new Map();
+  for (const r of rules) if (budgetClash(rules, r).length) out.set(r.category ?? '', [...(out.get(r.category ?? '') ?? []), r]);
+  return [...out].map(([category, rs]) => ({ category, rules: rs.sort(budgetOrder) }));
+};
+
+/** План и траты категории за месяц без оглядки на другие бюджеты. ahead — уже внесённые траты с будущей датой. */
+const budgetSpend = (state, rule, month, today) => {
   const first = `${month}-01`;
   const last = endOfMonth(first);
   const from = maxDate(rule.start, first);
@@ -462,17 +477,35 @@ export const budgetMonth = (state, rule, month, today) => {
   if (from > to) return null;
   const planned = amountAt(rule, from) * ((diffDays(from, to) + 1) / (diffDays(first, last) + 1));
   const rates = ratesOf(state);
-  let spent = 0;
+  let [spent, ahead] = [0, 0];
   const missing = new Set(); // траты без курса: остаток бюджета завышен, об этом нельзя молчать
   for (const tx of list(state, 'tx')) {
-    if (tx.kind !== 'expense' || tx.ruleId || tx.category !== rule.category || tx.date < from || tx.date > to || tx.date > today) continue;
+    if (tx.kind !== 'expense' || tx.ruleId || tx.category !== rule.category || tx.date < from || tx.date > to) continue;
     const acc = state.items[tx.accountId];
     if (!acc) continue;
     const v = convert(tx.amount, acc.currency, rule.currency, rates);
     if (v === null) missing.add(rates[acc.currency] ? rule.currency : acc.currency);
-    spent += v ?? 0;
+    if (tx.date > today) ahead += v ?? 0; else spent += v ?? 0;
   }
-  return { planned, spent, left: Math.max(0, planned - spent), from, to, missing: [...missing] };
+  return { planned, spent, ahead, from, to, missing: [...missing] };
+};
+/**
+ * Бюджет («понемногу весь месяц»): сколько запланировано, потрачено и осталось в месяце.
+ * left — остаток на сегодня. open — сколько прогнозу ещё размазать по дням: без трат с будущей датой, они входят в прогноз своей датой.
+ * Если на категорию заведено несколько бюджетов, трата вычитается один раз: сначала из раннего, остаток из следующего.
+ */
+export const budgetMonth = (state, rule, month, today) => {
+  let share = 1; // доля трат, которую не покрыли более ранние бюджеты той же категории
+  for (const r of budgetClash(list(state, 'rule'), rule).filter((x) => !x.paused && budgetOrder(x, rule) < 0).sort(budgetOrder)) {
+    const b = budgetSpend(state, r, month, today);
+    if (!b) continue;
+    const all = b.spent + b.ahead;
+    share = all * share > b.planned ? (all * share - b.planned) / all : 0;
+  }
+  const b = budgetSpend(state, rule, month, today);
+  if (!b) return null;
+  const [spent, ahead] = [b.spent * share, b.ahead * share];
+  return { ...b, spent, ahead, left: Math.max(0, b.planned - spent), open: Math.max(0, b.planned - spent - ahead) };
 };
 
 /** Средняя нагрузка правила в месяц, в валюте правила. */
@@ -578,16 +611,16 @@ export const forecast = (state, today, months) => {
       const month = monthOf(addMonths(`${monthOf(today)}-01`, m));
       const b = budgetMonth(state, rule, month, today);
       for (const c of b?.missing ?? []) missing.add(c);
-      if (!b || b.left <= 0 || b.to < today) continue;
+      if (!b || b.open <= 0 || b.to < today) continue;
       const from = maxDate(b.from, today);
       const days = diffDays(from, b.to) + 1;
-      const ev = { date: b.to, spread: true, kind: 'expense', name: rule.name, amount: b.left, currency: rule.currency, ruleId: rule.id };
+      const ev = { date: b.to, spread: true, kind: 'expense', name: rule.name, amount: b.open, currency: rule.currency, ruleId: rule.id };
       if (acc) {
-        const v = inAccount(b.left, rule.currency, acc);
+        const v = inAccount(b.open, rule.currency, acc);
         for (let i = 0; i < days; i++) add(acc.id, addDays(from, i), -v / days);
         ev.value = toBase(v, acc.currency);
       } else {
-        ev.value = toBase(b.left, rule.currency);
+        ev.value = toBase(b.open, rule.currency);
         for (let i = 0; i < days; i++) later[diffDays(today, from) + i] += ev.value / days;
         unassigned.push({ ...ev, date: from });
       }

@@ -469,3 +469,42 @@ test('обмен: удаляется вместе с оплатой, чужой 
   const moved = D.put(s, { ...ex, toAccountId: 'r' }); assert.equal(D.exchangeOf(moved, pay), null); assert.ok(D.get(D.removeTx(moved, 'p'), 'x'));
   assert.equal(D.exchangeOf(D.remove(s, 'x'), pay), null);
 });
+test('бюджет: внесённая трата с будущей датой не считается дважды', () => {
+  const b = rule({ id: 'b', kind: 'expense', name: 'Еда', category: 'Еда', accountId: 'u', amount: 310, freq: 'budget', start: '2027-01-01' });
+  const s = build(rates, usd, b, { id: 't', type: 'tx', kind: 'expense', category: 'Еда', date: '2027-01-10', accountId: 'u', amount: 100 });
+  const m = D.budgetMonth(s, b, '2027-01', '2026-12-26');
+  near(m.spent, 0); near(m.left, 310); near(m.ahead, 100); near(m.open, 210);
+  assert.equal(D.balances(s, '2026-12-26').u, 1000); // остаток счёта меняется, когда наступит дата
+  const f = D.forecast(s, '2026-12-26', 1);
+  near(f.months[1].expense, 310); near(f.months[1].end, 690);
+  near(D.forecast(s, '2027-01-10', 0).months[0].expense, 210); // дата наступила: трата уже в остатке счёта и в бюджете
+  // трата больше бюджета: бюджет закрыт, в прогнозе только она
+  const big = D.put(s, { id: 't', type: 'tx', kind: 'expense', category: 'Еда', date: '2027-01-10', accountId: 'u', amount: 400 }, 2);
+  near(D.forecast(big, '2026-12-26', 1).months[1].expense, 400);
+});
+test('бюджет: два на одну категорию — трата вычитается один раз, сначала из раннего', () => {
+  const food = (o) => rule({ kind: 'expense', category: 'Еда', accountId: 'u', freq: 'budget', start: '2026-12-01', ...o });
+  const [b1, b2] = [food({ id: 'b1', name: 'Еда', amount: 310 }), food({ id: 'b2', name: 'Рынок', amount: 20000, currency: 'RUB', start: '2026-12-02' })];
+  const spend = (amount) => ({ id: 't', type: 'tx', kind: 'expense', category: 'Еда', date: '2026-12-20', accountId: 'u', amount });
+  const s = build(rates, usd, b1, b2, spend(100));
+  near(D.budgetMonth(s, b1, '2026-12', '2026-12-26').left, 210);
+  const whole = D.budgetMonth(s, b2, '2026-12', '2026-12-26');
+  near(whole.spent, 0); near(whole.left, whole.planned);
+  const over = D.put(s, spend(435), 2); // 310 закрывают первый, 125 USD = 10 000 RUB идут во второй
+  near(D.budgetMonth(over, b1, '2026-12', '2026-12-26').left, 0);
+  near(D.budgetMonth(over, b2, '2026-12', '2026-12-26').spent, 10000);
+  assert.deepEqual(D.budgetTwins(s, '2026-12-26').map((g) => [g.category, g.rules.map((r) => r.id)]), [['Еда', ['b1', 'b2']]]);
+  // пауза: в расчёте не участвует, но второй бюджет завести всё равно нельзя
+  const paused = D.put(s, { ...b1, paused: true }, 2);
+  near(D.budgetMonth(paused, b2, '2026-12', '2026-12-26').spent, 8000);
+  assert.deepEqual(D.budgetClash(D.list(paused, 'rule'), b2).map((r) => r.id), ['b1']);
+});
+test('бюджет: второй на ту же категорию находится, прежний законченный и другой вид — нет', () => {
+  const food = (o) => rule({ kind: 'expense', category: 'Еда', accountId: 'u', freq: 'budget', start: '2027-01-01', ...o });
+  const rules = [food({ id: 'old', start: '2026-01-01', end: '2026-12-31' }), food({ id: 'now' }), food({ id: 'home', category: 'Дом' }), food({ id: 'rent', freq: 'month' })];
+  assert.deepEqual(D.budgetClash(rules, food({ id: 'new' })).map((r) => r.id), ['now']);
+  assert.deepEqual(D.budgetClash(rules, food({ id: 'now', amount: 5 })), []); // сама с собой не спорит
+  assert.deepEqual(D.budgetClash(rules, food({ id: 'new', end: '2027-03-31', start: '2026-12-31' })).map((r) => r.id), ['old', 'now']);
+  assert.deepEqual(D.budgetClash(rules, food({ id: 'new', freq: 'month' })), []);
+  assert.deepEqual(D.budgetTwins(build(...rules.map((r) => ({ ...r }))), '2027-01-05'), []);
+});
