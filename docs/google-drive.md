@@ -6,7 +6,7 @@
 2. Включи [Google Drive API](https://console.cloud.google.com/apis/library/drive.googleapis.com): кнопка Enable.
 3. Открой [Google Auth Platform → Branding](https://console.cloud.google.com/auth/branding), нажми Get started. Название приложения — «Прилив», почта — своя, Audience — **External**.
 4. [Data Access](https://console.cloud.google.com/auth/scopes) → Add or remove scopes → `https://www.googleapis.com/auth/drive.file` → Save. Больше никаких прав.
-5. [Audience](https://console.cloud.google.com/auth/audience) → **Publish app**. В режиме Testing войти могут только добавленные вручную люди, а согласие сбрасывается каждые 7 дней.
+5. В [Branding](https://console.cloud.google.com/auth/branding) укажи адрес приложения `https://andrei-danilin.github.io/priliv/` и политики `https://andrei-danilin.github.io/priliv/privacy.html`: без них Publish app не нажимается. Затем [Audience](https://console.cloud.google.com/auth/audience) → **Publish app**. В режиме Testing войти могут только добавленные вручную люди, а согласие сбрасывается каждые 7 дней.
 6. [Clients](https://console.cloud.google.com/auth/clients) → Create client → **Web application**. В Authorized redirect URIs добавь адрес приложения с косой чертой на конце: `https://andrei-danilin.github.io/priliv/`. Для локальной проверки добавь ещё `http://localhost:8080/`. Authorized JavaScript origins оставь пустым.
 7. Скопируй Client ID (`….apps.googleusercontent.com`) в `js/config.js`. Новый адрес начинает работать через срок от 5 минут до нескольких часов.
 

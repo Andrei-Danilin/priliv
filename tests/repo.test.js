@@ -33,3 +33,10 @@ test('нет зависимостей в рантайме', () => {
 test('в коде нет var', () => {
   for (const f of [...modules.map((m) => `js/${m}`), 'sw.js']) assert.doesNotMatch(read(f), /^\s*var\s/m, f);
 });
+
+test('политика конфиденциальности публикуется, без скриптов и называет все внешние адреса', () => {
+  const page = read('privacy.html');
+  assert.match(read('.github/workflows/pages.yml'), /cp -r [^\n]*\bprivacy\.html\b/);
+  assert.match(page, /default-src 'none'; style-src 'self'; img-src 'self'/); assert.doesNotMatch(page, /<script|style=/);
+  for (const part of page.split('<section id="en"')) for (const word of ['GitHub', 'Google Drive', 'Gemini', 'open.er-api.com', 'dolarapi.com', 'drive.file']) assert.ok(part.includes(word), word);
+});

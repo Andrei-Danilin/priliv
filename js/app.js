@@ -489,7 +489,7 @@ const remember = async (v) => { if (v.remember) await store.write('key', app.vau
 const newGate = () => gate(`<h1>Прилив</h1><p>Счета в разных странах, ожидаемые доходы и прогноз на полгода. Данные шифруются на этом устройстве твоим паролем.</p>
   ${input('Придумай пароль', 'password', '', 'type="password" autocomplete="new-password" minlength="12"', 'От 12 символов. Восстановить его нельзя, поэтому запиши в KeePass.')}
   ${input('Ещё раз', 'again', '', 'type="password" autocomplete="new-password"')}${REMEMBER}
-  <button class="btn" type="submit">Создать</button><button class="btn ghost" type="button" data-g="join">Данные уже есть на GitHub</button>${google.available() ? '<button class="btn ghost" type="button" data-g="drive">Данные уже есть на Google Drive</button>' : ''}<button class="btn ghost" type="button" data-g="demo">Посмотреть на примере</button>`,
+  <button class="btn" type="submit">Создать</button><button class="btn ghost" type="button" data-g="join">Данные уже есть на GitHub</button>${google.available() ? '<button class="btn ghost" type="button" data-g="drive">Данные уже есть на Google Drive</button>' : ''}<button class="btn ghost" type="button" data-g="demo">Посмотреть на примере</button><p class="note"><a href="privacy.html">Что происходит с данными</a></p>`,
 async (v) => {
   if (v.password.length < 12) throw new Error('Пароль короче 12 символов');
   if (v.password !== v.again) throw new Error('Пароли не совпадают');
