@@ -36,7 +36,7 @@ export const isShared = (i) => i?.share === true && Object.hasOwn(TYPES[i.type]?
 const PERIOD = { from: date('Действует с'), to: date('Действует по', { hint: 'Пусто — действует сейчас' }) };
 
 /** Документ и условие относятся к сервису, счёту или записи плана. */
-const placed = (i) => (!i.serviceId && !i.accountId && !i.ruleId ? 'Укажи сервис, счёт или запись плана' : '');
+const placed = (i) => (!i.serviceId && !i.accountId && !i.ruleId && !i.txId ? 'Укажи сервис, счёт, запись плана или операцию' : '');
 
 export const TYPES = {
   status: {
@@ -126,7 +126,7 @@ export const TYPES = {
     fields: {
       name: text('Заголовок', { req: true }), text: text('Текст', { req: true, max: 4000, hint: 'До 4000 знаков, своими словами или выжимка из документа. В расчётах не участвует' }),
       topic: text('Тема', { hint: 'Например «Переводы», «Комиссии», «Банк», «Налоги», «ИП», «Гражданство» или своя' }),
-      country: country('Страна'), serviceId: ref('service', 'Сервис'), accountId: ref('account', 'Счёт'), ruleId: ref('rule', 'Запись плана', { hint: 'Например, подписка' }),
+      country: country('Страна'), serviceId: ref('service', 'Сервис'), accountId: ref('account', 'Счёт'), ruleId: ref('rule', 'Запись плана', { hint: 'Например, подписка' }), txId: ref('tx', 'Операция', { hint: 'Например, чек к разовой покупке' }),
       docId: ref('doc', 'Документ'), page: num('Страница', { min: 1 }), quote: text('Цитата', { hint: 'Место в документе, на котором основана запись. Без номеров счетов и документов' }),
       ...CHECKED, from: date('Верно с'), to: date('Верно до', { hint: 'Последний день, когда это верно' }),
       ...SHARE,
@@ -214,7 +214,7 @@ export const TYPES = {
     fields: {
       name: NAME,
       kind: pick('Вид', { terms: 'Условия', statement: 'Выписка', other: 'Другое' }, { req: true }),
-      serviceId: ref('service', 'Сервис'), accountId: ref('account', 'Счёт'), ruleId: ref('rule', 'Запись плана', { hint: 'Например, подписка' }),
+      serviceId: ref('service', 'Сервис'), accountId: ref('account', 'Счёт'), ruleId: ref('rule', 'Запись плана', { hint: 'Например, подписка' }), txId: ref('tx', 'Операция', { hint: 'Например, чек к разовой покупке' }),
       date: date('Дата документа', { kinds: ['terms', 'other'], req: true }),
       from: date('Начало периода', { kinds: ['statement'], req: true }), to: date('Конец периода', { kinds: ['statement'], req: true }),
       original: text('Где лежит оригинал', { private: true, hint: 'Папка или ссылка. Сам файл прикладывается отдельно, запись file' }),
@@ -234,7 +234,7 @@ export const TYPES = {
     label: 'Условие', order: [Object.keys(PERIOD), ['min', 'max']],
     fields: {
       kind: pick('Вид', { transfer: 'Комиссия за перевод', conversion: 'Конвертация', upkeep: 'Обслуживание', withdrawal: 'Снятие', limit: 'Лимит', deadline: 'Срок', interest: 'Процент на остаток', restriction: 'Ограничение', other: 'Другое' }, { req: true }),
-      serviceId: ref('service', 'Сервис'), accountId: ref('account', 'Счёт'), ruleId: ref('rule', 'Запись плана', { hint: 'Например, подписка' }),
+      serviceId: ref('service', 'Сервис'), accountId: ref('account', 'Счёт'), ruleId: ref('rule', 'Запись плана', { hint: 'Например, подписка' }), txId: ref('tx', 'Операция', { hint: 'Например, чек к разовой покупке' }),
       value: num('Значение', { req: (i) => i.kind !== 'restriction' && i.kind !== 'other', hint: 'Можно 0' }),
       unit: pick('Единица', { pct: '%', sum: 'Сумма', days: 'Дни' }, { req: (i) => !empty(i.value) }),
       min: num('Не меньше'), max: num('Не больше'),

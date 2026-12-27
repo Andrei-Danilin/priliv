@@ -3,6 +3,7 @@ import * as D from './domain.js';
 import { TYPES, carry, fresh, filled } from './schema.js';
 import { esc, num, pct, about, dayYear, plural, countries, countryName, raw, tariffText } from './format.js';
 import { sheet, over, busy, input, select, check, showIf, uid } from './forms.js';
+import { rows } from './lists.js';
 import { askAi, serviceOf } from './ai.js';
 import { pageUrl, tariffTask, tariffValues } from './tasks.js';
 
@@ -14,7 +15,7 @@ export const CHECK = { unconfirmed: '<em class="soft">не подтвержде�
 
 /** Список: запись открывается поверх него, после неё список собирается заново (again). */
 const listSheet = (again, title, items, row, hint, add, open) => {
-  const s = sheet({ title, back: again, body: `${items.length ? `<ul class="rows">${items.map((i) => `<li><button type="button" class="row" data-id="${esc(i.id)}">${row(i)}</button></li>`).join('')}</ul>` : `<p class="note">${hint}</p>`}<button type="button" class="btn ghost" data-new>${add}</button>` });
+  const s = sheet({ title, back: again, body: `${items.length ? rows(title, items.map((i) => `<li><button type="button" class="row" data-id="${esc(i.id)}">${row(i)}</button></li>`)) : `<p class="note">${hint}</p>`}<button type="button" class="btn ghost" data-new>${add}</button>` });
   s.form.addEventListener('click', (e) => { const b = e.target.closest('[data-id],[data-new]'); if (b) over(() => open(b.dataset.id)); });
 };
 
@@ -147,7 +148,7 @@ export const compareSheet = (app) => {
       const list = v.from !== v.to && amount > 0 ? D.offers(state, v.from, v.to, amount) : [];
       const cur = D.get(state, v.from).currency;
       const why = v.from === v.to ? 'Выбери два разных счёта.' : !(amount > 0) ? 'Введи сумму больше нуля.' : 'Для этой пары валют нет ни тарифов, ни переводов. Тариф можно добавить в настройках, в разделе «Справочники».';
-      form.querySelector('[data-offers]').innerHTML = list.length ? `<ul class="rows">${list.map((o) => offerRow(app, o, cur)).join('')}</ul><p class="note">Порядок — по известной цене. «От» значит, что известна не вся: итог может быть выше.</p>` : `<p class="note">${why}</p>`;
+      form.querySelector('[data-offers]').innerHTML = list.length ? `${rows('offers', list.map((o) => offerRow(app, o, cur)))}<p class="note">Порядок — по известной цене. «От» значит, что известна не вся: итог может быть выше.</p>` : `<p class="note">${why}</p>`;
     },
   });
 };

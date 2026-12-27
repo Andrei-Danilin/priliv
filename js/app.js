@@ -9,7 +9,8 @@ import { isCurrency } from './schema.js';
 import { restorePlan } from './changes.js';
 import { fetchRates, complete, ARS_SOURCES } from './rates.js';
 import { esc, field, day } from './format.js';
-import { home, plan, forecastView, remindersView, chartData, operations } from './views.js';
+import { home, plan, forecastView, remindersView, chartData, operations, OPS } from './views.js';
+import { tabs, pick, refold, watchLists } from './lists.js';
 import { incomesSheet, lawsSheet, lawForm, filingSheet, moneySheet } from './incomes.js';
 import { goalForm } from './goals.js';
 import { reminderForm, doneReminder } from './reminders.js';
@@ -42,7 +43,7 @@ const OPEN = { rule: (a, rule) => ruleForm(a, { rule }), tx: (a, tx) => txForm(a
 
 const app = {
   state: D.emptyState(), vault: null, cfg: null, ai: null, inbox: D.emptyState(), demo: false, tab: 'home', today: D.localToday(),
-  months: Number(local.get('months', 6)) || 6, focus: '', filter: '', limit: 100, sync: { status: 'off', text: '' }, unsaved: '',
+  months: Number(local.get('months', 6)) || 6, focus: '', filter: '', limit: OPS, sync: { status: 'off', text: '' }, unsaved: '',
   commit(fn, message) {
     app.state = fn(app.state);
     render(); persist(); scheduleSync();
@@ -132,7 +133,7 @@ const updateChrome = () => {
   const s = $('#sync'); s.className = `sync ${app.unsaved ? 'error' : app.sync.status}`;
   s.querySelector('span').textContent = app.demo ? 'Пример' : app.unsaved ? 'Не сохранено на устройстве' : onDrive() && app.sync.status === 'ok' ? 'Сохранено на Drive' : SYNC[app.sync.status];
 };
-const go = (tab) => { app.tab = tab; app.limit = 100; render(); window.scrollTo(0, 0); };
+const go = (tab) => { app.tab = tab; app.limit = OPS; refold(); render(); window.scrollTo(0, 0); };
 
 // ---------- сохранение ----------
 let queue = Promise.resolve(); let retry;
@@ -377,25 +378,26 @@ const settings = () => {
       }
       for (const [x, text] of Object.entries(labels())) { const b = s.form.querySelector(`[data-x=${x}]`); if (b) b.textContent = text; }
     },
-    body: `<section><h3>Обо мне</h3><p class="note">По налоговому резидентству приложение показывает, какая страна узнаёт о твоих счетах.</p>
+    body: tabs('settings', 'Раздел настроек', [
+      { id: 'main', name: 'Общее', body: `<section><h3>Обо мне</h3><p class="note">По налоговому резидентству приложение показывает, какая страна узнаёт о твоих счетах.</p>
         <button type="button" class="btn ghost" data-x="status">${labels().status}</button></section>
-      <section><h3>Синхронизация</h3>
-        ${app.demo ? '<p class="note">В примере выключена.</p>' : app.cfg ? `<p class="note">${esc(onDrive() ? `Google Drive${app.cfg.email ? `, ${app.cfg.email}` : ''}` : `${app.cfg.owner}/${app.cfg.repo}`)}. ${esc(app.sync.text || { ok: 'Всё сохранено.', wait: 'Отправится, когда появится связь.', busy: 'Идёт отправка.' }[app.sync.status] || '')}</p>${app.sync.status === 'login' ? '<button type="button" class="btn ghost" data-x="google">Войти в Google</button>' : '<button type="button" class="btn ghost" data-x="now">Синхронизировать</button>'}<button type="button" class="btn ghost" data-x="github">${onDrive() ? 'Перейти на GitHub' : 'Изменить подключение'}</button>${!onDrive() && google.available() ? '<button type="button" class="btn ghost" data-x="google">Перейти на Google Drive</button>' : ''}` : `<p class="note">Данные только на этом устройстве.</p>${google.available() ? '<button type="button" class="btn ghost" data-x="google">Подключить Google Drive</button>' : ''}<button type="button" class="btn ghost" data-x="github">Подключить GitHub</button>`}</section>
-      <section><h3>Валюты</h3>
-        ${select('Итоги показывать в', 'base', D.currencies(app.state).map((c) => [c, c]), st.base ?? 'USD')}
-        ${rated.includes('ARS') ? select('Курс песо', 'arsSource', Object.entries(ARS_SOURCES), src) + '<p class="note">По этому курсу песо пересчитываются в итогах и прогнозе.</p><p class="note" role="status" data-from="source" hidden></p>' : ''}
-        ${rated.map(rate).join('')}
-        <p class="note">${r.date ? `Обновлены ${day(r.date)}. ` : ''}USDT и USDC считаются равными доллару${app.demo ? '' : ', пока не задан курс'}.</p>
-        ${app.demo ? '' : '<button type="button" class="btn ghost" data-x="rates">Обновить курсы</button><p class="note" role="status" data-from="button" hidden></p>'}</section>
       <section><h3>Справочники</h3><p class="note">Банки, биржи и кошельки, где открыты счета, цены переводов между ними и декларации. Всё вместе, с поиском и твоими записями, — в базе знаний.</p>
         <button type="button" class="btn ghost" data-x="knowledge">База знаний</button>
         <button type="button" class="btn ghost" data-x="services">${labels().services}</button>
         <button type="button" class="btn ghost" data-x="tariffs">${labels().tariffs}</button>
-        <button type="button" class="btn ghost" data-x="laws">${labels().laws}</button></section>
-      <section><h3>Списки</h3><p class="note">По одному в строке.</p>
+        <button type="button" class="btn ghost" data-x="laws">${labels().laws}</button></section>` },
+      { id: 'money', name: 'Валюты', body: `<section><h3>Валюты</h3>
+        ${select('Итоги показывать в', 'base', D.currencies(app.state).map((c) => [c, c]), st.base ?? 'USD')}
+        ${rated.includes('ARS') ? select('Курс песо', 'arsSource', Object.entries(ARS_SOURCES), src) + '<p class="note">По этому курсу песо пересчитываются в итогах и прогнозе.</p><p class="note" role="status" data-from="source" hidden></p>' : ''}
+        ${rated.map(rate).join('')}
+        <p class="note">${r.date ? `Обновлены ${day(r.date)}. ` : ''}USDT и USDC считаются равными доллару${app.demo ? '' : ', пока не задан курс'}.</p>
+        ${app.demo ? '' : '<button type="button" class="btn ghost" data-x="rates">Обновить курсы</button><p class="note" role="status" data-from="button" hidden></p>'}</section>` },
+      { id: 'lists', name: 'Списки', body: `<section><h3>Списки</h3><p class="note">По одному в строке.</p>
         ${area('Валюты', 'currencies', shown.currencies, 'Например USD или BRL. Валюты твоих счетов и плана остаются в списке.', 'autocapitalize="characters" autocorrect="off" spellcheck="false"')}
         ${area('Способы перевода', 'routes', shown.routes)}
-        ${area('Категории', 'categories', D.categories(app.state).join('\n'))}</section>
+        ${area('Категории', 'categories', D.categories(app.state).join('\n'))}</section>` },
+      { id: 'data', name: 'Данные', body: `<section><h3>Синхронизация</h3>
+        ${app.demo ? '<p class="note">В примере выключена.</p>' : app.cfg ? `<p class="note">${esc(onDrive() ? `Google Drive${app.cfg.email ? `, ${app.cfg.email}` : ''}` : `${app.cfg.owner}/${app.cfg.repo}`)}. ${esc(app.sync.text || { ok: 'Всё сохранено.', wait: 'Отправится, когда появится связь.', busy: 'Идёт отправка.' }[app.sync.status] || '')}</p>${app.sync.status === 'login' ? '<button type="button" class="btn ghost" data-x="google">Войти в Google</button>' : '<button type="button" class="btn ghost" data-x="now">Синхронизировать</button>'}<button type="button" class="btn ghost" data-x="github">${onDrive() ? 'Перейти на GitHub' : 'Изменить подключение'}</button>${!onDrive() && google.available() ? '<button type="button" class="btn ghost" data-x="google">Перейти на Google Drive</button>' : ''}` : `<p class="note">Данные только на этом устройстве.</p>${google.available() ? '<button type="button" class="btn ghost" data-x="google">Подключить Google Drive</button>' : ''}<button type="button" class="btn ghost" data-x="github">Подключить GitHub</button>`}</section>
       <section><h3>Данные</h3>${app.unsaved ? `<p class="err">${esc(app.unsaved)}</p>` : ''}<div class="stack">
         <button type="button" class="btn ghost" data-x="agent">Правки агента</button>
         ${app.demo ? '' : `<button type="button" class="btn ghost" data-x="ai">${labels().ai}</button>`}
@@ -404,7 +406,8 @@ const settings = () => {
         ${app.demo ? '<button type="button" class="btn" data-x="exit">Выйти из примера</button>' : `<button type="button" class="btn ghost" data-x="backup">Сохранить зашифрованную копию</button>
         <button type="button" class="btn ghost" data-x="restore">Восстановить из копии</button>
         <button type="button" class="btn ghost" data-x="lock">Заблокировать</button>
-        <button type="button" class="btn danger" data-x="wipe">Стереть с этого устройства</button><p class="note">Исходники документов в копию не входят.</p>`}</div></section>`,
+        <button type="button" class="btn danger" data-x="wipe">Стереть с этого устройства</button><p class="note">Исходники документов в копию не входят.</p>`}</div></section>` },
+    ]),
     onSave: (v) => {
       const edits = {}; // только то, что изменили в форме: остальное могла обновить синхронизация
       for (const c of rated) {
@@ -618,7 +621,7 @@ const startDemo = () => { app.demo = true; app.state = demoState(app.today); ent
 // ---------- события ----------
 const ACTIONS = {
   settings,
-  sync: () => (app.sync.status === 'login' ? tryLogin() : settings()),
+  sync: () => { if (app.sync.status === 'login') { tryLogin(); return; } pick('settings:data'); settings(); },
   offers: () => agentSheet(app),
   chat: () => chatSheet(app),
   account: (d) => accountForm(app, D.get(app.state, d.id)),
@@ -647,12 +650,13 @@ const ACTIONS = {
   },
   months: (d) => { app.months = Number(d.n); local.set('months', d.n); render(); },
   focus: (d) => { app.focus = d.id; const x = $('.chips.scroll')?.scrollLeft; render(); if ($('.chips.scroll')) $('.chips.scroll').scrollLeft = x; },
-  filter: (d) => { app.filter = d.k; app.limit = 100; render(); },
-  more: () => { app.limit += 100; render(); },
+  filter: (d) => { app.filter = d.k; app.limit = OPS; render(); },
+  more: () => { app.limit += 50; render(); },
 };
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-act],[data-go]');
   if (!b || b.closest('#sheet')) return;
+  if (b.dataset.part) pick(b.dataset.part);
   if (b.dataset.go) go(b.dataset.go); else ACTIONS[b.dataset.act](b.dataset);
 });
 $('#sheet').addEventListener('click', (e) => { if (e.target === e.currentTarget) dismiss(); });
@@ -660,6 +664,7 @@ $('#sheet').addEventListener('mousedown', (e) => { if (e.target === e.currentTar
 // Второй Escape подряд Chrome не даёт отменить в событии cancel и закрывает лист сам, поэтому клавишу ловим раньше
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.isComposing && $('#sheet').open) { e.preventDefault(); dismiss(); } });
 watchFiles(document);
+watchLists(document);
 document.addEventListener('visibilitychange', () => {
   if (!app.vault || document.body.classList.contains('locked')) return;
   if (document.visibilityState === 'hidden') { if (dirty) runSync(); } else { if (app.today !== D.localToday()) render(); pickUp(); updateRates(); runSync(); }

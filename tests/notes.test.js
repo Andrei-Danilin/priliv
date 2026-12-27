@@ -142,3 +142,9 @@ test('счёт назван как его банк — группа одна', (
   const st = make(bank, { ...acc, name: bank.name }, note('n', { accountId: 'a' }), note('m', { serviceId: 's' }));
   assert.deepEqual(shape(entries(st, today)), [['Банки и счета', ['Банк А', 'm', 'n', 's']]]);
 });
+test('чек разовой операции — группа с её названием и датой, чек по плану — в группе записи плана', () => {
+  const paid = { id: 'x', type: 'tx', kind: 'expense', date: today, accountId: 'a', amount: 5, category: 'Дом', note: 'Чайник' };
+  const st = make(bank, acc, sub, paid, { ...paid, id: 'y', kind: 'income', note: undefined }, { ...paid, id: 'z', ruleId: 'sub', ruleDate: today }, note('n', { txId: 'x' }), note('m', { txId: 'y' }), note('k', { txId: 'z' }));
+  assert.deepEqual(shape(entries(st, today)).slice(0, 3), [['Подписки', ['Домен example.com', 'k']], ['Расходы', ['Чайник', 'n']], ['Доходы', ['Дом', 'm']]]);
+  assert.equal(grouped(entries(st, today))[1].groups[0].small, '26 дек 2026');
+});

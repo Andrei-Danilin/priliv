@@ -115,6 +115,9 @@ a.btn { text-decoration: none; }
 .chips.hints small { margin: 0; line-height: 18px; }
 .chips [aria-pressed=true], .chips input:checked + span { background: var(--main); border-color: var(--main); color: var(--on-main); }
 
+.seg small { display: inline; margin-left: 6px; font-weight: 400; } .seg .bad { color: var(--bad); font-weight: 550; }
+.seg.many { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; } .seg.many button { padding: 6px 2px; line-height: 20px; } .seg.many small { display: block; margin: 0; font-size: 13px; line-height: 17px; }
+.panel > :first-child, .body .panel > :first-child { margin-top: 14px; } .chart + .tabs { margin-top: 26px; } .plain { list-style: none; padding: 0; }
 .chart { background: var(--surface); border-radius: 14px; padding: 14px 12px 8px; margin-top: 12px; }
 .chart svg { display: block; width: 100%; height: auto; touch-action: pan-y; stroke: none; }
 .legend { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 14px; min-height: 40px; margin-bottom: 8px; }

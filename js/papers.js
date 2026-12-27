@@ -5,6 +5,7 @@ import { esc, dayYear, plural, raw, termValue } from './format.js';
 import { FILE_LIMIT, pictureType, readSource } from './files.js';
 import { importSheet } from './import.js';
 import { readerSheet, webReview } from './reader.js';
+import { tabs, rows } from './lists.js';
 import { toB64 } from './crypto.js';
 import { sheet, over, shut, input, fileInput, select, seg, showIf, uid } from './forms.js';
 
@@ -15,18 +16,21 @@ const DOC_FORM = 'kind name date from to original'.split(' ');
 
 
 /** Записи счёта и его сервиса или записи плана. */
-const papersOf = (state, type, acc) => D.list(state, type).filter((i) => i.accountId === acc.id || i.ruleId === acc.id || (acc.serviceId && i.serviceId === acc.serviceId));
+const papersOf = (state, type, acc) => D.list(state, type).filter((i) => i.accountId === acc.id || i.ruleId === acc.id || i.txId === acc.id || (acc.serviceId && i.serviceId === acc.serviceId));
 export const docsOf = (state, acc) => papersOf(state, 'doc', acc).sort((a, b) => ((a.date ?? a.to) < (b.date ?? b.to) ? 1 : -1));
 
 /** К чему привязать новую запись. */
-const placeOf = (x) => ({ [x.type === 'rule' ? 'ruleId' : 'accountId']: x.id });
+const placeOf = (x) => ({ [{ rule: 'ruleId', tx: 'txId' }[x.type] ?? 'accountId']: x.id });
+/** У операции своей валюты нет, она в валюте счёта. */
+const currencyOf = (state, x) => x.currency ?? D.get(state, x.accountId)?.currency ?? 'USD';
 
-/** Всё, что известно об условиях счёта или записи плана: собственные записи и записи сервиса. */
+/** Всё, что известно об условиях счёта, записи плана или операции: собственные записи и записи сервиса. */
 export const papersSheet = (app, accountId) => {
   const { state, today } = app;
   const acc = D.get(state, accountId);
   const mine = (type) => papersOf(state, type, acc);
-  const plan = acc.type === 'rule';
+  const plan = acc.type !== 'account';
+  const once = acc.type === 'tx'; // чек читают в форме самой операции, искать в интернете о ней нечего
   const old = (t) => !!t.to && t.to < today;
   const terms = mine('term').sort((a, b) => old(a) - old(b) || !!b.warn - !!a.warn || label('term', 'kind', a.kind).localeCompare(label('term', 'kind', b.kind)));
   const docs = docsOf(state, acc);
@@ -37,14 +41,13 @@ export const papersSheet = (app, accountId) => {
   };
   const docRow = (d) => `<li><button type="button" class="row" data-doc="${esc(d.id)}"><span class="main">${esc(d.name)}<small>${esc(label('doc', 'kind', d.kind))}, ${d.kind === 'statement' ? `${dayYear(d.from)} – ${dayYear(d.to)}` : dayYear(d.date)}</small></span></button></li>`;
   const s = sheet({
-    title: acc.name, back: () => papersSheet(app, accountId),
-    body: `<section><h3>Условия</h3>${terms.length ? `<ul class="rows">${terms.map(termRow).join('')}</ul>` : `<p class="note">${plan ? 'Внеси цену, правила продления и отказа.' : 'Внеси комиссии, лимиты и ограничения из тарифов счёта.'}</p>`}
+    title: D.itemName(acc), back: () => papersSheet(app, accountId),
+    body: tabs(`papers-${accountId}`, 'Условия или документы', [{ id: 'terms', name: 'Условия', n: terms.length, body: `<section>${terms.length ? rows(`terms-${accountId}`, terms.map(termRow), { must: terms.map((t) => !old(t) && (t.warn || !t.confirmed)) }) : `<p class="note">${once ? 'Внеси гарантию или срок возврата.' : plan ? 'Внеси цену, правила продления и отказа.' : 'Внеси комиссии, лимиты и ограничения из тарифов счёта.'}</p>`}
         <button type="button" class="btn ghost" data-new="term">Добавить условие</button>
-        ${app.demo ? '' : '<button type="button" class="btn ghost" data-new="web">Проверить условия в интернете</button>'}</section>
-      <section><h3>Документы</h3>${docs.length ? `<ul class="rows">${docs.map(docRow).join('')}</ul>` : '<p class="note">Приложи договор, тарифы, выписку или справку, чтобы источник всегда был под рукой.</p>'}
+        ${app.demo || once ? '' : '<button type="button" class="btn ghost" data-new="web">Проверить условия в интернете</button>'}</section>` }, { id: 'docs', name: 'Документы', n: docs.length, body: `<section>${docs.length ? rows(`docs-${accountId}`, docs.map(docRow)) : '<p class="note">Приложи договор, тарифы, выписку или справку, чтобы источник всегда был под рукой.</p>'}
         <button type="button" class="btn ghost" data-new="doc">Добавить документ</button>
         ${plan ? '' : '<button type="button" class="btn ghost" data-new="csv">Загрузить выписку CSV</button>'}
-        ${app.demo ? '' : '<button type="button" class="btn ghost" data-new="read">Прочитать PDF или фото</button>'}</section>`,
+        ${app.demo || once ? '' : '<button type="button" class="btn ghost" data-new="read">Прочитать PDF или фото</button>'}</section>` }]),
   });
   s.form.addEventListener('click', (e) => {
     const b = e.target.closest('[data-term],[data-doc],[data-new]');
@@ -63,7 +66,7 @@ export const papersSheet = (app, accountId) => {
 
 /** Открыть условие или документ не со счёта и не из плана. У записи сервиса берётся любой его счёт, без счетов показать её негде. */
 export const paperForm = (app, item) => {
-  const acc = D.get(app.state, item.accountId) ?? D.get(app.state, item.ruleId) ?? D.list(app.state, 'account').find((a) => a.serviceId === item.serviceId);
+  const acc = D.get(app.state, item.accountId) ?? D.get(app.state, item.ruleId) ?? D.get(app.state, item.txId) ?? D.list(app.state, 'account').find((a) => a.serviceId === item.serviceId);
   if (!acc) return app.toast('Сначала добавь счёт в этом сервисе');
   return (item.type === 'term' ? termForm : docForm)(app, acc.id, item);
 };
@@ -72,7 +75,7 @@ const termForm = (app, accountId, term) => {
   const docs = docsOf(app.state, D.get(app.state, accountId));
   const t = term ?? { kind: 'transfer', unit: 'pct' };
   const start = { value: raw(t.value), min: raw(t.min), max: raw(t.max) };
-  const cur = t.currency ?? D.get(app.state, accountId).currency;
+  const cur = t.currency ?? currencyOf(app.state, D.get(app.state, accountId));
   sheet({
     title: term ? 'Условие' : 'Новое условие', save: term && !term.confirmed ? 'Подтвердить' : 'Сохранить',
     body: `${t.quote ? `<p class="note">${t.url ? 'Со страницы' : 'Из документа'}: «${esc(t.quote)}»</p>` : ''}${webUrl(t.url) ? `<a class="btn ghost" href="${esc(webUrl(t.url))}" target="_blank" rel="noopener noreferrer">Открыть страницу</a>` : ''}
@@ -141,7 +144,7 @@ export const docForm = (app, accountId, doc, { kind = 'terms', done } = {}) => {
   const loaded = doc ? D.statementTxs(app.state, doc.id).length : 0;
   const s = sheet({
     title: doc ? 'Документ' : 'Новый документ', focus: doc ? null : '[name=name]',
-    body: `${seg('kind', opts('doc', 'kind').filter(([k]) => k !== 'statement' || d.kind === k || D.get(app.state, accountId).type !== 'rule'), d.kind)}
+    body: `${seg('kind', opts('doc', 'kind').filter(([k]) => k !== 'statement' || d.kind === k || D.get(app.state, accountId).type === 'account'), d.kind)}
       ${input('Название', 'name', d.name, 'maxlength="80" autocomplete="off" placeholder="Тарифы, договор, выписка"')}
       <div data-one>${input('Дата документа', 'date', d.date ?? '', 'type="date"')}</div>
       <div data-period>${input('Начало периода', 'from', d.from ?? '', 'type="date"')}${input('Конец периода', 'to', d.to ?? '', 'type="date"')}</div>
