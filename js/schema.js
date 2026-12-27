@@ -5,6 +5,7 @@
 //   req      true или функция от записи
 //   kinds    поле есть только у записей этих видов (item.kind)
 //   int      только целое число
+// Числа, по которым считаются даты (период, задержка, индексация), ограничены сверху: иначе расчёт выйдет за пределы календаря.
 //   max      у текста — сколько знаков принимает правка агента
 //   def      начальное значение, если поле пустое
 //   agent    агент обязан заполнить, человек может оставить пустым; true или функция от записи
@@ -146,7 +147,7 @@ export const TYPES = {
     fields: {
       name: NAME, start: date('Дата', { req: true, hint: 'У повторяющегося — первая' }),
       freq: pick('Как часто', { once: 'Один раз', week: 'По неделям', month: 'По месяцам' }, { req: true }),
-      interval: num('Раз в сколько недель или месяцев', { int: true, min: 1, def: 1 }),
+      interval: num('Раз в сколько недель или месяцев', { int: true, min: 1, max: 1200, def: 1 }),
       before: num('Предупредить за, дней', { int: true, max: 366, def: 7 }), note: text('Заметка'),
       approx: bool('Дата примерная'),
       ruleId: ref('rule', 'К записи плана'), txId: ref('tx', 'К операции', { hint: 'Если её нет в плане' }),
@@ -184,15 +185,15 @@ export const TYPES = {
       name: NAME, amount: num('Сумма', { req: true, above: 0 }), currency: currency('Валюта', { req: true }),
       accountId: ref('account', 'Счёт', { req: (i) => i.kind !== 'expense', hint: 'У расхода можно не указывать: счёт выбирают при оплате' }), toAccountId: ref('account', 'На счёт', { kinds: ['transfer'], req: true }),
       freq: pick('Как часто', { once: 'Один раз', week: 'По неделям', month: 'По месяцам', budget: 'Понемногу весь месяц' }, { req: true }),
-      interval: num('Раз в сколько недель или месяцев', { min: 1, def: 1 }),
+      interval: num('Раз в сколько недель или месяцев', { int: true, min: 1, max: 1200, def: 1 }),
       start: date('Ближайшая дата', { req: true }), end: date('Последняя дата'), paused: bool('На паузе'),
       from: date('Расписание действует с', { hint: 'Ставит приложение при смене расписания' }), skips: list('date', 'Пропущенные даты'),
       category: text('Категория', { kinds: ['expense'], hint: 'Регулярные расходы с категорией «Подписки» приложение показывает отдельным списком' }),
       approx: bool('Сумма примерная', { kinds: ['expense'], hint: 'Подарки, отпуск: точной суммы нет. Трат по такой записи может быть несколько, каждая уменьшает остаток суммы' }),
       url: url('Адрес сервиса', { kinds: ['expense'], hint: 'Полный адрес с https://, без логина и пароля' }), note: text('Заметка'),
-      delay: num('Может задержаться, дней', { kinds: ['income'] }),
+      delay: num('Может задержаться, дней', { kinds: ['income'], int: true, max: 366 }),
       loss: num('Потери на переводе, %', { kinds: ['transfer'], max: 99 }),
-      index: { t: 'index', label: 'Индексация', hint: '{ pct, every, next }: рост в %, раз в сколько месяцев, ближайшее повышение' },
+      index: { t: 'index', label: 'Индексация', hint: '{ pct, every, next }: рост в % (больше −100 и до 1000), раз в сколько месяцев (целое, до 120), ближайшее повышение' },
     },
   },
   goal: {
@@ -310,7 +311,7 @@ const OK = {
   list: (v, f) => Array.isArray(v) && v.every((x) => OK[f.of](x, {})),
   due: (v) => isObj(v) && Number.isInteger(v.year) && isDate(v.date),
   fx: (v) => isObj(v) && Object.entries(v).every(([c, x]) => isCurrency(c) && isNum(x) && x > 0),
-  index: (v) => isObj(v) && isNum(v.pct) && isNum(v.every) && v.every >= 1 && isDate(v.next),
+  index: (v) => isObj(v) && isNum(v.pct) && v.pct > -100 && v.pct <= 1000 && Number.isInteger(v.every) && v.every >= 1 && v.every <= 120 && isDate(v.next),
   changes: (v) => Array.isArray(v) && v.every((c) => isObj(c) && typeof c.id === 'string'),
   rates: (v) => isObj(v) && Object.entries(v).every(([c, x]) => isCurrency(c) && isNum(x?.v) && x.v > 0),
 };
