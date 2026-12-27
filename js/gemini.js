@@ -1,7 +1,7 @@
 // Gemini API владельца: чтение документов, перевод ответа в правки и разговор о данных. Без DOM.
 // Ответу не верим: он проверяется по схеме и попадает в данные только после подтверждения.
 import { FORMAT } from './changes.js';
-import { TYPES, filled } from './schema.js';
+import { TYPES, filled, isDate } from './schema.js';
 import { toB64 } from './crypto.js';
 import { RULES } from './prepare.js';
 import { hasNumber } from './conflicts.js';
@@ -27,7 +27,7 @@ export const TERMS = {
       min: maybe('number', 'Не меньше, в валюте currency'), max: maybe('number', 'Не больше, в валюте currency'),
       currency: maybe('string', 'Код валюты, например USD'),
       text: maybe('string', 'По-русски, коротко: когда действует. Обязательно, если value — null'),
-      from: maybe('string', 'Действует с, если дата названа'), to: maybe('string', 'Действует по, если дата названа'),
+      from: maybe('string', 'Действует с, ГГГГ-ММ-ДД, если дата названа'), to: maybe('string', 'Действует по, ГГГГ-ММ-ДД, если дата названа'),
       page: { type: 'integer', description: 'Номер страницы файла, с 1' },
       quote: { type: 'string', description: 'Дословная цитата до 200 знаков на языке документа' },
     }) },
@@ -158,20 +158,30 @@ const worded = ({ kind, value, unit, text, quote, ...rest }) => {
   return { ...rest, kind: TYPES.term.fields.value.req({ kind }) ? 'other' : kind, value: null, unit: null, text: lost || !text ? [text, quote].filter(Boolean).join('. ') : text, quote };
 };
 
+const cut = (s, max) => (typeof s === 'string' && s.length > max ? `${s.slice(0, max - 1)}…` : s);
+/** Срок, который не записать датами («1 октября», конец раньше начала), остаётся словами в тексте. */
+const dates = ({ from, to, text, ...rest }) => {
+  const ok = (d) => d == null || d === '' || isDate(d);
+  if (ok(from) && ok(to) && !(from && to && to < from)) return { ...rest, from, to, text };
+  return { ...rest, text: [text, from && `Действует с: ${from}`, to && `Действует по: ${to}`].filter(Boolean).join('. ') };
+};
+/** Цитата обрезается без многоточия: она должна дословно находиться в документе. */
+const fit = (x, max) => ({ ...x, text: cut(x.text, max), ...(typeof x.quote === 'string' && { quote: x.quote.slice(0, 300) }) });
+
 /** Ответ о документе → файл правок: сам документ, условия и свободные записи со ссылкой на него. place — { serviceId } или { accountId }. */
 export const termChanges = (got, { place, today, text: pasted }) => {
   const [terms, notes] = [array(got?.terms), array(got?.notes)];
   if (!terms.length && !notes.length) throw fail('Условий в документе не нашлось');
-  const dated = /^\d{4}-\d\d-\d\d$/.test(got.date ?? '');
+  const dated = isDate(got.date);
   return {
     format: FORMAT, v: 1, by: 'Gemini', title: `${pasted ? 'Записи из текста' : 'Условия из документа'}${dated ? '' : '. Даты в нём нет, поставлена сегодняшняя'}`,
     changes: [{ type: 'doc', id: 'doc', set: { kind: pasted ? 'other' : 'terms', name: String(got.name || (pasted ? 'Заметки' : 'Условия')).slice(0, 80), ...place, date: dated ? got.date : today } },
-      ...terms.map(worded).map(({ kind, value, unit, min, max, currency, text, from, to, page, quote }) => {
+      ...terms.map((t) => fit(dates(worded(t)), 1000)).map(({ kind, value, unit, min, max, currency, text, from, to, page, quote }) => {
         const range = unit === 'pct' ? { min, max } : {};
         const money = (unit === 'sum' && value != null) || range.min != null || range.max != null;
         return { type: 'term', set: { ...filled({ kind, value, unit: value == null ? null : unit, ...range, currency: money ? currency : null, text, from, to, page, quote }), ...place, docId: 'doc' } };
       }),
-      ...notes.map(({ name, text, page, quote }) => ({ type: 'note', set: { ...filled({ name, text, page, quote }), ...place, docId: 'doc', source: String(got.name || (pasted ? 'Вставленный текст' : 'Документ')).slice(0, 80), checkedOn: today } }))],
+      ...notes.map((n) => fit(n, TYPES.note.fields.text.max)).map(({ name, text, page, quote }) => ({ type: 'note', set: { ...filled({ name, text, page, quote }), ...place, docId: 'doc', source: String(got.name || (pasted ? 'Вставленный текст' : 'Документ')).slice(0, 80), checkedOn: today } }))],
   };
 };
 

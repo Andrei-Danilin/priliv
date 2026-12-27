@@ -245,7 +245,7 @@ export const TYPES = {
 const empty = (v) => v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length);
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
 export const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
-const isDate = (v) => {
+export const isDate = (v) => {
   if (typeof v !== 'string' || !/^\d{4}-\d\d-\d\d$/.test(v)) return false;
   const t = Date.parse(`${v}T00:00:00Z`);
   return !Number.isNaN(t) && new Date(t).toISOString().startsWith(v); // 31 февраля — не дата
