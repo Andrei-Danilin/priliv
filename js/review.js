@@ -4,7 +4,7 @@ import { TYPES, isObj } from './schema.js';
 import { FILE_LIMIT } from './files.js';
 import { readChanges, prepare, applyChanges, undoChanges, logs } from './changes.js';
 import { esc, dayYear, plural } from './format.js';
-import { sheet, input, check, uid } from './forms.js';
+import { sheet, fileInput, check, uid } from './forms.js';
 import { named, inspect, choices, decide, forCompare, withPairs } from './conflicts.js';
 import { askAi, serviceOf } from './ai.js';
 import { compareTask, comparePairs } from './tasks.js';
@@ -63,7 +63,7 @@ export const agentSheet = (app) => {
         <button type="button" class="btn ghost" data-guide="copy">Скопировать инструкцию</button><button type="button" class="btn ghost" data-guide="file">Сохранить инструкцию файлом</button>
         ${app.demo ? '' : `<button type="button" class="btn ghost" data-read>Разобрать здесь через ${serviceOf(app.ai).name}</button>`}</section>
       <section><h3>Ответ агента</h3><p class="note">Агент предлагает правки файлом или текстом. Сначала ты увидишь их список, без твоего подтверждения ничего не изменится.</p>
-      ${input('Файл правок', 'file', '', 'type="file" accept=".json,.txt,application/json,text/plain"')}
+      ${fileInput('Файл правок', 'file', 'accept=".json,.txt,application/json,text/plain"')}
       <label class="f"><span>Или вставь текст</span><textarea name="text" rows="4" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea></label></section>
       <section><h3>Журнал</h3>${list.length ? `<ul class="rows">${list.map(row).join('')}</ul>` : '<p class="note">Здесь появятся принятые правки. Их можно будет отменить.</p>'}</section>`,
     onSave: async (v) => {

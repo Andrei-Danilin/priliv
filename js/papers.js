@@ -6,7 +6,7 @@ import { FILE_LIMIT, pictureType, readSource } from './files.js';
 import { importSheet } from './import.js';
 import { readerSheet, webReview } from './reader.js';
 import { toB64 } from './crypto.js';
-import { sheet, over, shut, input, select, seg, showIf, uid } from './forms.js';
+import { sheet, over, shut, input, fileInput, select, seg, showIf, uid } from './forms.js';
 
 const opts = (type, field) => Object.entries(TYPES[type].fields[field].options);
 const label = (type, field, v) => TYPES[type].fields[field].options[v] ?? '';
@@ -147,7 +147,7 @@ export const docForm = (app, accountId, doc, { kind = 'terms', done } = {}) => {
       <div data-period>${input('Начало периода', 'from', d.from ?? '', 'type="date"')}${input('Конец периода', 'to', d.to ?? '', 'type="date"')}</div>
       ${input('Где лежит оригинал', 'original', d.original, 'maxlength="200" autocomplete="off" placeholder="Папка или ссылка"')}
       <section><h3>Исходник</h3><div data-files>${doc ? fileButtons(app, doc.id) : ''}</div>
-        ${app.demo ? '<p class="note">В примере файлы не прикладываются.</p>' : input('Приложить файлы', 'files', '', 'type="file" multiple accept="application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png,.doc,.docx,.xls,.xlsx,.csv,.txt,.eml"', 'До 10 МБ каждый. Шифруются твоим паролем до отправки на GitHub.')}</section>`,
+        ${app.demo ? '<p class="note">В примере файлы не прикладываются.</p>' : fileInput('Приложить файлы', 'files', 'multiple accept="application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png,.doc,.docx,.xls,.xlsx,.csv,.txt,.eml"', 'До 10 МБ каждый. Шифруются твоим паролем до отправки на GitHub.')}</section>`,
     back: () => { s.form.querySelector('[data-files]').innerHTML = doc ? fileButtons(app, doc.id) : ''; },
     onInput: (v, form) => { showIf(form, '[data-one]', v.kind !== 'statement'); showIf(form, '[data-period]', v.kind === 'statement'); },
     onSave: async (v, form) => {

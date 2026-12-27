@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { deriveVault, seal, open, toB64 } from '../js/crypto.js';
-import { FILE_LIMIT, pack, unpack, pictureType } from '../js/files.js';
+import { FILE_LIMIT, pack, unpack, pictureType, chosen } from '../js/files.js';
 import { syncFiles, pullFile } from '../js/sync.js';
 import { applyChanges, prepare, undoChanges, logs } from '../js/changes.js';
 import { problems } from '../js/schema.js';
@@ -69,4 +69,14 @@ test('GitHub: отправка, чтение на другом устройст�
 test('GitHub всё время отвечает конфликтом: ошибка видна, без бесконечного повтора', async () => {
   const { record, body } = await pack({ name: 'a', bytes }, 'f1'); const env = await seal(vault, body);
   const g = github(Array(9).fill(409)); await assert.rejects(syncFiles(cfg, D.addFiles(build(doc), 'd', [record]), async () => env), { code: 'CONFLICT' }); assert.equal(g.log.length, 4);
+});
+
+test('вставленные и брошенные файлы: вид, количество, добавление к выбранным', () => {
+  const file = (name, type = '') => ({ name, type });
+  const accept = 'application/pdf,image/png,.pdf,.png'; const [png, pdf, xls] = [file('Снимок экрана.png', 'image/png'), file('Договор.PDF'), file('a.xls', 'application/vnd.ms-excel')];
+  assert.deepEqual(chosen([png], { accept, had: [pdf] }), [png]);
+  assert.deepEqual(chosen([pdf], { accept, multiple: true, had: [png] }), [png, pdf]);
+  assert.deepEqual(chosen([xls], { accept: '' }), [xls]);
+  assert.throws(() => chosen([png, xls], { accept, multiple: true }), /«a\.xls» сюда не подходит. Нужен \.pdf, \.png/);
+  assert.throws(() => chosen([png, pdf], { accept }), /только один файл/);
 });
