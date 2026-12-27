@@ -30,6 +30,7 @@ export const demoState = (today) => {
     rule('e6', 'expense', 'Музыка', 11, 'EUR', 'eu', next(22), { category: 'Подписки', url: 'https://example.com/music' }),
     rule('e7', 'expense', 'Домен', 18, 'USD', 'us', addMonths(next(2), 4), { category: 'Подписки', interval: 12 }),
     rule('t1', 'transfer', 'Пополнить песо', 1200, 'USD', 'us', next(11), { toAccountId: 'ar', loss: 1.5 }),
+    { id: 'd2', type: 'doc', kind: 'other', name: 'Договор продажи', accountId: 'us', date: ago(700), original: 'Папка «Документы»' },
     { id: 'd1', type: 'doc', kind: 'terms', name: 'Тарифы счёта', accountId: 'ar', date: ago(40), original: 'Папка «Банк»' },
     { id: 'c1', type: 'term', kind: 'transfer', accountId: 'ar', value: 1.2, unit: 'pct', min: 10, currency: 'USD', text: 'Входящий SWIFT', docId: 'd1', page: 3, quote: 'Комиссия 1,2 %, минимум 10 USD', confirmed: true },
     { id: 'c2', type: 'term', kind: 'upkeep', accountId: 'ar', value: 0, unit: 'sum', currency: 'ARS', text: 'Пока приходит зарплата', docId: 'd1', page: 1, quote: 'Обслуживание бесплатно при зачислении зарплаты', confirmed: true },

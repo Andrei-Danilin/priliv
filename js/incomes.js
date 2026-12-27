@@ -167,21 +167,22 @@ export const moneySheet = (app, { tx, account }) => {
   const currency = D.get(state, tx ? tx.accountId : account.id)?.currency ?? '';
   const total = parts.reduce((s, p) => s + p.amount, 0);
   const sure = parts.filter((p) => p.confirmed).reduce((s, p) => s + p.amount, 0);
+  const legal = parts.filter((p) => p.legal).reduce((s, p) => s + p.amount, 0);
   const row = (p) => {
     const from = D.get(state, p.from);
     const income = from?.type === 'tx';
     const name = !from ? 'Неизвестно' : income ? incomeName(from) : `Начальный остаток: ${from.name}`;
     const small = !from ? 'по записям таких денег на счёте не было' : income ? `${dayYear(from.date)}, ${D.get(state, from.accountId)?.name ?? 'удалённый счёт'}` : '';
-    const inner = `<span class="main">${esc(name)}${small ? `<small>${esc(small)}</small>` : ''}${p.confirmed ? '<small>есть подтверждение</small>' : '<em>нет подтверждения</em>'}</span><span class="amt">${money(p.amount, currency)}<small>${pct((p.amount / total) * 100)}</small></span>`;
+    const inner = `<span class="main">${esc(name)}${small ? `<small>${esc(small)}</small>` : ''}${p.confirmed ? '<small>есть подтверждение</small>' : p.legal ? '<em class="soft">отмечено легальным, документа нет</em>' : '<em>нет подтверждения</em>'}</span><span class="amt">${money(p.amount, currency)}<small>${pct((p.amount / total) * 100)}</small></span>`;
     return from ? `<li><button type="button" class="row" data-from="${esc(from.id)}">${inner}</button></li>` : `<li class="row static">${inner}</li>`;
   };
   const s = sheet({
     title: 'Откуда деньги', back: () => moneySheet(app, { tx, account }),
-    body: parts.length ? `<p class="note">Подтверждено ${pct(total ? (sure / total) * 100 : 0)} суммы.</p><ul class="rows">${parts.map(row).join('')}</ul>
+    body: parts.length ? `<p class="note">Подтверждено ${pct(total ? (sure / total) * 100 : 0)} суммы.${legal ? ` Ещё ${pct((legal / total) * 100)} отмечено легальным без документов.` : ''}</p><ul class="rows">${parts.map(row).join('')}</ul>
       <p class="note">Считается, что первыми уходят самые ранние поступления. Банк или налоговая могут считать иначе.</p>` : '<p class="note">На счёте нет денег, о происхождении которых можно судить по записям.</p>',
   });
   s.form.addEventListener('click', (e) => {
     const item = D.get(app.state, e.target.closest('[data-from]')?.dataset.from);
-    if (item?.type === 'tx') over(() => txForm(app, { tx: item })); else if (item) app.account(item);
+    if (item?.type === 'tx') over(() => txForm(app, { tx: item })); else if (item) app.opening(item.id);
   });
 };

@@ -360,6 +360,27 @@ const CASES = {
     // декларация удалена, доход остался
     await p.click('.gear'); await p.click('#sheet [data-x=laws]'); await p.click('#sheet [data-id]'); await p.click('#sheet [data-del]'); assert.match(await p.locator('#sheet [data-del]').innerText(), /у доходов: 1/); await p.click('#sheet [data-del]'); assert.equal(await p.locator('#sheet [data-id]').count(), 0);
   },
+  'начальный остаток: отметка, документы и риски': async () => {
+    for (const [k, v] of [['light', {}], ['dark', { colorScheme: 'dark' }], ['320', { viewport: { width: 320, height: 640 } }]]) {
+      const p = await fresh(v); await acc(p, 'Один', '500'); await acc(p, 'Два', '0');
+      const open = async () => { await p.locator('main [data-act=account]', { hasText: 'Один' }).click(); }; const btn = p.locator('#sheet [data-opening]');
+      await open(); assert.match(await btn.innerText(), /не подтверждён/); await p.fill('#sheet [name=name]', 'Один <b>'); await btn.click();
+      await p.locator('#sheet .check', { hasText: 'Деньги получены законно' }).click(); await p.fill('#sheet [name=note]', 'Зарплата за прошлые годы'); await p.click('#sheet [type=submit]');
+      // введённое в счёте цело, и сохранение счёта не стирает отметку
+      assert.match(await btn.innerText(), /легален, без документов/); assert.equal(await p.inputValue('#sheet [name=name]'), 'Один <b>'); await save(p);
+      await open(); await p.click('#sheet [data-money]'); assert.match(await S(p).innerText(), /Подтверждено 0%[\s\S]*100% отмечено легальным без документов/);
+      await p.click('#sheet [data-from]'); assert.equal(await p.inputValue('#sheet [name=note]'), 'Зарплата за прошлые годы'); assert.ok(await p.isChecked('#sheet [name=legal]'));
+      // документ добавляется поверх, введённое остаётся, ссылка открывается
+      await p.fill('#sheet [name=note]', 'Продажа'); await p.click('#sheet [data-add]'); await p.fill('#sheet [name=name]', 'Договор <i>'); await p.fill('#sheet [name=date]', '2020-05-01'); await p.fill('#sheet [name=original]', 'https://example.com/doc'); await p.click('#sheet [type=submit]');
+      const doc = p.locator('#sheet .check', { hasText: 'Договор <i>' }); await doc.waitFor(); assert.ok(await doc.locator('input').isChecked()); assert.equal(await p.inputValue('#sheet [name=note]'), 'Продажа'); assert.equal(await p.getAttribute('#sheet [data-docs] a', 'href'), 'https://example.com/doc');
+      assert.ok(await p.evaluate(() => document.querySelector('#sheet').scrollWidth <= innerWidth)); await shot(p, `60-opening-${k}`);
+      await p.click('#sheet [type=submit]'); assert.match(await S(p).innerText(), /Подтверждено 100%/); await shutAll(p);
+      // документ сняли — остаётся только отметка, и об этом говорит лист рисков
+      await open(); assert.match(await btn.innerText(), /есть подтверждение/); await btn.click(); await doc.click(); await p.click('#sheet [type=submit]'); assert.match(await btn.innerText(), /легален, без документов/); await shutAll(p);
+      await p.click('nav [data-go=home]'); await p.locator('[data-act=watch]').first().click(); await p.locator('#sheet [data-opening]', { hasText: 'Один <b>' }).waitFor(); assert.equal(await p.locator('#sheet [data-opening]').count(), 1); await shot(p, `61-opening-risk-${k}`);
+      await p.click('#sheet [data-opening]'); await p.locator('#sheet [name=legal]').waitFor(); await shutAll(p);
+    }
+  },
   'напоминания: свои, декларация каждый месяц, налог, календарь': async () => {
     const p = await fresh(); await acc(p, 'Один', '1000');
     const bell = async () => { await p.click('.bell'); await p.locator('h1', { hasText: 'Напоминания' }).waitFor(); }; const badge = () => p.locator('.bell b').innerText();

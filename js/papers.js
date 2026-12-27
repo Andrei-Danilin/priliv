@@ -14,7 +14,7 @@ const DOC_FORM = 'kind name date from to original'.split(' ');
 
 /** Записи счёта и его сервиса. */
 const papersOf = (state, type, acc) => D.list(state, type).filter((i) => i.accountId === acc.id || (acc.serviceId && i.serviceId === acc.serviceId));
-const docsOf = (state, acc) => papersOf(state, 'doc', acc).sort((a, b) => ((a.date ?? a.to) < (b.date ?? b.to) ? 1 : -1));
+export const docsOf = (state, acc) => papersOf(state, 'doc', acc).sort((a, b) => ((a.date ?? a.to) < (b.date ?? b.to) ? 1 : -1));
 
 /** Всё, что известно об условиях счёта: его собственные записи и записи его сервиса. */
 export const papersSheet = (app, accountId) => {
@@ -103,8 +103,9 @@ const termForm = (app, accountId, term) => {
   });
 };
 
-const docForm = (app, accountId, doc) => {
-  const d = doc ?? { kind: 'terms' };
+/** done(id) — документ сохранён. */
+export const docForm = (app, accountId, doc, { kind = 'terms', done } = {}) => {
+  const d = doc ?? { kind };
   const loaded = doc ? D.statementTxs(app.state, doc.id).length : 0;
   sheet({
     title: doc ? 'Документ' : 'Новый документ', focus: doc ? null : '[name=name]',
@@ -118,6 +119,7 @@ const docForm = (app, accountId, doc) => {
       const dates = v.kind === 'statement' ? { from: v.from, to: v.to } : { date: v.date };
       const next = { ...carry(doc, DOC_FORM), ...(doc ? {} : { accountId }), id: doc?.id ?? uid(), type: 'doc', ...filled({ kind: v.kind, name: v.name.trim(), ...dates, original: v.original.trim() }) };
       app.commit((s) => D.put(s, fresh(next)), 'Документ сохранён');
+      done?.(next.id);
     },
     onDelete: doc && (() => app.commit((s) => (loaded ? D.removeStatement(s, doc.id, app.today) : D.remove(s, doc.id)), 'Документ удалён')),
     sure: loaded ? `Точно удалить? Удалятся и ${loaded} ${plural(loaded, 'операция', 'операции', 'операций')} из выписки` : 'Точно удалить? Условия из него останутся',

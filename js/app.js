@@ -15,7 +15,8 @@ import { watchSheet, FORMS } from './visibility.js';
 import { drawChart } from './chart.js';
 import { sheet, over, shut, input, select, check, txForm, accountForm, ruleForm, confirmDue, dueSheet } from './forms.js';
 import { bankForm } from './banks.js';
-import { papersSheet, paperForm } from './papers.js';
+import { papersSheet, paperForm, docForm, docsOf } from './papers.js';
+import { openingSheet } from './opening.js';
 import { servicesSheet, tariffsSheet, compareSheet, serviceForm, tariffForm } from './catalog.js';
 import { knowledgeSheet } from './knowledge.js';
 import { agentSheet } from './review.js';
@@ -63,6 +64,7 @@ const app = {
   rates: () => { const { values = {} } = D.get(app.state, 'rates') ?? {}; if (D.ratedCurrencies(app.state).some((c) => !values[c])) updateRates(true); },
   module: (id, preset) => over(() => moduleSheet(app, id, preset)),
   account: (acc) => accountForm(app, acc),
+  opening: (id) => over(() => openingSheet(app, id, { docsOf, addDoc: (done) => over(() => docForm(app, id, null, { kind: 'other', done })) })),
   money: (what) => over(() => moneySheet(app, what)),
   toast(text, ms = 2200) {
     const t = $('#toast');

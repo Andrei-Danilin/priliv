@@ -64,6 +64,9 @@ export const TYPES = {
       serviceId: ref('service', 'Сервис'),
       access: pick('Доступ', { ok: 'Работает', limited: 'Ограничен', blocked: 'Заблокирован' }, { def: 'ok' }),
       proof: text('Подтверждение начального остатка', { private: true, hint: 'Где лежит документ' }),
+      proofIds: list('ref', 'Документы о начальном остатке', { to: 'doc', private: true, owner: true }),
+      openingLegal: bool('Начальный остаток получен законно', { private: true, owner: true, hint: 'Слова владельца. Без документа подтверждением не считается' }),
+      openingNote: text('Откуда начальный остаток', { private: true, max: 500, hint: 'Своими словами: зарплата, продажа, подарок, за какие годы' }),
     },
   },
   route: {
