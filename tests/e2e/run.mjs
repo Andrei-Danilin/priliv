@@ -209,8 +209,11 @@ const CASES = {
     for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
       const d = await mk(o); await d.goto(U); await d.click('[data-g=demo]'); await d.click('.book'); await narrow(d, `50-knowledge-${k}`);
       for (const [id, title] of [['r1', 'Тариф перевода'], ['s1', 'Сервис'], ['c1', 'Условие'], ['d1', 'Документ'], ['p1', 'Резидентство'], ['l1', 'Декларация'], ['l2', 'Правило обмена'], ['l3', 'Лимит'], ['k1', 'Запись']]) {
+        // запись внутри свёрнутой группы: раскрыть, потом группа остаётся раскрытой и после возврата
+        const shutGroup = d.locator('#sheet details.group:not([open])').filter({ has: d.locator(`[data-id=${id}]`) }); if (await shutGroup.count()) await shutGroup.locator('summary').click();
         await d.click(`#sheet [data-id=${id}]`); await d.locator('#sheet h2').getByText(title, { exact: true }).waitFor(); if (id === 'k1') { await narrow(d, `51-note-${k}`); await d.click('#sheet summary'); await d.locator('#sheet [data-del]').scrollIntoViewIfNeeded(); await narrow(d, `51-note-end-${k}`); } await d.click('#sheet [data-close]'); await d.locator('#sheet h2').getByText('База знаний', { exact: true }).waitFor();
       }
+      assert.ok(await d.locator('#sheet details.group[open]').count() > 1); await narrow(d, `50-knowledge-open-${k}`);
       await d.locator('#sheet [name=topic] + span', { hasText: 'Налоги' }).click(); assert.doesNotMatch(await d.locator('#sheet [data-found]').innerText(), /SWIFT/); await shot(d, `52-knowledge-topic-${k}`);
       // поиск и тема целы после формы другого раздела
       await d.fill('#sheet [name=q]', 'деклар'); const before = await d.locator('#sheet [data-found]').innerText(); await d.locator('#sheet [data-id]').last().click(); await d.locator('#sheet [name=q]').waitFor({ state: 'detached' }); await d.click('#sheet [data-close]'); await d.locator('#sheet [name=q]').waitFor();
