@@ -38,6 +38,7 @@ const detail = ({ op, before, after, set }, find) => {
   const changed = op === 'edit' ? keys.filter((k) => JSON.stringify(before?.[k]) !== JSON.stringify(now[k])) : keys.filter((k) => now[k] != null && now[k] !== '');
   return changed.map((k) => {
     const label = fields[k]?.label ?? k; const v = show(now[k], fields[k], find);
+    if (k === 'warn' && now[k]) return `<em class="warn">Важно. ${esc(v)}</em>`;
     return `<small>${esc(label)}: ${op === 'edit' ? `${esc(show(before?.[k], fields[k], find))} → <b>${esc(v)}</b>` : esc(v)}</small>`;
   }).join('');
 };
@@ -129,6 +130,9 @@ export const reviewSheet = (app, source, done = () => agentSheet(app), offerId, 
     ? `<li><div class="row pick" data-rival="${i}">${text(r, i)}${rivalBox(r, i, checks[i].rival, find, mind[i])}</span></div></li>`
     : `<li><label class="row pick"><input type="checkbox" name="row" value="${i}" ${r.errors.length ? 'disabled' : mind[i] === false ? '' : 'checked'}>${text(r, i)}</span></label></li>`);
   const picks = (form) => rows.map((r, i) => (checks[i].rival ? form.querySelector(`[name="pick-${i}"]:checked`)?.value : form.querySelector(`[name=row][value="${i}"]`).checked));
+  // Важное первым: в длинном списке его легко пропустить
+  const order = rows.map((_, i) => i).sort((a, b) => !!rows[b].after?.warn - !!rows[a].after?.warn);
+  const alerts = rows.filter((r) => r.after?.warn && !r.errors.length).length;
   const added = rows.some((r) => r.op === 'add' && !r.errors.length);
   const { form, complain } = sheet({
     title: 'Проверь правки', save: 'Принять',
@@ -136,10 +140,10 @@ export const reviewSheet = (app, source, done = () => agentSheet(app), offerId, 
       ${added && !app.demo ? `<section data-compare>${again.sent ? `<p class="note">${esc(again.result)}</p><details class="more"><summary>Ушло в ${esc(again.owner)}</summary><pre>${esc(JSON.stringify(again.sent, null, 1))}</pre></details>`
     : `<button type="button" class="btn ghost" data-ai>Найти противоречия по смыслу</button><p class="note" data-ask>Повторы и разные числа приложение уже поискало само. По смыслу сравнит ${ai.name}: в ${ai.owner} уйдут новые записи и прежние о тех же сервисах и странах. Личное не уходит. Прежние записи базы знаний, декларации и правила обмена уходят, только если ты разрешил агенту их читать.</p>`}</section>` : ''}
       ${missed.length ? `<details class="more"><summary>В тексте есть числа, которых нет в записях: ${missed.length}</summary>${missed.map((x) => `<p class="note">${esc(x.text)}</p>`).join('')}</details>` : ''}
-      <ul class="rows">${rows.map(line).join('')}</ul>${offerId ? DECLINE : ''}`,
+      ${again.trail ?? ''}<ul class="rows">${order.map((i) => line(rows[i], i)).join('')}</ul>${offerId ? DECLINE : ''}`,
     onInput: (v, f) => {
       const p = picks(f); const open = rivals.filter((i) => !p[i]).length;
-      f.querySelector('[data-sum]').textContent = `Отмечено ${p.filter((x) => x && x !== 'old').length} из ${rows.length}.${bad ? ` С ошибками: ${bad}, их принять нельзя.` : ''}${rivals.length ? ` Спорных: ${rivals.length}${open ? `, без решения: ${open}` : ', все решены'}.` : ''}`;
+      f.querySelector('[data-sum]').textContent = `Отмечено ${p.filter((x) => x && x !== 'old').length} из ${rows.length}.${alerts ? ` Важных: ${alerts}, они первые.` : ''}${bad ? ` С ошибками: ${bad}, их принять нельзя.` : ''}${rivals.length ? ` Спорных: ${rivals.length}${open ? `, без решения: ${open}` : ', все решены'}.` : ''}`;
     },
     onSave: async () => {
       const p = picks(form);

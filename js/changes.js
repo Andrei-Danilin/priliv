@@ -23,7 +23,8 @@ export const refs = (item) => Object.entries(TYPES[item?.type]?.fields ?? {}).fl
   return f.of === 'ref' && Array.isArray(item[field]) ? item[field].map((id) => ({ field, to: f.to, id })) : [];
 });
 // Операция остаётся связана с удалённой записью плана, это обычное дело
-const holds = (item, id) => refs(item).some((r) => r.id === id && r.field !== 'ruleId');
+const loose = (item, r) => item.type === 'tx' && r.field === 'ruleId';
+const holds = (item, id) => refs(item).some((r) => r.id === id && !loose(item, r));
 
 /** Текст → файл правок. Агент может прислать его внутри блока ```json. */
 export const readChanges = (text) => {
@@ -130,7 +131,7 @@ export const undoChanges = (state, logId, now = Date.now()) => {
   const ready = [];
   // Удалённую запись не возвращаем, если с тех пор пропал её счёт или документ
   const back = new Set(log.changes.filter((c) => c.before).map((c) => c.id));
-  const whole = (c) => c.after || !c.before || refs(c.before).every((r) => r.field === 'ruleId' || back.has(r.id) || get(state, r.id));
+  const whole = (c) => c.after || !c.before || refs(c.before).every((r) => loose(c.before, r) || back.has(r.id) || get(state, r.id));
   for (const c of log.changes) (state.items[c.id]?.updatedAt === c.stamp && whole(c) ? ready : skipped).push(c);
   let next = ready.filter((c) => c.before).reduce((s, c) => put(s, c.before, now), state);
   let fresh = ready.filter((c) => !c.before);

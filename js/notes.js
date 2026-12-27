@@ -23,19 +23,20 @@ const LAWS = {
   exchange: (state, l) => ({ topic: TAXES, value: 'Обмен данными', title: `${countryName(l.country)} → ${countryName(l.toCountry)}`, small: [`${label('law', 'system', l.system)}: ${label('law', 'state', l.state).toLowerCase()}`] }),
   limit: (state, l) => ({ topic: MOVES, value: 'Лимит', small: [`${termValue({ value: l.amount, unit: 'sum', currency: l.currency })}, ${label('law', 'period', l.period).toLowerCase()}`, l.country && countryName(l.country)] }),
 };
+const PLAN = 'План'; // условия подписок и других записей плана
 const FILED = 3; // последних подач в строке декларации
 const TERM_FEES = ['transfer', 'conversion', 'upkeep', 'withdrawal'];
 // Что показать о записи каждого раздела. Порядок здесь — порядок в списке
 const VIEWS = {
   route: (state, r) => ({ topic: MOVES, value: tariffText(r), small: [`${r.fromCurrency} → ${r.toCurrency}`, r.network] }),
-  term: (state, t) => ({ topic: TERM_FEES.includes(t.kind) ? FEES : BANK, title: label('term', 'kind', t.kind), value: termValue(t), small: [t.text] }),
+  term: (state, t) => ({ topic: t.ruleId ? PLAN : TERM_FEES.includes(t.kind) ? FEES : BANK, title: label('term', 'kind', t.kind), value: termValue(t), small: [t.text, t.warn && `Важно: ${t.warn}`] }),
   law: (state, l) => LAWS[l.kind]?.(state, l),
   status: (state, s) => ({ topic: STATUS, title: label('status', 'kind', s.kind), value: '', small: [countryName(s.country), s.from && `с ${dayYear(s.from)}`, s.to && `по ${dayYear(s.to)}`] }),
   service: (state, s) => ({ topic: BANK, value: label('service', 'kind', s.kind), small: [s.country && countryName(s.country), s.docsUntil && `документы до ${dayYear(s.docsUntil)}`] }),
-  doc: (state, d) => ({ topic: BANK, value: d.kind === 'other' ? 'Документ' : label('doc', 'kind', d.kind), small: [d.kind === 'statement' ? `${dayYear(d.from)} – ${dayYear(d.to)}` : dayYear(d.date)] }),
+  doc: (state, d) => ({ topic: d.ruleId ? PLAN : BANK, value: d.kind === 'other' ? 'Документ' : label('doc', 'kind', d.kind), small: [d.kind === 'statement' ? `${dayYear(d.from)} – ${dayYear(d.to)}` : dayYear(d.date)] }),
 };
 /** К чему относится запись: названия счёта и сервисов. */
-const linked = (state, i) => [i.accountId, i.serviceId, i.fromServiceId, i.toServiceId, i.routeId, i.docId].map((id) => D.get(state, id)?.name).filter(Boolean);
+const linked = (state, i) => [i.accountId, i.ruleId, i.serviceId, i.fromServiceId, i.toServiceId, i.routeId, i.docId].map((id) => D.get(state, id)?.name).filter(Boolean);
 
 const low = (s) => s.toLowerCase().replaceAll('ё', 'е');
 const entry = (state, item, today, { topic = '', title = item.name, value = '', small = [], own = false }) => {

@@ -6,13 +6,15 @@ const MAX_TOKENS = 64000; // вместе с размышлениями моде
 const START = 300000; // мс до начала ответа: сюда входит отправка файла по медленной сети
 const SILENCE = 90000; // мс тишины посреди ответа; пока модель думает, сервер присылает ping
 const CUT = ['max_tokens', 'model_context_window_exceeded']; // ответ оборван на полуслове
-const PAUSES = 3; // сколько раз продолжить чтение страницы, если сервер прервался
+const PAUSES = 3; // сколько раз продолжить чтение страниц, если сервер прервался
+const [SEARCHES, PAGES, PAGE] = [3, 3, 15000]; // пределы одной проверки: запросов в поиск, открытых страниц и токенов с каждой. От них зависит цена
 const fail = (message) => new Error(message);
 
 const explain = (status, body) => {
   const { type, message = '' } = body?.error ?? {};
   if (status === 402 || type === 'billing_error' || /credit balance/i.test(message)) return 'Деньги на Claude API кончились. Дождись новых кредитов, пополни счёт или выбери Gemini в настройках';
   if (/usage limits/i.test(message)) return 'Достигнут лимит расходов, который ты поставил в Claude Console. Подними его или выбери Gemini в настройках';
+  if (/web (search|fetch)/i.test(message) && /not enabled|disabled/i.test(message)) return 'В Claude Console выключен поиск в интернете. Включи его: Settings → Capabilities';
   if (/CORS/.test(message)) return 'В этой организации Claude Console запрещены запросы из браузера';
   if (status === 401) return 'Claude не принял ключ. Проверь его в настройках и срок действия в Claude Console';
   if (status === 403) return 'У ключа нет доступа к Claude API, или Claude не работает в этой стране';
@@ -31,6 +33,7 @@ const collect = (out, e) => {
     const d = e.delta;
     if (d.type === 'text_delta') b.text += d.text;
     if (d.type === 'thinking_delta') b.thinking += d.thinking;
+    if (d.type === 'citations_delta') (b.citations ??= []).push(d.citation);
     if (d.type === 'signature_delta') b.signature = d.signature;
     if (d.type === 'input_json_delta') out.json[e.index] = (out.json[e.index] ?? '') + d.partial_json;
   }
@@ -90,6 +93,22 @@ const strict = ({ enum: options, description, ...s }) => {
 const textOf = (blocks) => blocks.filter((b) => b.type === 'text').map((b) => b.text);
 /** Страница открывается только с того сайта, на который ведёт ссылка. direct — без запуска кода на стороне Anthropic. */
 const pageTool = (url) => ({ type: 'web_fetch_20260318', name: 'web_fetch', max_uses: 2, max_content_tokens: 50000, allowed_domains: [new URL(url).hostname], allowed_callers: ['direct'] });
+/** Поиск и чтение найденного. Сайт указан — ничего, кроме него и его поддоменов, агент не увидит. */
+const webTools = (site) => ['web_search', 'web_fetch'].map((name) => ({
+  type: `${name}_20260318`, name, allowed_callers: ['direct'], ...(name === 'web_search' ? { max_uses: SEARCHES } : { max_uses: PAGES, max_content_tokens: PAGE }), ...(site && { allowed_domains: [site] }),
+}));
+/** Один запрос с ответом по схеме. Возвращает текст ответа и все блоки, в том числе страницы, которые открыл сервер. */
+const solve = async (own, content, schema, tools, long) => {
+  const messages = [{ role: 'user', content }]; const all = [];
+  for (let i = 0; i < PAUSES; i++) {
+    const { blocks, stop, cut } = await send(own, { messages, ...(tools && { tools }), output_config: { format: { type: 'json_schema', schema: strict(schema) } } });
+    if (cut) throw fail(long);
+    all.push(...blocks);
+    if (stop !== 'pause_turn') return { text: stop === 'end_turn' ? textOf(blocks).at(-1) : '', blocks: all };
+    messages.push({ role: 'assistant', content: blocks });
+  }
+  throw fail('Claude не дочитал страницу. Попробуй ещё раз');
+};
 
 export const claude = {
   name: 'Claude', owner: 'Anthropic', model: 'claude-opus-5-6',
@@ -97,14 +116,13 @@ export const claude = {
     if (mime === 'image/heic') throw fail('Claude не читает HEIC. Сохрани фото как JPG');
     const content = url ? `${prompt}\n\nСсылка: ${url}` : text !== undefined ? `${prompt}\n\n${text}`
       : [{ type: mime === 'application/pdf' ? 'document' : 'image', source: { type: 'base64', media_type: mime, data: toB64(bytes) } }, { type: 'text', text: prompt }];
-    const messages = [{ role: 'user', content }];
-    for (let i = 0; i < PAUSES; i++) {
-      const { blocks, stop, cut } = await send(own, { messages, ...(url && { tools: [pageTool(url)] }), output_config: { format: { type: 'json_schema', schema: strict(schema) } } });
-      if (cut) throw fail('Документ слишком длинный, ответ оборвался. Раздели файл на части');
-      if (stop !== 'pause_turn') return stop === 'end_turn' ? textOf(blocks).at(-1) : '';
-      messages.push({ role: 'assistant', content: blocks });
-    }
-    throw fail('Claude не дочитал страницу. Попробуй ещё раз');
+    return (await solve(own, content, schema, url && [pageTool(url)], 'Документ слишком длинный, ответ оборвался. Раздели файл на части')).text;
+  },
+  /** Поиск в интернете: ответ, запросы, которые ушли в поиск, и открытые страницы { url, text }. У PDF текста нет. */
+  search: async (own, { prompt, schema }, site) => {
+    const { text, blocks } = await solve(own, prompt, schema, webTools(site), 'Условий слишком много, ответ оборвался. Уточни тариф');
+    return { text, queries: blocks.filter((b) => b.type === 'server_tool_use' && b.name === 'web_search').map((b) => b.input?.query).filter(Boolean),
+      pages: blocks.filter((b) => b.type === 'web_fetch_tool_result' && b.content?.type === 'web_fetch_result').map(({ content: { url, content } }) => ({ url, text: content?.source?.type === 'text' ? content.source.data : '' })) };
   },
   question: (text) => ({ role: 'user', content: text }),
   isQuestion: (step) => step.role === 'user' && typeof step.content === 'string',

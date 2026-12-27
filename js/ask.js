@@ -88,7 +88,7 @@ const conditions = (state, a, today) => {
   const acc = a.account ? account(state, a.account) : null;
   const mine = (t) => !acc || t.accountId === acc.id || (acc.serviceId && t.serviceId === acc.serviceId);
   return {
-    terms: D.list(state, 'term').filter((t) => mine(t) && !(t.to < today)).slice(0, ROWS).map((t) => filled({ account: nameOf(state, t.accountId), service: D.get(state, t.serviceId)?.name, kind: TYPES.term.fields.kind.options[t.kind], value: t.value, unit: t.unit, min: t.min, max: t.max, currency: t.currency, when: t.text, from: t.from, to: t.to, notConfirmed: !t.confirmed })),
+    terms: D.list(state, 'term').filter((t) => mine(t) && !(t.to < today)).slice(0, ROWS).map((t) => filled({ account: nameOf(state, t.accountId), service: D.get(state, t.serviceId)?.name, plan: D.get(state, t.ruleId)?.name, kind: TYPES.term.fields.kind.options[t.kind], value: t.value, unit: t.unit, min: t.min, max: t.max, currency: t.currency, when: t.text, important: t.warn, from: t.from, to: t.to, notConfirmed: !t.confirmed })),
     limits: D.list(state, 'law').filter((l) => l.kind === 'limit' && (!l.serviceId || !acc || l.serviceId === acc.serviceId)).map((l) => filled({ name: l.name, amount: l.amount, currency: l.currency, period: l.period, used: sumUp(D.limitUse(state, l, today).used) })),
   };
 };

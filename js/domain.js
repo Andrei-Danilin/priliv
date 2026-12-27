@@ -45,8 +45,9 @@ export const put = (state, item, now = Date.now()) => {
 export const remove = (state, id, now = Date.now()) => {
   const prev = state.items[id];
   if (!prev) return state;
-  const files = prev.type === 'doc' ? filesOf(state, id) : []; // исходники уходят вместе с документом
-  return [prev, ...files].reduce((s, i) => put(s, { id: i.id, type: i.type, deleted: true }, now), state);
+  // Исходники уходят вместе с документом, условия и документы — вместе с записью плана
+  const own = prev.type === 'doc' ? filesOf(state, id) : prev.type === 'rule' ? papersOf(state, id) : [];
+  return put(own.reduce((s, i) => remove(s, i.id, now), state), { id, type: prev.type, deleted: true }, now);
 };
 /** Исходники документа: описания, само содержимое лежит отдельно. */
 export const filesOf = (state, docId) => list(state, 'file').filter((f) => f.docId === docId);
@@ -55,8 +56,10 @@ export const fileGone = (state, f) => !!f && !!(f.deleted || state.items[f.docId
 /** Прикладывает файлы к документу. Тот же файл второй раз не добавляется. */
 export const addFiles = (state, docId, files, now = Date.now()) => files.reduce((s, f) => (filesOf(s, docId).some((x) => x.hash === f.hash) ? s : put(s, { ...f, docId }, now)), state);
 
-/** Документы и условия счёта. Удаляются вместе с ним. */
-export const papersOf = (state, accountId) => ['doc', 'term'].flatMap((t) => list(state, t)).filter((i) => i.accountId === accountId);
+/** Документы и условия счёта или записи плана. Удаляются вместе с ними. */
+export const papersOf = (state, id) => ['doc', 'term'].flatMap((t) => list(state, t)).filter((i) => i.accountId === id || i.ruleId === id);
+/** Важное в действующих условиях: чем они могут удивить. */
+export const warnings = (terms, today) => terms.filter((t) => t.type === 'term' && t.warn && !(t.to < today));
 /** Записи базы знаний остаются без ссылки на удалённое: сам текст ещё может пригодиться. */
 const unlink = (state, field, id, now) => list(state, 'note').filter((n) => n[field] === id).reduce((s, { [field]: _, ...n }) => put(s, n, now), state);
 export const removeAccount = (state, id, now = Date.now()) => papersOf(state, id).reduce((s, i) => remove(s, i.id, now), unlink(remove(state, id, now), 'accountId', id, now));

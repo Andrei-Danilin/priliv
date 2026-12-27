@@ -25,7 +25,7 @@ import { forAgent } from './agent.js';
 import { modulesSheet, moduleSheet } from './modules.js';
 import { INBOX, settle, waiting } from './inbox.js';
 import { readAi, serviceOf } from './ai.js';
-import { aiForm, readerSheet } from './reader.js';
+import { aiForm, planSheet, readerSheet, reviewAll, webSheet } from './reader.js';
 import { chatSheet } from './chat.js';
 import { demoState } from './demo.js';
 
@@ -52,6 +52,10 @@ const app = {
   settle(id, result) { app.inbox = settle(app.inbox, id, result); render(); scheduleSync(); },
   saveAi: async (ai) => { app.ai = ai; await saveOwn('ai', ai); render(); },
   setAi: (done) => aiForm(app, done),
+  /** Документ и проверка в интернете из формы плана: лист поверх формы, введённое в ней остаётся. */
+  readPlan: (o) => over(() => planSheet(app, o)),
+  checkWeb: (o) => over(() => webSheet(app, o)),
+  reviewAll: (list) => reviewAll(app, list, shut),
   read: () => over(() => readerSheet(app, undefined, shut)),
   /** Шифрует файлы и кладёт на устройство. Возвращает записи, их прикладывает к документу D.addFiles. */
   keep: async (sources) => {
