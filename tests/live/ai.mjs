@@ -87,12 +87,13 @@ export const CASES = {
   'Снимок экрана с подпиской': async (ask) => {
     const { plan, terms, notes } = await ask(planTask('expense'), { bytes: bytes('screen.png'), mime: 'image/png' });
     const all = [...terms, ...notes];
+    const extra = all.map((x) => `${x.name ?? ''} ${x.text ?? ''}`.trim()).filter((t) => /nameserver|серверы? им|DNS|Transfer|перенос|Overview|вкладк/i.test(t)); // снимок вымышленный, текст можно показать
     return {
       'сумма, повтор и дата списания': plan.amount === 14.2 && plan.currency === 'USD' && plan.freq === 'month' && plan.interval === 12 && plan.start === '2027-03-04',
       'автопродление отмечено как важное': terms.some((t) => t.warn),
       [`записей не больше трёх (${terms.length} и заметок ${notes.length})`]: all.length <= 3,
       'дата окончания не потеряна': /2027-04-04|4 апреля/.test(JSON.stringify(all)),
-      'кнопок и технических настроек нет': !/nameserver|серверы? им|DNS|Transfer|перенос|Overview|вкладк/i.test(all.map((x) => `${x.name ?? ''} ${x.text ?? ''}`).join(' ')),
+      [`кнопок и технических настроек нет${extra.length ? ` (${extra.join(' | ')})` : ''}`]: !extra.length,
     };
   },
   'Выписка с фото': async (ask) => {
