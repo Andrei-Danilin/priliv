@@ -3,6 +3,7 @@ import * as D from './domain.js';
 import { TYPES, carry, fresh, filled } from './schema.js';
 import { esc, num, pct, day, dayYear, plural, countries, countryName, raw } from './format.js';
 import { sheet, over, input, select, check, uid } from './forms.js';
+import { tabs, rows } from './lists.js';
 import { CHECK } from './catalog.js';
 
 const LAW = TYPES.law.fields;
@@ -29,7 +30,7 @@ export const riskAlert = (state, today) => {
   const loud = D.risks(state, today).filter((r) => LOUD.includes(r.kind));
   if (!loud.length) return '';
   const [first] = loud.map(riskText);
-  return `<button class="alert warn" data-act="watch"><b>${esc(first[0])}</b><span>${loud.length > 1 ? `И ещё ${loud.length - 1}. ` : ''}Посмотреть риски</span></button>`;
+  return `<button class="alert warn" data-act="watch" data-part="watch:risks"><b>${esc(first[0])}</b><span>${loud.length > 1 ? `И ещё ${loud.length - 1}. ` : ''}Посмотреть риски</span></button>`;
 };
 
 // ---------- общий лист ----------
@@ -44,27 +45,25 @@ const seeRow = (app, r, i) => {
 export const watchSheet = (app) => {
   const { state, today } = app;
   const risks = D.risks(state, today);
-  const { rows, blind } = D.visibility(state, today);
+  const { rows: list, blind } = D.visibility(state, today);
   const count = (type, kind) => D.list(state, type).filter((i) => !kind || i.kind === kind).length;
   const none = !D.residencies(state, today).length;
   const s = sheet({
     title: 'Обмен и риски', back: () => watchSheet(app),
-    body: `<section><h3>На что обратить внимание</h3>${risks.length ? `<ul class="rows">${risks.map((r) => { const [a, b] = riskText(r); const inner = `<span class="main">${esc(a)}<small>${esc(b)}</small></span>`; return r.kind === 'opening' ? `<li><button type="button" class="row" data-opening="${esc(r.account.id)}">${inner}</button></li>` : `<li class="row static">${inner}</li>`; }).join('')}</ul>` : '<p class="note">По твоим записям причин для беспокойства не видно.</p>'}</section>
-      <section><h3>Кто узнаёт о счетах</h3>${none ? '<p class="note">Добавь налоговое резидентство, и здесь появится, какая страна получает данные о каждом счёте.</p>' : ''}
-        ${seen(rows).map((rs) => `<h4>${esc(rs[0].account.name)}<small>${esc(rs[0].service.name)}, ${esc(countryName(rs[0].service.country))}</small></h4><ul class="rows">${rs.map((r) => seeRow(app, r, rows.indexOf(r))).join('')}</ul>`).join('')}
+    body: tabs('watch', 'Раздел', [{ id: 'risks', name: 'Риски', n: risks.length, body: `<section>${risks.length ? rows('risks', risks.map((r) => { const [a, b] = riskText(r); const inner = `<span class="main">${esc(a)}<small>${esc(b)}</small></span>`; return r.kind === 'opening' ? `<li><button type="button" class="row" data-opening="${esc(r.account.id)}">${inner}</button></li>` : `<li class="row static">${inner}</li>`; }), { must: risks.map((r) => LOUD.includes(r.kind)) }) : '<p class="note">По твоим записям причин для беспокойства не видно.</p>'}</section>` }, { id: 'seen', name: 'Кто узнаёт', body: `<section>${none ? '<p class="note">Добавь налоговое резидентство, и здесь появится, какая страна получает данные о каждом счёте.</p>' : ''}
+        ${rows('seen', seen(list).map((rs) => `<li><h4>${esc(rs[0].account.name)}<small>${esc(rs[0].service.name)}, ${esc(countryName(rs[0].service.country))}</small></h4><ul class="rows">${rs.map((r) => seeRow(app, r, list.indexOf(r))).join('')}</ul></li>`), { cls: 'plain' })}
         ${blind.length ? `<p class="note">Страна не указана, обмен неизвестен: ${esc(blind.map((a) => a.name).join(', '))}.</p>` : ''}
-        <p class="note">Если данные не передаются, обязанность сообщить о счёте и доходе всё равно может быть. Проверь правила своей страны.</p></section>
-      <section><h3>Сведения</h3>
+        <p class="note">Если данные не передаются, обязанность сообщить о счёте и доходе всё равно может быть. Проверь правила своей страны.</p></section>` }, { id: 'facts', name: 'Сведения', body: `<section>
         <button type="button" class="btn ghost" data-status>${statusLabel(state)}</button>
         <button type="button" class="btn ghost" data-list="exchange">Правила обмена: ${count('law', 'exchange')}</button>
-        <button type="button" class="btn ghost" data-list="limit">Лимиты: ${count('law', 'limit')}</button></section>`,
+        <button type="button" class="btn ghost" data-list="limit">Лимиты: ${count('law', 'limit')}</button></section>` }]),
   });
   s.form.addEventListener('click', (e) => {
     const b = e.target.closest('[data-see],[data-list],[data-status],[data-opening]');
     if (b?.dataset.opening) app.opening(b.dataset.opening);
     else if (b?.matches('[data-status]')) over(() => statusSheet(app));
     else if (b?.dataset.list) over(() => listSheet(app, b.dataset.list));
-    else if (b) { const r = rows[b.dataset.see]; over(() => FORMS.exchange(app, r.law ?? null, { country: r.service.country, toCountry: r.to })); }
+    else if (b) { const r = list[b.dataset.see]; over(() => FORMS.exchange(app, r.law ?? null, { country: r.service.country, toCountry: r.to })); }
   });
 };
 
@@ -81,7 +80,7 @@ const lines = (small) => small.filter(Boolean).map((t) => `<small>${esc(t)}</sma
 const listSheet = (app, key) => {
   const { title, add, hint, row } = LISTS[key];
   const items = D.list(app.state, 'law').filter((i) => i.kind === key).map((i) => ({ i, r: row(app, i) })).sort((a, b) => a.r[0].localeCompare(b.r[0]));
-  const s = sheet({ title, back: () => listSheet(app, key), body: `${items.length ? `<ul class="rows">${items.map(({ i, r: [name, small, amt] }) => `<li><button type="button" class="row ${i.to < app.today ? 'off' : ''}" data-id="${esc(i.id)}"><span class="main">${esc(name)}${lines(small)}${CHECK[D.checkState(app.state, i, app.today)] ?? ''}</span><span class="amt">${esc(amt)}</span></button></li>`).join('')}</ul>` : `<p class="note">${hint}</p>`}<button type="button" class="btn ghost" data-new>${add}</button>` });
+  const s = sheet({ title, back: () => listSheet(app, key), body: `${items.length ? rows(key, items.map(({ i, r: [name, small, amt] }) => `<li><button type="button" class="row ${i.to < app.today ? 'off' : ''}" data-id="${esc(i.id)}"><span class="main">${esc(name)}${lines(small)}${CHECK[D.checkState(app.state, i, app.today)] ?? ''}</span><span class="amt">${esc(amt)}</span></button></li>`)) : `<p class="note">${hint}</p>`}<button type="button" class="btn ghost" data-new>${add}</button>` });
   s.form.addEventListener('click', (e) => { const b = e.target.closest('[data-id],[data-new]'); if (b) over(() => FORMS[key](app, D.get(app.state, b.dataset.id))); });
 };
 

@@ -3,6 +3,7 @@ import * as D from './domain.js';
 import { TYPES, carry, fresh, filled } from './schema.js';
 import { esc, field, num, pct, money, day, dayYear, plural, periodName, countries, countryName } from './format.js';
 import { sheet, over, input, select, check, txForm, confirmDue, showIf, uid } from './forms.js';
+import { tabs, rows } from './lists.js';
 import { CHECK } from './catalog.js';
 
 const LAW_FORM = 'name kind country scope currency due every start lag to pay payAfter source checkedOn checkAgain share'.split(' ');
@@ -33,8 +34,7 @@ export const incomesSheet = (app, year) => {
   const s = sheet({
     title: 'Доходы за год', back: () => incomesSheet(app, y),
     body: `${select('Год', 'year', years.map((v) => [v, v]), y)}
-      <section><h3>Декларации</h3>${decls.length ? `<ul class="rows">${decls.map(declRow).join('')}</ul>` : `<p class="note">За ${y} год деклараций нет. Виды деклараций и сроки вносятся в настройках, в разделе «Справочники».</p>`}</section>
-      <section><h3>Что дополнить</h3>${open.length ? `<ul class="rows">${open.map(row).join('')}</ul>` : `<p class="note">${mine.length ? 'У всех доходов есть происхождение, подтверждение и декларация.' : `Доходов за ${y} год нет.`}</p>`}</section>
+      ${tabs('incomes', 'Декларации или доходы', [{ id: 'decls', name: 'Декларации', n: decls.length, body: `<section>${decls.length ? rows('decls', decls.map(declRow), { must: decls.map((d) => ['late', 'soon'].includes(d.state)) }) : `<p class="note">За ${y} год деклараций нет. Виды деклараций и сроки вносятся в настройках, в разделе «Справочники».</p>`}</section>` }, { id: 'open', name: 'Что дополнить', n: open.length, body: `<section>${open.length ? rows('open', open.map(row)) : `<p class="note">${mine.length ? 'У всех доходов есть происхождение, подтверждение и декларация.' : `Доходов за ${y} год нет.`}</p>`}</section>` }])}
       <p class="note">Налог приложение не считает и суммы не пересчитывает: курс и правила у каждой страны свои.</p>`,
   });
   s.form.querySelector('[name=year]').onchange = (e) => incomesSheet(app, e.target.value);
@@ -108,7 +108,7 @@ export const filingSheet = (app, { id, year, month }) => {
 export const lawsSheet = (app) => {
   const laws = D.list(app.state, 'law').filter((l) => l.kind === 'declaration').sort((a, b) => a.name.localeCompare(b.name));
   const row = (l) => `<li><button type="button" class="row" data-id="${esc(l.id)}"><span class="main">${esc(l.name)}<small>${esc(countryName(l.country))}, ${TYPES.law.fields.scope.options[l.scope].toLowerCase()}</small><small>${l.every ? TYPES.law.fields.every.options[l.every].toLowerCase() : `сроки за ${(l.due ?? []).map((x) => x.year).sort().join(', ')}`}</small>${CHECK[D.checkState(app.state, l, app.today)] ?? ''}</span></button></li>`;
-  const s = sheet({ title: 'Декларации', back: () => lawsSheet(app), body: `${laws.length ? `<ul class="rows">${laws.map(row).join('')}</ul>` : '<p class="note">Запиши, какие декларации подаёшь и до какого числа. Приложение напомнит заранее.</p>'}<button type="button" class="btn ghost" data-new>Добавить декларацию</button>` });
+  const s = sheet({ title: 'Декларации', back: () => lawsSheet(app), body: `${laws.length ? rows('laws', laws.map(row)) : '<p class="note">Запиши, какие декларации подаёшь и до какого числа. Приложение напомнит заранее.</p>'}<button type="button" class="btn ghost" data-new>Добавить декларацию</button>` });
   s.form.addEventListener('click', (e) => { const b = e.target.closest('[data-id],[data-new]'); if (b) over(() => lawForm(app, D.get(app.state, b.dataset.id))); });
 };
 const LAGS = [[1, 'Прошлый период'], [0, 'Тот же период, в котором срок'], [2, 'Позапрошлый период']];
@@ -178,7 +178,7 @@ export const moneySheet = (app, { tx, account }) => {
   };
   const s = sheet({
     title: 'Откуда деньги', back: () => moneySheet(app, { tx, account }),
-    body: parts.length ? `<p class="note">Подтверждено ${pct(total ? (sure / total) * 100 : 0)} суммы.${legal ? ` Ещё ${pct((legal / total) * 100)} отмечено легальным без документов.` : ''}</p><ul class="rows">${parts.map(row).join('')}</ul>
+    body: parts.length ? `<p class="note">Подтверждено ${pct(total ? (sure / total) * 100 : 0)} суммы.${legal ? ` Ещё ${pct((legal / total) * 100)} отмечено легальным без документов.` : ''}</p>${rows('parts', parts.map(row))}
       <p class="note">Считается, что первыми уходят самые ранние поступления. Банк или налоговая могут считать иначе.</p>` : '<p class="note">На счёте нет денег, о происхождении которых можно судить по записям.</p>',
   });
   s.form.addEventListener('click', (e) => {
