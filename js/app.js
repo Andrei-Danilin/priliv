@@ -11,7 +11,7 @@ import { esc, field, day } from './format.js';
 import { home, plan, forecastView, remindersView, chartData, operations } from './views.js';
 import { incomesSheet, lawsSheet, lawForm, filingSheet, moneySheet } from './incomes.js';
 import { reminderForm, doneReminder } from './reminders.js';
-import { watchSheet, FORMS } from './visibility.js';
+import { watchSheet, statusSheet, statusLabel, FORMS } from './visibility.js';
 import { drawChart } from './chart.js';
 import { sheet, over, shut, dismiss, input, select, check, txForm, accountForm, ruleForm, confirmDue, dueSheet } from './forms.js';
 import { bankForm } from './banks.js';
@@ -286,7 +286,7 @@ const settings = () => {
   const rateText = (v) => (v ? String(Math.round(v * 1e4) / 1e4).replace('.', ',') : '');
   const rate = (c) => input(`${esc(c)} за 1 USD`, `rate_${esc(c)}`, rateText(r.values[c]?.v), 'inputmode="decimal" autocomplete="off" placeholder="нет курса"', r.values[c]?.manual ? 'Задан вручную. Очисти поле, чтобы снова брать автоматически.' : '');
   // Подписи кнопок, которые меняются в листах, открытых из настроек
-  const labels = () => ({ services: `Сервисы: ${D.list(app.state, 'service').length}`, tariffs: `Тарифы переводов: ${D.list(app.state, 'route').length}`,
+  const labels = () => ({ status: statusLabel(app.state), services: `Сервисы: ${D.list(app.state, 'service').length}`, tariffs: `Тарифы переводов: ${D.list(app.state, 'route').length}`,
     laws: `Декларации: ${D.list(app.state, 'law').filter((l) => l.kind === 'declaration').length}`, gemini: app.ai ? 'Ключ Gemini' : 'Подключить Gemini' });
   const s = sheet({
     title: 'Настройки',
@@ -298,7 +298,9 @@ const settings = () => {
       }
       for (const [x, text] of Object.entries(labels())) { const b = s.form.querySelector(`[data-x=${x}]`); if (b) b.textContent = text; }
     },
-    body: `<section><h3>Синхронизация</h3>
+    body: `<section><h3>Обо мне</h3><p class="note">По налоговому резидентству приложение показывает, какая страна узнаёт о твоих счетах.</p>
+        <button type="button" class="btn ghost" data-x="status">${labels().status}</button></section>
+      <section><h3>Синхронизация</h3>
         ${app.demo ? '<p class="note">В примере выключена.</p>' : app.cfg ? `<p class="note">${esc(onDrive() ? `Google Drive${app.cfg.email ? `, ${app.cfg.email}` : ''}` : `${app.cfg.owner}/${app.cfg.repo}`)}. ${esc(app.sync.text || { ok: 'Всё сохранено.', wait: 'Отправится, когда появится связь.', busy: 'Идёт отправка.' }[app.sync.status] || '')}</p>${app.sync.status === 'login' ? '<button type="button" class="btn ghost" data-x="google">Войти в Google</button>' : '<button type="button" class="btn ghost" data-x="now">Синхронизировать</button>'}<button type="button" class="btn ghost" data-x="github">${onDrive() ? 'Перейти на GitHub' : 'Изменить подключение'}</button>${!onDrive() && google.available() ? '<button type="button" class="btn ghost" data-x="google">Перейти на Google Drive</button>' : ''}` : `<p class="note">Данные только на этом устройстве.</p>${google.available() ? '<button type="button" class="btn ghost" data-x="google">Подключить Google Drive</button>' : ''}<button type="button" class="btn ghost" data-x="github">Подключить GitHub</button>`}</section>
       <section><h3>Валюты</h3>
         ${select('Итоги показывать в', 'base', D.currencies(app.state).map((c) => [c, c]), st.base ?? 'USD')}
@@ -404,6 +406,7 @@ const settings = () => {
     if (x === 'google' && app.cfg && !onDrive()) over(driveForm);
     else if (x === 'google') { b.disabled = true; try { await googleLogin(); } catch (err) { b.disabled = false; s.complain(err); } }
     if (x === 'knowledge') over(() => knowledgeSheet(app));
+    if (x === 'status') over(() => statusSheet(app));
     if (x === 'services') over(() => servicesSheet(app));
     if (x === 'tariffs') over(() => tariffsSheet(app));
     if (x === 'laws') over(() => lawsSheet(app));

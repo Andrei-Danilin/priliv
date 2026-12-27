@@ -45,22 +45,23 @@ export const watchSheet = (app) => {
   const risks = D.risks(state, today);
   const { rows, blind } = D.visibility(state, today);
   const count = (type, kind) => D.list(state, type).filter((i) => !kind || i.kind === kind).length;
-  const none = !count('status');
+  const none = !D.residencies(state, today).length;
   const s = sheet({
     title: 'Обмен и риски', back: () => watchSheet(app),
     body: `<section><h3>На что обратить внимание</h3>${risks.length ? `<ul class="rows">${risks.map((r) => { const [a, b] = riskText(r); return `<li class="row static"><span class="main">${esc(a)}<small>${esc(b)}</small></span></li>`; }).join('')}</ul>` : '<p class="note">По твоим записям причин для беспокойства не видно.</p>'}</section>
-      <section><h3>Кто узнаёт о счетах</h3>${none ? '<p class="note">Добавь налоговые резидентства, и здесь появится, какая страна получает данные о каждом счёте.</p>' : ''}
+      <section><h3>Кто узнаёт о счетах</h3>${none ? '<p class="note">Добавь налоговое резидентство, и здесь появится, какая страна получает данные о каждом счёте.</p>' : ''}
         ${seen(rows).map((rs) => `<h4>${esc(rs[0].account.name)}<small>${esc(rs[0].service.name)}, ${esc(countryName(rs[0].service.country))}</small></h4><ul class="rows">${rs.map((r) => seeRow(app, r, rows.indexOf(r))).join('')}</ul>`).join('')}
         ${blind.length ? `<p class="note">Страна не указана, обмен неизвестен: ${esc(blind.map((a) => a.name).join(', '))}.</p>` : ''}
         <p class="note">Если данные не передаются, обязанность сообщить о счёте и доходе всё равно может быть. Проверь правила своей страны.</p></section>
       <section><h3>Сведения</h3>
-        <button type="button" class="btn ghost" data-list="status">Гражданства и резидентства: ${count('status')}</button>
+        <button type="button" class="btn ghost" data-status>${statusLabel(state)}</button>
         <button type="button" class="btn ghost" data-list="exchange">Правила обмена: ${count('law', 'exchange')}</button>
         <button type="button" class="btn ghost" data-list="limit">Лимиты: ${count('law', 'limit')}</button></section>`,
   });
   s.form.addEventListener('click', (e) => {
-    const b = e.target.closest('[data-see],[data-list]');
-    if (b?.dataset.list) over(() => listSheet(app, b.dataset.list));
+    const b = e.target.closest('[data-see],[data-list],[data-status]');
+    if (b?.matches('[data-status]')) over(() => statusSheet(app));
+    else if (b?.dataset.list) over(() => listSheet(app, b.dataset.list));
     else if (b) { const r = rows[b.dataset.see]; over(() => FORMS.exchange(app, r.law ?? null, { country: r.service.country, toCountry: r.to })); }
   });
 };
@@ -69,18 +70,38 @@ export const watchSheet = (app) => {
 const period = (i, today) => (i.to ? `${i.to < today ? 'действовало' : 'действует'} до ${dayYear(i.to)}` : i.from ? `с ${dayYear(i.from)}` : '');
 const limitFor = (state, l) => [l.serviceId && D.get(state, l.serviceId)?.name, l.routeId && D.get(state, l.routeId)?.name, l.country && countryName(l.country)].filter(Boolean).join(', ');
 const LISTS = {
-  status: { title: 'Гражданства и резидентства', add: 'Добавить', hint: 'Налоговое резидентство определяет, какой стране передают данные о счетах.',
-    row: (app, i) => [countryName(i.country), [TYPES.status.fields.kind.options[i.kind], period(i, app.today)], ''] },
   exchange: { title: 'Правила обмена', add: 'Добавить правило', hint: 'Запиши, передаёт ли страна счёта данные стране твоего резидентства и откуда это известно.',
     row: (app, i) => [`${countryName(i.country)} → ${countryName(i.toCountry)}`, [LAW.system.options[i.system], period(i, app.today)], LAW.state.options[i.state]] },
   limit: { title: 'Лимиты', add: 'Добавить лимит', hint: 'Сколько можно отправить за день, месяц или год. Приложение предупредит, когда выбрано 80%.',
     row: (app, i) => { const { used } = D.limitUse(app.state, i, app.today); return [i.name, [limitFor(app.state, i), used === null ? 'нет курса, сколько отправлено — неизвестно' : `отправлено ${num(used)} ${i.currency}`, period(i, app.today)], `${num(i.amount)} ${i.currency} ${PERIOD[i.period]}`]; } },
 };
+const lines = (small) => small.filter(Boolean).map((t) => `<small>${esc(t)}</small>`).join('');
 const listSheet = (app, key) => {
   const { title, add, hint, row } = LISTS[key];
-  const items = D.list(app.state, key === 'status' ? 'status' : 'law').filter((i) => key === 'status' || i.kind === key).map((i) => ({ i, r: row(app, i) })).sort((a, b) => a.r[0].localeCompare(b.r[0]));
-  const s = sheet({ title, back: () => listSheet(app, key), body: `${items.length ? `<ul class="rows">${items.map(({ i, r: [name, small, amt] }) => `<li><button type="button" class="row ${i.to < app.today ? 'off' : ''}" data-id="${esc(i.id)}"><span class="main">${esc(name)}${small.filter(Boolean).map((t) => `<small>${esc(t)}</small>`).join('')}${key === 'status' ? '' : CHECK[D.checkState(app.state, i, app.today)] ?? ''}</span><span class="amt">${esc(amt)}</span></button></li>`).join('')}</ul>` : `<p class="note">${hint}</p>`}<button type="button" class="btn ghost" data-new>${add}</button>` });
+  const items = D.list(app.state, 'law').filter((i) => i.kind === key).map((i) => ({ i, r: row(app, i) })).sort((a, b) => a.r[0].localeCompare(b.r[0]));
+  const s = sheet({ title, back: () => listSheet(app, key), body: `${items.length ? `<ul class="rows">${items.map(({ i, r: [name, small, amt] }) => `<li><button type="button" class="row ${i.to < app.today ? 'off' : ''}" data-id="${esc(i.id)}"><span class="main">${esc(name)}${lines(small)}${CHECK[D.checkState(app.state, i, app.today)] ?? ''}</span><span class="amt">${esc(amt)}</span></button></li>`).join('')}</ul>` : `<p class="note">${hint}</p>`}<button type="button" class="btn ghost" data-new>${add}</button>` });
   s.form.addEventListener('click', (e) => { const b = e.target.closest('[data-id],[data-new]'); if (b) over(() => FORMS[key](app, D.get(app.state, b.dataset.id))); });
+};
+
+// ---------- гражданство и резидентство ----------
+const KIND = TYPES.status.fields.kind.options;
+// Короткие заголовки: длинный не помещается в шапке листа на телефоне
+const STATUS = {
+  citizenship: { title: 'Гражданство', add: 'Добавить гражданство', hint: 'Каких стран у тебя паспорт.' },
+  residency: { title: 'Резидентство', add: 'Добавить резидентство', hint: 'Где ты платишь налоги как резидент. От этого зависит, какой стране передают данные о счетах.', note: 'Если резидентство сменилось, не удаляй прежнее, а впиши дату окончания.' },
+};
+/** Подпись кнопки, которая открывает лист: одна и та же в настройках и в «Обмене и рисках». */
+export const statusLabel = (state) => `Гражданство и резидентство: ${D.list(state, 'status').length}`;
+export const statusSheet = (app) => {
+  const row = (i) => `<li><button type="button" class="row ${i.to < app.today ? 'off' : ''}" data-id="${esc(i.id)}"><span class="main">${esc(countryName(i.country))}${lines([period(i, app.today)])}</span></button></li>`;
+  // Сначала действующие, внутри по названию страны
+  const of = (kind) => D.list(app.state, 'status').filter((i) => i.kind === kind)
+    .sort((a, b) => (a.to < app.today) - (b.to < app.today) || countryName(a.country).localeCompare(countryName(b.country)));
+  const s = sheet({
+    title: 'Обо мне', back: () => statusSheet(app),
+    body: Object.entries(STATUS).map(([kind, { add, hint }]) => { const items = of(kind); return `<section><h3>${KIND[kind]}</h3><p class="note">${hint}</p>${items.length ? `<ul class="rows">${items.map(row).join('')}</ul>` : ''}<button type="button" class="btn ghost" data-new="${kind}">${add}</button></section>`; }).join(''),
+  });
+  s.form.addEventListener('click', (e) => { const b = e.target.closest('[data-id],[data-new]'); if (b) over(() => FORMS.status(app, D.get(app.state, b.dataset.id), b.dataset.new)); });
 };
 
 // ---------- формы ----------
@@ -97,11 +118,12 @@ const actions = (app, item, managed, build) => ({
 });
 const CHECKED = 'from to source checkedOn checkAgain'.split(' ');
 export const FORMS = {
-  status: (app, item) => sheet({
-    title: item ? 'Гражданство или резидентство' : 'Новая запись',
-    body: `${select('Вид', 'kind', Object.entries(TYPES.status.fields.kind.options), item?.kind ?? 'residency')}${land('Страна', 'country', item?.country)}${dates(item ?? {})}
-      <p class="note">Если резидентство сменилось, не удаляй прежнее, а впиши дату окончания.</p>${share(item ?? {})}`,
-    ...actions(app, item, ['kind', 'country', 'from', 'to', 'share'], (v) => ({ type: 'status', kind: v.kind, country: v.country, from: v.from, to: v.to, share: v.share && true })),
+  /** Вид выбран кнопкой, которой открыли форму, и потом не меняется. */
+  status: (app, item, kind = item.kind) => sheet({
+    title: STATUS[kind].title,
+    body: `${land('Страна', 'country', item?.country)}${dates(item ?? {})}
+      ${STATUS[kind].note ? `<p class="note">${STATUS[kind].note}</p>` : ''}${share(item ?? {})}`,
+    ...actions(app, item, ['kind', 'country', 'from', 'to', 'share'], (v) => ({ type: 'status', kind, country: v.country, from: v.from, to: v.to, share: v.share && true })),
   }),
   exchange: (app, item, preset) => {
     const i = item ?? { system: 'crs', state: 'unclear', ...preset };
