@@ -61,6 +61,6 @@ test('разговор: после шести запросов данные бо
   assert.equal(got.text, 'Записи нет'); assert.equal(runs, 6); assert.match(asked.at(-1).input.at(-1).result[0].text, /больше нет/);
 });
 test('разговор: чат закрыли, пустой ответ, бесконечные запросы', async () => {
-  let runs = 0; const shut = await talk([call], { alive: () => false, run: () => { runs += 1; } }); assert.equal(shut.got, null); assert.equal(shut.asked.length, 1); assert.equal(runs, 0);
+  let runs = 0; const shut = await talk([call], { signal: AbortSignal.abort(), run: () => { runs += 1; } }); assert.equal(shut.got, null); assert.equal(shut.asked.length, 1); assert.equal(runs, 0);
   await assert.rejects(talk([said(' ')]), /ничего не ответил/); await assert.rejects(talk([call]), /слишком сложным/); await assert.rejects(talk([{ status: 'incomplete' }]), /оборвался/);
 });

@@ -24,7 +24,7 @@ export const dismiss = () => { if (!levels.at(-1)?.hold) shut(); };
  * Брошенный мимо файл гасим всегда: иначе браузер открыл бы его вместо приложения и введённое пропало бы.
  */
 export const watchFiles = (page) => {
-  const field = () => { const form = levels.at(-1)?.form; return form?.querySelector('[type=submit]')?.disabled ? null : form?.querySelector('input[type=file]'); };
+  const field = () => { const form = levels.at(-1)?.form; return form?.querySelector('[type=submit]:disabled, .busy') ? null : form?.querySelector('input[type=file]'); };
   const lit = (on) => field()?.form.classList.toggle('drop', on);
   const put = (box, files) => {
     const { complain, calm } = levels.at(-1);
@@ -102,6 +102,28 @@ export const sheet = ({ title, body, save = 'Сохранить', onSave, onDele
   pane(form).scrollTop = 0;
   if (focus) form.querySelector(focus)?.focus();
   return { form, close, complain };
+};
+
+/**
+ * Ожидание агента: экран закрыт, видно, что работа идёт и сколько уже прошло. run(signal) — сама работа.
+ * Возвращает её результат или null, если нажали «Отменить»: запрос тогда обрывается, ответ уже не нужен.
+ */
+export const busy = async (form, what, run) => {
+  const control = new AbortController();
+  const under = [...form.children]; const last = document.activeElement;
+  const cover = Object.assign(document.createElement('div'), { className: 'busy' });
+  cover.innerHTML = `<i class="spin" aria-hidden="true"></i><p role="status"><b>${esc(what)}</b></p><p class="note">Прошло <span data-past>0:00</span>. Длинный документ может занять несколько минут. Не закрывай приложение.</p><button type="button" class="btn ghost" data-stop>Отменить</button>`;
+  const stop = cover.querySelector('[data-stop]');
+  const stopped = new Promise((done) => { stop.onclick = () => { control.abort(); done(null); }; });
+  const start = performance.now();
+  const timer = setInterval(() => { const s = Math.floor((performance.now() - start) / 1000); cover.querySelector('[data-past]').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; }, 1000);
+  for (const n of under) n.inert = true;
+  form.append(cover); stop.focus();
+  try { return await Promise.race([run(control.signal), stopped]); } finally {
+    clearInterval(timer); cover.remove();
+    for (const n of under) n.inert = false;
+    last?.focus?.();
+  }
 };
 
 // ---------- элементы ----------

@@ -751,7 +751,10 @@ const CASES = {
       await p.click('#sheet [type=submit]'); assert.match(await p.locator('#sheet .err').innerText(), /Напиши вопрос/);
       await shutAll(p); await p.click('main [data-act=chat]'); assert.equal(await p.locator('#sheet .talk').count(), 0);
       const before = gemini.asked.length; let go; gemini.wait = new Promise((r) => { go = r; }); gemini.steps = [[{ type: 'function_call', id: 'c', name: 'accounts', arguments: {} }]];
-      await p.fill('#sheet [name=question]', 'Сколько?'); await p.click('#sheet [type=submit]'); await p.locator('#sheet [data-wait]', { hasText: 'думает' }).waitFor(); await shutAll(p); go(); gemini.wait = null; // закрыли посреди ответа: остатки не уходят
+      await p.fill('#sheet [name=question]', 'Сколько?'); await p.click('#sheet [type=submit]'); await p.locator('#sheet .busy', { hasText: 'Gemini думает' }).waitFor();
+      // пока агент думает, экран закрыт; «Отменить» возвращает к вопросу, и остатки не уходят
+      assert.ok(await p.locator('#sheet header').evaluate((n) => n.inert)); await p.keyboard.press('Escape'); assert.ok(await p.locator('#sheet .busy').isVisible()); await narrow(p, `54-busy-${k}`);
+      await p.click('#sheet [data-stop]'); await p.locator('#sheet .busy').waitFor({ state: 'detached' }); assert.equal(await p.inputValue('#sheet [name=question]'), 'Сколько?'); assert.ok(await p.locator('#sheet .err').isHidden()); assert.ok(!(await p.locator('#sheet header').evaluate((n) => n.inert))); go(); gemini.wait = null;
       await p.getByText('В Google уже ушло: вопрос').waitFor(); assert.equal(gemini.asked.length, before + 1);
     }
   },
@@ -838,7 +841,8 @@ const CASES = {
       await p.click('#sheet [data-take]'); assert.equal(await val('amount'), '11,99'); assert.equal(await p.locator('#sheet [data-take]').count(), 0);
       assert.ok(!JSON.stringify(claude.asked).includes('Личный'));
       // сохранение: подписка записана, условия на листе правок, важное первым, исходник при документе
-      await go(); await title('Проверь правки'); assert.match(await p.locator('[data-sum]').innerText(), /Отмечено 3 из 3\. Важных: 1/); assert.match(await p.locator('#sheet .rows li').first().innerText(), /Важно\. Продлевается само/); await narrow(p, `72-plan-review-${k}`); await go(); await S(p).waitFor({ state: 'hidden' });
+      await go(); await title('Проверь правки'); assert.match(await p.locator('[data-sum]').innerText(), /Отмечено 3 из 3\. Важных: 1/); assert.match(await p.locator('#sheet .rows li').first().innerText(), /Важно\. Продлевается само/); await narrow(p, `72-plan-review-${k}`);
+      const first = p.locator('#sheet .rows li').first(); assert.doesNotMatch(await S(p).innerText(), /Renews automatically|Страница/); await first.locator('[data-more]').click(); assert.match(await first.innerText(), /Страница: 3[\s\S]*Цитата: Renews automatically/); assert.ok(await first.locator('input').isChecked()); await narrow(p, `72-plan-more-${k}`); await go(); await S(p).waitFor({ state: 'hidden' });
       const items = Object.values(await savedItems(p)); const rule = items.find((i) => i.type === 'rule'); assert.equal(rule.amount, 11.99); assert.equal(items.filter((i) => i.ruleId === rule.id).length, 3); assert.equal(items.filter((i) => i.type === 'file').length, 1);
       // проверка в интернете той же подписки: уходит только лист, непроверенный источник отброшен, повтор найден
       claude.asked = []; const url = 'https://music.example/terms';
