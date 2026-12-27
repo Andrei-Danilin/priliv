@@ -39,6 +39,11 @@ test('число без подходящей единицы остаётся с�
   assert.deepEqual([a.after.kind, a.after.value, a.after.text], ['other', undefined, 'Бесплатные снятия. First 3 withdrawals are free']); assert.equal(b.after.text, 'Раз в 12 месяцев');
   assert.deepEqual([c.after.value, c.after.unit], [0, 'pct']); assert.deepEqual([d.after.kind, d.after.text], ['restriction', 'No cash']);
 });
+test('порог у суммы не пропадает: он остаётся в тексте', () => {
+  const got = termChanges({ terms: [term({ kind: 'withdrawal', value: 5.5, unit: 'sum', min: 13, currency: 'USDT', text: 'Вывод' }), term({ value: 5.5, unit: 'sum', min: 13, max: 1.5, currency: 'USDT', text: 'Вывод от 13 USDT' }), term({ kind: 'other', value: null, unit: null, min: 20, text: 'Перевод' })] }, { place: { accountId: 'a' }, today });
+  const [, a, b, c] = prepare(state, got); assert.deepEqual([a, b, c].flatMap((r) => r.errors), []);
+  assert.deepEqual([a.after.value, a.after.min, a.after.text], [5.5, undefined, 'Вывод. Не меньше: 13 USDT']); assert.equal(b.after.text, 'Вывод от 13 USDT. Не больше: 1,5 USDT'); assert.equal(c.after.text, 'Перевод. Не меньше: 20 USD');
+});
 test('срок не датой остаётся словами, длинное обрезается', () => {
   const got = termChanges({ terms: [term({ from: '1 October 2026', to: null }), term({ from: '2026-10-01', to: '2026-01-01' }), term({ from: '2026-01-01', to: '2026-12-31' }), term({ text: 'я'.repeat(1500), quote: 'q'.repeat(1500) })], notes: [{ name: 'Порядок', text: 'я'.repeat(5000), page: 1, quote: 'q' }] }, { place: { accountId: 'a' }, today });
   const rows = prepare(state, got); assert.deepEqual(rows.flatMap((r) => r.errors), []); const [, a, b, c, d, n] = rows.map((r) => r.after);

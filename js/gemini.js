@@ -22,8 +22,8 @@ export const TERMS = {
     date: maybe('string', 'Дата документа или начала действия тарифов'),
     terms: { type: 'array', items: object({
       kind: { type: 'string', enum: Object.keys(kinds), description: Object.entries(kinds).map(([k, v]) => `${k}: ${v}`).join('; ') },
-      value: maybe('number', 'Размер. Бесплатно — 0'),
-      unit: { type: ['string', 'null'], enum: ['pct', 'sum', 'days', null], description: 'pct — процент, sum — сумма, days — дни. Другая единица (штуки, месяцы, часы) — unit и value null, а число и единица в text' },
+      value: maybe('number', 'Размер. Бесплатно, в том числе первые несколько раз, — 0'),
+      unit: { type: ['string', 'null'], enum: ['pct', 'sum', 'days', null], description: 'pct — процент, sum — сумма, days — дни, в том числе рабочие и календарные. Другая единица (штуки, месяцы, часы) — unit и value null, а число и единица в text' },
       min: maybe('number', 'Не меньше, в валюте currency'), max: maybe('number', 'Не больше, в валюте currency'),
       currency: maybe('string', 'Код валюты, например USD'),
       text: maybe('string', 'По-русски, коротко: когда действует. Обязательно, если value — null'),
@@ -154,10 +154,16 @@ const worded = ({ kind, value, unit, text, quote, ...rest }) => {
   // «Бесплатно» без валюты — тот же ноль процентов
   if (value === 0 && (unit == null || (unit === 'sum' && !rest.currency))) return { ...rest, kind, value, unit: 'pct', text, quote };
   if (value != null && Object.hasOwn(TYPES.term.fields.unit.options, unit ?? '')) return { ...rest, kind, value, unit, text, quote };
-  const lost = [value, rest.min, rest.max].some((v) => v != null && !hasNumber(text, v)); // у суммы и срока порогов в полях нет, их называет цитата
+  const lost = value != null && !hasNumber(text, value);
   return { ...rest, kind: TYPES.term.fields.value.req({ kind }) ? 'other' : kind, value: null, unit: null, text: lost || !text ? [text, quote].filter(Boolean).join('. ') : text, quote };
 };
 
+/** Пороги есть только у процента. «5 USDT, вывод от 13» — не наименьшая комиссия: такой порог остаётся словами, а не пропадает. */
+const limits = ({ min, max, ...rest }) => {
+  if (rest.unit === 'pct') return { ...rest, min, max };
+  const say = (label, v) => (v == null || hasNumber(rest.text, v) ? '' : `${label}: ${[String(v).replace('.', ','), rest.currency].filter(Boolean).join(' ')}`);
+  return { ...rest, text: [rest.text, say('Не меньше', min), say('Не больше', max)].filter(Boolean).join('. ') };
+};
 const cut = (s, max) => (typeof s === 'string' && s.length > max ? `${s.slice(0, max - 1)}…` : s);
 /** Срок, который не записать датами («1 октября», конец раньше начала), остаётся словами в тексте. */
 const dates = ({ from, to, text, ...rest }) => {
@@ -176,10 +182,9 @@ export const termChanges = (got, { place, today, text: pasted }) => {
   return {
     format: FORMAT, v: 1, by: 'Gemini', title: `${pasted ? 'Записи из текста' : 'Условия из документа'}${dated ? '' : '. Даты в нём нет, поставлена сегодняшняя'}`,
     changes: [{ type: 'doc', id: 'doc', set: { kind: pasted ? 'other' : 'terms', name: String(got.name || (pasted ? 'Заметки' : 'Условия')).slice(0, 80), ...place, date: dated ? got.date : today } },
-      ...terms.map((t) => fit(dates(worded(t)), 1000)).map(({ kind, value, unit, min, max, currency, text, from, to, page, quote }) => {
-        const range = unit === 'pct' ? { min, max } : {};
-        const money = (unit === 'sum' && value != null) || range.min != null || range.max != null;
-        return { type: 'term', set: { ...filled({ kind, value, unit: value == null ? null : unit, ...range, currency: money ? currency : null, text, from, to, page, quote }), ...place, docId: 'doc' } };
+      ...terms.map((t) => fit(dates(limits(worded(t))), 1000)).map(({ kind, value, unit, min, max, currency, text, from, to, page, quote }) => {
+        const money = (unit === 'sum' && value != null) || min != null || max != null;
+        return { type: 'term', set: { ...filled({ kind, value, unit: value == null ? null : unit, min, max, currency: money ? currency : null, text, from, to, page, quote }), ...place, docId: 'doc' } };
       }),
       ...notes.map((n) => fit(n, TYPES.note.fields.text.max)).map(({ name, text, page, quote }) => ({ type: 'note', set: { ...filled({ name, text, page, quote }), ...place, docId: 'doc', source: String(got.name || (pasted ? 'Вставленный текст' : 'Документ')).slice(0, 80), checkedOn: today } }))],
   };

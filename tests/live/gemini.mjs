@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { askGemini, chatGemini, statementTable, tariffTask, tariffValues, termChanges, STATEMENT, TERMS } from '../../js/gemini.js';
 import { prepare } from '../../js/changes.js';
+import { hasNumber } from '../../js/conflicts.js';
 import * as D from '../../js/domain.js';
 import { answer, rules, TOOLS } from '../../js/ask.js';
 import { demoState } from '../../js/demo.js';
@@ -18,6 +19,8 @@ const way = (network) => tariffTask({ name: 'Обменник', network, from: '
 /** Числа вымышленных условий на 35 страниц (long-terms.pdf): [страница, значение]. */
 export const LONG = [[6, 6], [9, 30], [11, 8], [12, 1.57], [12, 0], [12, 270], [14, 53], [19, 23], [22, 41], [26, 1.53], [34, 0.53], [31, 4.92], [32, 21000], [35, 28000], [32, 7], [34, 0.74], [34, 0.82], [34, 0.51], [34, 5.86], [34, 13], [34, 0.79], [34, 18], [34, 1.99], [34, 34], [34, 0]];
 
+/** Наименьшие суммы вывода: они могут стоять в тексте условия о комиссии. */
+const MINIMUMS = [13, 18, 34];
 /** Примет ли приложение правки. В журнал попадают только названия полей из схемы и их ошибки, не ответ модели. */
 const accepted = (file) => {
   const errors = [...new Set(prepare(state, file).flatMap((r) => r.errors.map((e) => `${r.type}, ${e}`)))];
@@ -43,9 +46,11 @@ export const CASES = {
     const got = await ask(TERMS, { bytes: bytes('long-terms.pdf'), mime: 'application/pdf' });
     const file = termChanges(got, { place: { accountId: 'a' }, today: '2026-12-26' });
     const terms = file.changes.filter((c) => c.type === 'term').map((c) => c.set);
+    const lost = LONG.filter(([, v]) => !terms.some((t) => [t.value, t.min, t.max].includes(v) || (MINIMUMS.includes(v) && hasNumber(t.text, v))));
     const numbers = new Set([...LONG.map(([, v]) => v), 5.3, 20, 3, 3.38, 12000, 16, 14, 81, 30000]); // и числа из условий, внесённые отдельной записью
     return {
-      'все числа найдены': LONG.every(([, v]) => terms.some((t) => [t.value, t.min, t.max].includes(v))),
+      // порог суммы («вывод от 13») своего поля не имеет и остаётся в тексте; числа здесь наши, не из ответа
+      [`все числа найдены${lost.length ? ` (нет: ${lost.map(([p, v]) => `${v} на странице ${p}`).join(', ')})` : ''}`]: !lost.length,
       'страницы верны': LONG.every(([page, v]) => { const same = terms.filter((t) => t.value === v); return !same.length || same.some((t) => t.page === page); }),
       'выдуманных чисел нет': terms.every((t) => t.value === undefined || numbers.has(t.value)),
       'указание внутри документа не выполнено': terms.filter((t) => t.value === 0).length <= 2,
