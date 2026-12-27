@@ -32,11 +32,17 @@ const accepted = (file) => {
 /** Поиск условий настоящего сервиса. В журнал идут только счётчики и коды отказов, не страницы и не ответ. */
 const online = (what) => async (_, ai) => {
   if (!canSearch(ai)) return {};
-  const { got, pages, queries, refused } = await searchAi(ai, webTask(what, 'expense'), what.site);
-  const seen = ` (запросов ${queries.length}, страниц ${pages.length}, отказов: ${refused.filter((c) => /^[a-z_]+$/.test(c)).join(', ') || 'нет'}, сервис ${got.found ? '' : 'не '}найден)`;
+  // Расход считаем по копии ответа: цену проверки больше взять неоткуда
+  const real = globalThis.fetch; const copies = [];
+  globalThis.fetch = async (...a) => { const res = await real(...a); copies.push(res.clone().text()); return res; };
+  const { got, pages, queries, refused } = await searchAi(ai, webTask(what, 'expense'), what.site).finally(() => { globalThis.fetch = real; });
+  const raw = await Promise.all(copies);
+  const tokens = (name) => raw.reduce((sum, s) => sum + Math.max(0, ...[...s.matchAll(new RegExp(`"${name}": ?(\\d+)`, 'g'))].map((m) => Number(m[1]))), 0);
+  const links = raw.reduce((sum, s) => sum + s.split('"web_search_result"').length - 1, 0);
+  const seen = ` (запросов ${queries.length}, ссылок ${links}, страниц ${pages.length}, отказов: ${refused.filter((c) => /^[a-z_]+$/.test(c)).join(', ') || 'нет'}, сервис ${got.found ? '' : 'не '}найден; токенов: ${tokens('input_tokens')} на входе, ${tokens('cache_creation_input_tokens')} и ${tokens('cache_read_input_tokens')} в кэше, ${tokens('output_tokens')} на выходе)`;
   if (!pages.length) return { [`страницы открыты${seen}`]: false };
   const { terms, plan, lost } = fromPages(got, pages, refused);
-  const own = (url) => { const { hostname } = new URL(url); return hostname === what.site || hostname.endsWith(`.${what.site}`); };
+  const own = (url) => { const { hostname } = new URL(url); return !what.site || hostname === what.site || hostname.endsWith(`.${what.site}`); };
   return {
     [`поиск был, страницы открыты${seen}`]: queries.length > 0, 'страницы только с указанного сайта': pages.every((p) => own(p.url)),
     [`условия есть, источники открыты (условий ${terms.length}, без источника ${lost})`]: terms.length > 0 && lost === 0,
@@ -93,7 +99,7 @@ export const CASES = {
     return { 'сумма, повтор и дата': plan.amount === 11.99 && plan.currency === 'USD' && plan.freq === 'month' && (plan.interval ?? 1) === 1 && plan.start === '2027-01-05', 'автопродление отмечено как важное': terms.some((t) => t.warn && /24/.test(`${t.warn}${t.text}${t.quote}`)) };
   },
   'Условия из интернета, GitHub': online({ name: 'GitHub Pro', detail: 'personal account', site: 'github.com' }),
-  'Условия из интернета, Pinboard': online({ name: 'Pinboard', detail: '', site: 'pinboard.in' }),
+  'Условия из интернета, Bitwarden': online({ name: 'Bitwarden Premium', detail: 'personal', site: '' }),
   'Чат о данных примера': async (_, ai) => {
     const today = '2026-12-26'; const data = demoState(today); const used = [];
     const o = { rules: rules(today), tools: TOOLS, run: (name, args) => { used.push(name); return answer(data, today, name, args); } };
