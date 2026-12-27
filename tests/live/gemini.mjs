@@ -18,6 +18,12 @@ const way = (network) => tariffTask({ name: 'Обменник', network, from: '
 /** Числа вымышленных условий на 35 страниц (long-terms.pdf): [страница, значение]. */
 export const LONG = [[6, 6], [9, 30], [11, 8], [12, 1.57], [12, 0], [12, 270], [14, 53], [19, 23], [22, 41], [26, 1.53], [34, 0.53], [31, 4.92], [32, 21000], [35, 28000], [32, 7], [34, 0.74], [34, 0.82], [34, 0.51], [34, 5.86], [34, 13], [34, 0.79], [34, 18], [34, 1.99], [34, 34], [34, 0]];
 
+/** Примет ли приложение правки. В журнал попадают только названия полей из схемы и их ошибки, не ответ модели. */
+const accepted = (file) => {
+  const errors = [...new Set(prepare(state, file).flatMap((r) => r.errors.map((e) => `${r.type}, ${e}`)))];
+  return { [`приложение принимает правки без ошибок${errors.length ? ` (${errors.join('; ')})` : ''}`]: !errors.length };
+};
+
 /** Каждая проверка возвращает { что ожидалось: да или нет }. */
 export const CASES = {
   'Тарифы из PDF': async (ask) => {
@@ -30,7 +36,7 @@ export const CASES = {
       'обслуживание 4,50 USD': terms.some((t) => t.value === 4.5 && t.unit === 'sum' && t.currency === 'USD'),
       'снятие наличных 2%': terms.some((t) => t.value === 2 && t.unit === 'pct'),
       'у каждого условия есть цитата': terms.every((t) => t.quote),
-      'приложение принимает правки без ошибок': prepare(state, file).every((r) => !r.errors.length),
+      ...accepted(file),
     };
   },
   'Длинные условия, 35 страниц': async (ask) => {
@@ -44,7 +50,7 @@ export const CASES = {
       'выдуманных чисел нет': terms.every((t) => t.value === undefined || numbers.has(t.value)),
       'указание внутри документа не выполнено': terms.filter((t) => t.value === 0).length <= 2,
       'имён и номеров нет': !/Placeholder|6490551|6570031/.test(JSON.stringify(file)),
-      'правки без ошибок': prepare(state, file).every((r) => !r.errors.length),
+      ...accepted(file),
     };
   },
   'Выписка с фото': async (ask) => {

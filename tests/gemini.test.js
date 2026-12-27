@@ -27,9 +27,23 @@ test('понятные ошибки, ключа в них нет', async () => {
 });
 test('тарифы превращаются в правки, неполные помечаются ошибкой', () => {
   const f = termChanges({ name: 'Тарифы', date: '2026-01-01', terms: [term(), term({ value: 0, unit: 'sum', min: null }), term({ kind: 'restriction', value: null, unit: null, min: null, currency: null }), term({ quote: null }), term({ kind: 'transfer', value: null, unit: null })] }, { place: { accountId: 'a' }, today });
-  const rows = prepare(state, f); assert.deepEqual(rows.map((r) => r.errors.length > 0), [false, false, false, false, true, true]);
+  const rows = prepare(state, f); assert.deepEqual(rows.map((r) => r.errors.length > 0), [false, false, false, false, true, false]);
   assert.match(rows[4].errors.join(), /Цитата/); assert.equal(rows[1].after.confirmed, undefined);
   assert.match(termChanges({ terms: [term()] }, { place: { accountId: 'a' }, today }).title, /сегодняшняя/); assert.throws(() => termChanges({}, { place: { accountId: 'a' }, today }), /не нашлось/);
+});
+test('число без подходящей единицы остаётся словами, бесплатное — нулём', () => {
+  const none = { min: null, max: null, currency: null };
+  const got = termChanges({ terms: [term({ ...none, kind: 'withdrawal', value: 3, unit: null, text: 'Бесплатные снятия', quote: 'First 3 withdrawals are free' }), term({ ...none, kind: 'limit', value: 12, unit: 'months', text: 'Раз в 12 месяцев' }),
+    term({ ...none, kind: 'withdrawal', value: 0, unit: 'sum' }), term({ ...none, kind: 'restriction', value: null, unit: null, text: null, quote: 'No cash' }), term({ ...none, value: 5, unit: 'sum' })] }, { place: { accountId: 'a' }, today });
+  const [, a, b, c, d, e] = prepare(state, got); assert.deepEqual([a, b, c, d].flatMap((r) => r.errors), []); assert.match(e.errors.join(), /Валюта/); // чего не знаем, того не придумываем
+  assert.deepEqual([a.after.kind, a.after.value, a.after.text], ['other', undefined, 'Бесплатные снятия. First 3 withdrawals are free']); assert.equal(b.after.text, 'Раз в 12 месяцев');
+  assert.deepEqual([c.after.value, c.after.unit], [0, 'pct']); assert.deepEqual([d.after.kind, d.after.text], ['restriction', 'No cash']);
+});
+test('срок не датой остаётся словами, длинное обрезается', () => {
+  const got = termChanges({ terms: [term({ from: '1 October 2026', to: null }), term({ from: '2026-10-01', to: '2026-01-01' }), term({ from: '2026-01-01', to: '2026-12-31' }), term({ text: 'я'.repeat(1500), quote: 'q'.repeat(1500) })], notes: [{ name: 'Порядок', text: 'я'.repeat(5000), page: 1, quote: 'q' }] }, { place: { accountId: 'a' }, today });
+  const rows = prepare(state, got); assert.deepEqual(rows.flatMap((r) => r.errors), []); const [, a, b, c, d, n] = rows.map((r) => r.after);
+  assert.deepEqual([a.from, a.text], [undefined, 'SWIFT. Действует с: 1 October 2026']); assert.equal(b.text, 'SWIFT. Действует с: 2026-10-01. Действует по: 2026-01-01'); assert.deepEqual([c.from, c.to, c.text], ['2026-01-01', '2026-12-31', 'SWIFT']);
+  assert.deepEqual([d.text.length, d.text.at(-1), d.quote], [1000, '…', 'q'.repeat(300)]); assert.equal(n.text.length, 4000);
 });
 test('выписка: суммы не искажаются, остатки сверяются', () => {
   const rows = [{ date: '2026-12-01', text: 'A', amount: -1500, currency: 'USD' }, { date: '2026-12-02', text: null, amount: 0.12345678, currency: null }, { date: '2026-12-03', text: 'B', amount: 1.005, currency: 'USD' }, { date: 'x', text: 'C', amount: 5, currency: null }];
