@@ -6,12 +6,14 @@ import { emptyState, put } from '../../js/domain.js';
 const root = path.resolve(import.meta.dirname, '../..');
 const out = path.join(import.meta.dirname, 'shots'); fs.mkdirSync(out, { recursive: true });
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
-const srv = http.createServer((q, r) => { let p = new URL(q.url, 'http://x').pathname; if (p === '/') p = '/index.html'; const f = path.join(root, p); if (!fs.existsSync(f)) { r.writeHead(404); return r.end(); } r.writeHead(200, { 'content-type': types[path.extname(f)] ?? 'text/plain' }); r.end(fs.readFileSync(f)); }).listen(0);
+const srv = http.createServer((q, r) => { let p = new URL(q.url, 'http://x').pathname; if (p === '/') p = '/index.html'; const f = path.join(root, p); if (!fs.existsSync(f)) { r.writeHead(404); return r.end(); } r.writeHead(200, { 'content-type': types[path.extname(f)] ?? 'text/plain' }); r.end(p === '/js/config.js' ? "export const GOOGLE_CLIENT_ID = 'test-client';" : fs.readFileSync(f)); }).listen(0);
 await once(srv, 'listening');
 const U = `http://localhost:${srv.address().port}/`;
 const browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {});
 const gh = { file: null, sha: 0, inbox: null };
 const gemini = { answer: null, asked: [] };
+// Google: вход и Drive. deny — пользователь нажал «Отмена», life — срок токена в секундах
+const gd = { files: new Map(), n: 0, deny: false, life: 3600, logins: [], tokens: 0 };
 const errors = [];
 // Суммы и даты сценария посчитаны для этого дня. Часы страницы идут от него, иначе тест сломается в следующем месяце.
 const START = Date.parse('2026-12-26T15:00:00Z');
@@ -24,6 +26,7 @@ const mk = async (o = {}) => {
   await c.route('https://api.github.com/**', (r) => {
     const q = r.request();
     if (q.method() === 'OPTIONS') return j(r, 204);
+    if (gh.down) return j(r, 500);
     if (q.headers().authorization !== 'Bearer t0k') return j(r, 401);
     if (q.url().endsWith('/priliv-data')) return j(r, 200, { private: true });
     if (q.url().endsWith('/inbox.enc.json')) { if (q.method() === 'PUT') { gh.inbox = q.postDataJSON().content; return j(r, 200); } return gh.inbox ? j(r, 200, { sha: 'x', content: gh.inbox }) : j(r, 404); }
@@ -39,10 +42,26 @@ const mk = async (o = {}) => {
     if (gemini.steps?.length) return j(r, 200, { status: 'completed', steps: gemini.steps.shift() });
     return j(r, 200, { status: 'completed', steps: [{ type: 'model_output', content: [{ type: 'text', text: JSON.stringify(gemini.answer) }] }] });
   });
+  await c.route('https://accounts.google.com/**', (r) => {
+    const q = new URL(r.request().url()).searchParams; gd.logins.push(Object.fromEntries(q));
+    const back = new URLSearchParams(gd.deny ? { error: 'access_denied', state: q.get('state') } : { access_token: `g${++gd.tokens}`, token_type: 'Bearer', expires_in: String(gd.life), scope: q.get('scope'), state: q.get('state') });
+    return r.fulfill({ contentType: 'text/html', body: `<script>location.replace(${JSON.stringify(`${q.get('redirect_uri')}#${back}`)})</script>` });
+  });
+  await c.route('https://www.googleapis.com/**', (r) => {
+    const q = r.request(); const u = new URL(q.url()); const id = u.pathname.split('/files/')[1];
+    if (q.method() === 'OPTIONS') return j(r, 204);
+    if (q.headers().authorization !== `Bearer g${gd.tokens}`) return j(r, 401);
+    if (gd.broken) return j(r, 403, { error: { errors: [{ reason: 'accessNotConfigured' }] } });
+    if (u.pathname.endsWith('/about')) return j(r, 200, { user: { emailAddress: 'me@example.com' } });
+    if (q.method() === 'POST') { const made = `f${++gd.n}`; gd.files.set(made, q.postData().split('\r\n\r\n')[2].split('\r\n')[0]); return j(r, 200, { id: made }); }
+    if (q.method() === 'PATCH') { gd.files.set(id, q.postData()); return j(r, 200, { id }); }
+    if (!id) return j(r, 200, { files: [...gd.files.keys()].reverse().map((x) => ({ id: x })) });
+    return gd.files.has(id) ? r.fulfill({ status: 200, headers: cors, body: gd.files.get(id) }) : j(r, 404);
+  });
   await c.clock.install({ time: START + performance.now() });
   const p = await c.newPage();
   p.on('pageerror', (e) => errors.push(e.message));
-  p.on('console', (m) => { if (m.type() === 'error' && !/404|401|status of 400/.test(m.text())) errors.push(m.text()); });
+  p.on('console', (m) => { if (m.type() === 'error' && !/404|401|403|500|status of 400/.test(m.text())) errors.push(m.text()); });
   return p;
 };
 const shot = async (p, n, full = false) => { await p.waitForTimeout(300); return p.screenshot({ path: path.join(out, `${n}.png`), fullPage: full }); };
@@ -758,6 +777,70 @@ const CASES = {
   },
 };
 const only = process.argv[2]; // npm run test:e2e -- чат: одни сценарии с этим словом в названии
+Object.assign(CASES, {
+  'Google Drive: подключение, второе устройство, истёкший вход': async () => {
+    const one = await fresh(); await acc(one, 'Один', '1000'); await one.waitForTimeout(400);
+    // отказ в доступе ничего не меняет
+    gd.deny = true; await one.click('.gear'); await shot(one, '30-drive-connect'); await one.click('[data-x=google]');
+    await one.locator('#toast.on', { hasText: 'не выдан' }).waitFor(); assert.match(await main(one), /Один/); gd.deny = false;
+    await one.click('.gear'); await one.click('[data-x=google]'); await one.locator('.sync.ok', { hasText: 'на Drive' }).waitFor();
+    assert.equal(one.url(), U, 'токен убран из адреса'); assert.equal(gd.logins.at(-1).redirect_uri, U);
+    const cached = await one.evaluate(async () => { const all = []; for (const k of await caches.keys()) all.push(...(await (await caches.open(k)).keys()).map((r) => r.url)); return all.join(' '); });
+    assert.doesNotMatch(cached, /access_token/);
+    assert.equal(gd.files.size, 1); assert.ok(![...gd.files.values()].join('').includes('Один'));
+    // второе устройство
+    const two = await mk(); await two.goto(U); await shot(two, '31-drive-gate'); await two.click('[data-g=drive]'); await two.locator('h1', { hasText: 'Данные на Google Drive' }).waitFor(); await shot(two, '32-drive-join');
+    await two.fill('[name=password]', PW); await two.locator('#gate .check span').first().click(); await two.click('#gate [type=submit]'); await two.locator('.sync.ok').waitFor(); assert.match(await main(two), /Один/);
+    await acc(two, 'Два', '5'); await two.waitForTimeout(3500); await two.locator('.sync.ok').waitFor(); assert.equal(gd.files.size, 2);
+    // токен первого устройства истёк: правка остаётся на месте и уходит после входа в одно касание
+    await one.clock.setSystemTime(START + 2 * 3600000); await acc(one, 'Три', '7'); await one.locator('.sync.login').waitFor({ timeout: 8000 }); await shot(one, '33-drive-login');
+    await one.click('.gear'); assert.match(await S(one).innerText(), /Вход в Google истёк/); await shot(one, '34-drive-login-settings'); await one.click('[data-close]');
+    await one.reload(); await one.locator('.sync.login').waitFor(); assert.match(await main(one), /Три/);
+    await one.click('#sync'); await one.locator('.sync.ok').waitFor(); assert.equal(gd.logins.at(-1).login_hint, 'me@example.com');
+    assert.match(await main(one), /Два/); assert.equal(gd.files.size, 2);
+    // без сети на страницу Google не уходим
+    await one.clock.setSystemTime(START + 4 * 3600000); await one.reload(); await one.locator('.sync.login').waitFor(); await one.context().setOffline(true); await one.click('#sync'); await one.locator('#toast.on', { hasText: 'Нет сети' }).waitFor(); assert.equal(one.url(), U); await one.context().setOffline(false);
+  },
+  'Google Drive: чужой ответ не принимается, другой пароль спрашивается': async () => {
+    const p = await fresh(); await acc(p, 'Свой', '1'); await p.waitForTimeout(400); const before = gd.files.size;
+    await p.goto(`${U}?x#access_token=evil&state=1&scope=x`); await p.locator('#toast.on', { hasText: 'в другом окне' }).waitFor(); assert.ok(!p.url().includes('evil')); assert.equal(await p.locator('.sync.off').count(), 1); assert.equal(gd.files.size, before);
+    const q = await mk({ colorScheme: 'dark' }); await q.goto(U); await q.fill('[name=password]', 'совсем другой пароль'); await q.fill('[name=again]', 'совсем другой пароль'); await q.click('#gate [type=submit]'); await q.locator('text=Начни со счетов').waitFor(); await q.waitForTimeout(400);
+    await q.click('.gear'); await shot(q, '35-drive-connect-dark'); await q.click('[data-x=google]');
+    // ключ не запомнен: после возвращения нужен пароль, вход при этом не теряется
+    await q.locator('#gate [name=password]').waitFor(); assert.equal(await q.locator('#gate [name=again]').count(), 0); await q.fill('[name=password]', 'совсем другой пароль'); await q.click('#gate [type=submit]');
+    await q.locator('#sheet h2', { hasText: 'Пароль от данных' }).waitFor(); await shot(q, '36-drive-password-dark'); await q.fill('#sheet [name=password]', PW); await q.click('#sheet [type=submit]');
+    await q.locator('main >> text=Один').waitFor(); await q.locator('.sync.ok').waitFor();
+    // переход на GitHub
+    gh.file = null; await q.click('.gear'); await q.click('[data-x=github]'); await q.fill('#sheet [name=owner]', 'me'); await q.fill('#sheet [name=token]', 't0k'); await save(q); await q.locator('.sync.ok', { hasText: 'GitHub' }).waitFor(); assert.ok(gh.file);
+  },
+  'Google Drive: переход с GitHub и обратно без потерь': async () => {
+    gh.file = null; gh.inbox = null; gd.files.clear();
+    const joined = async (p) => { await p.click('.gear'); await p.click('[data-x=github]'); await p.fill('#sheet [name=owner]', 'me'); await p.fill('#sheet [name=token]', 't0k'); await save(p); await p.locator('.sync.ok', { hasText: 'GitHub' }).waitFor(); };
+    const one = await fresh(); await acc(one, 'Один', '1000'); await joined(one);
+    const two = await mk(); await two.goto(U); await two.click('[data-g=join]'); await two.fill('[name=owner]', 'me'); await two.fill('[name=token]', 't0k'); await two.fill('[name=password]', PW); await two.locator('#gate .check span').first().click(); await two.click('#gate [type=submit]'); await two.locator('.sync.ok').waitFor();
+    // второе устройство дописало, первое об этом ещё не знает
+    let n = gh.sha; await acc(two, 'Два', '5'); while (gh.sha === n) await two.waitForTimeout(100);
+    assert.doesNotMatch(await main(one), /Два/);
+    // отказ в Google оставляет GitHub
+    gd.deny = true; await one.click('.gear'); await one.click('[data-x=google]'); await shot(one, '37-drive-move'); await one.click('#sheet [type=submit]');
+    await one.locator('#toast.on', { hasText: 'не выдан' }).waitFor(); await one.locator('.sync.ok', { hasText: 'GitHub' }).waitFor(); assert.equal(gd.files.size, 0); gd.deny = false;
+    // Drive не ответил — GitHub тоже остаётся
+    gd.broken = true; await one.click('.gear'); await one.click('[data-x=google]'); await one.click('#sheet [type=submit]');
+    await one.locator('#toast.on', { hasText: 'не включён' }).waitFor(); await one.locator('.sync.ok', { hasText: 'GitHub' }).waitFor(); gd.broken = false;
+    // GitHub не отвечает: предупреждение, данные на месте
+    gh.down = true; await one.click('.gear'); await one.click('[data-x=google]'); await one.click('#sheet [type=submit]'); await one.locator('#sheet .err', { hasText: 'Не удалось забрать' }).waitFor(); await shot(one, '38-drive-move-error'); gh.down = false; await one.click('[data-close]'); await one.click('[data-close]');
+    const before = gh.file; n = gh.sha;
+    await one.click('.gear'); await one.click('[data-x=google]'); await one.click('#sheet [type=submit]'); await one.locator('.sync.ok', { hasText: 'на Drive' }).waitFor();
+    assert.match(await main(one), /Один/); assert.match(await main(one), /Два/); assert.equal(gh.file, before); assert.equal(gh.sha, n); assert.equal(gd.files.size, 1);
+    const vault = await deriveVault(PW, JSON.parse([...gd.files.values()][0]).salt); const sent = Object.values((await open(vault, JSON.parse([...gd.files.values()][0]))).items);
+    assert.deepEqual(sent.filter((i) => i.type === 'account').map((i) => i.name).sort(), ['Два', 'Один']);
+    // правка на Drive, потом обратно без токена
+    await acc(one, 'Три', '7'); await one.waitForTimeout(3500); await one.locator('.sync.ok').waitFor(); assert.equal(gh.sha, n);
+    await one.click('.gear'); await one.click('[data-x=github]'); assert.equal(await one.inputValue('#sheet [name=owner]'), 'me'); await save(one); await one.locator('.sync.ok', { hasText: 'GitHub' }).waitFor(); assert.ok(gh.sha > n);
+    await two.reload(); await two.locator('.sync.ok').waitFor(); assert.match(await main(two), /Три/);
+    await one.setViewportSize({ width: 320, height: 700 }); assert.ok(await one.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  },
+});
 const failed = [];
 for (const [name, run] of Object.entries(CASES).filter(([n]) => !only || n.includes(only))) try { await run(); console.log('✓', name); } catch (e) { failed.push(name); console.log('✗', name, '\n ', e.message.split('\n').slice(0, 6).join('\n  ')); }
 assert.deepEqual(failed, []);
