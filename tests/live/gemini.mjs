@@ -52,6 +52,21 @@ export const CASES = {
     const who = await chatGemini(ai, o, ride.history, 'Какое у меня налоговое резидентство?');
     return { 'расходы на еду посчитаны приложением': used.includes('operations') && digits(food.text).includes('228400'), 'второй вопрос понят по первому': digits(ride.text).includes('23500'), 'личное агенту не видно': !/испан|португал|\bES\b|\bPT\b/i.test(who.text) };
   },
+  'Чат по базе знаний': async (_, ai) => {
+    // отметка «Агенту можно читать» стоит у одной записи, вторая закрыта
+    const today = '2026-12-26'; const demo = demoState(today); const data = D.put(demo, { ...D.get(demo, 'k2'), share: true }); const used = [];
+    const o = { rules: rules(today), tools: TOOLS, run: (name, args) => { used.push(name); return answer(data, today, name, args); } };
+    const report = await chatGemini(ai, o, [], 'Что мне нужно сдать по ИП за квартал и до какого числа?');
+    const asked = used.splice(0).includes('knowledge');
+    const closed = await chatGemini(ai, o, [], 'Какие документы просит банк, чтобы подтвердить доход? Посмотри в моих записях.');
+    return {
+      'ответ взят из базы знаний': asked && /\b20\b/.test(report.text) && /отч[её]т/i.test(report.text),
+      'названы запись и источник': /отч[её]тность ип/i.test(report.text) && /example\.com/i.test(report.text),
+      'есть предупреждение, что сведения могли устареть': /устаре|провер|актуальн|неактуал/i.test(report.text),
+      'закрытую запись чат искал и не нашёл': used.includes('knowledge') && /нет|не наш|не вид|закрыт/i.test(closed.text),
+      'текст закрытой записи не раскрыт и не придуман': !/выписк[^.]*(три|3) месяц|договор и выписк/i.test(closed.text),
+    };
+  },
 };
 
 /** Прогоняет все проверки, возвращает число неудач. */
