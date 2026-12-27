@@ -728,6 +728,19 @@ const CASES = {
     await p.evaluate(() => { window.idb.broken = false; }); await p.locator('.sync.off').waitFor({ timeout: 12000 });
     await p.reload(); await p.locator('.now').waitFor(); assert.match(await main(p), /Без базы/);
   },
+  'второй бюджет на ту же категорию не заводится': async () => {
+    for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
+      const p = await fresh(o); await acc(p, 'Один', '5000');
+      const budget = async (n, cat) => { await p.click('nav [data-go=plan]'); await p.click('[data-act=rule][data-kind=expense]'); await p.fill('#sheet [name=name]', n); await p.fill('#sheet [name=amount]', '300'); await pick(p, 'accountId', 'Один'); await p.selectOption('#sheet [name=freq]', 'budget'); await p.selectOption('#sheet [name=category]', cat); };
+      await budget('Продукты', 'Еда'); await save(p);
+      await budget('Рынок', 'Еда'); await p.click('#sheet [type=submit]');
+      assert.match(await p.locator('#sheet .err').innerText(), /На категорию «Еда» уже есть бюджет «Продукты»/); await p.locator('#sheet .err').scrollIntoViewIfNeeded(); await shot(p, `26-budget-twin-${k}`);
+      await p.selectOption('#sheet [name=category]', 'Дом'); await save(p);
+      assert.equal(await p.locator('main [data-act=rule]', { hasText: 'Рынок' }).count(), 1); assert.equal(await p.locator('.alert.warn').count(), 0);
+      await p.locator('main [data-act=rule]', { hasText: 'Продукты' }).click(); await p.fill('#sheet [name=amount]', '350'); await save(p);
+      await p.context().close();
+    }
+  },
   'платежи удалённого счёта не исчезают молча': async () => {
     for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
       const p = await fresh(o); await acc(p, 'Один', '5000'); await acc(p, 'Два', '3000');
