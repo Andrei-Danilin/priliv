@@ -81,7 +81,7 @@ const noteForm = (app, note, topic) => {
         ${docs.length ? select('Документ', 'docId', [['', 'Не указан'], ...docs], n.docId ?? '') : ''}
         ${input('Страница', 'page', n.page ?? '', 'inputmode="numeric" autocomplete="off"')}
         ${area('Цитата', 'quote', n.quote, 'rows="3" maxlength="1000"')}</details>
-      ${check('Агенту можно читать', 'share', n.share, 'Чат сможет отправить эту запись в Google, когда ты о ней спросишь. Увидит её и агент через MCP.')}
+      ${check('Агенту можно читать', 'share', n.share, 'Чат сможет отправить эту запись в выбранный сервис, Claude или Gemini, когда ты о ней спросишь. Увидит её и агент через MCP.')}
       <p class="note">Пароли, номера карт и документов сюда не пиши. В файл из «Выгрузить всё» запись входит и без отметки.</p>`,
     onSave: (v) => {
       const [key, id] = v.target.split(':');

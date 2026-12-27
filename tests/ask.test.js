@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert/strict';
-import * as D from '../js/domain.js'; import { answer, rules, TOOLS } from '../js/ask.js'; import { chatGemini } from '../js/gemini.js'; import { demoState } from '../js/demo.js';
+import * as D from '../js/domain.js'; import { answer, rules, TOOLS } from '../js/ask.js'; import { chatAi } from '../js/ai.js'; import { demoState } from '../js/demo.js';
 
 const today = '2026-12-26';
 const make = (...items) => items.reduce((s, i, n) => D.put(s, i, n + 1), D.emptyState());
@@ -43,7 +43,7 @@ test('ошибка в запросе возвращается агенту, а �
 const talk = async (replies, o = {}, history = []) => {
   const real = globalThis.fetch; const asked = [];
   globalThis.fetch = async (url, init) => { asked.push(JSON.parse(init.body)); return new Response(JSON.stringify(replies[Math.min(asked.length, replies.length) - 1])); };
-  try { return { asked, got: await chatGemini({ key: 'КЛЮЧ' }, { rules: 'правила', tools: TOOLS, run: () => ({ total: 5 }), ...o }, history, 'Сколько?') }; } finally { globalThis.fetch = real; }
+  try { return { asked, got: await chatAi({ use: 'gemini', gemini: { key: 'КЛЮЧ' } }, { rules: 'правила', tools: TOOLS, run: () => ({ total: 5 }), ...o }, history, 'Сколько?') }; } finally { globalThis.fetch = real; }
 };
 const call = { status: 'requires_action', steps: [{ type: 'thought', signature: 'подпись' }, { type: 'function_call', id: 'c1', name: 'accounts', arguments: {} }] };
 const said = (text) => ({ status: 'completed', steps: [{ type: 'model_output', content: [{ type: 'text', text }] }] });

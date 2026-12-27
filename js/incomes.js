@@ -82,7 +82,7 @@ export const filingSheet = (app, { id, year, month }) => {
     body: `<p class="note">За ${periodName(d)}, подать до ${dayYear(d.date)}. ${d.n ? `Отмечено доходов: ${d.n}, на сумму ${esc(sumText(d.sums))}.` : 'Ни один доход не отмечен.'}</p>
       ${input('Когда подана', 'date', filing?.date ?? app.today, 'type="date" required')}
       ${payment}
-      ${share(filing, 'Чат сможет отправить дату подачи в Google. Отметь и саму декларацию, иначе он её не найдёт.')}
+      ${share(filing, 'Чат сможет отправить дату подачи в выбранный сервис, Claude или Gemini. Отметь и саму декларацию, иначе он её не найдёт.')}
       <button type="button" class="btn ghost" data-report>Отчёт за год: PDF и таблица</button>`,
     save: filing ? 'Сохранить' : 'Подана',
     onInput: (v, form) => showIf(form, '[data-tax]', !v.noTax),
@@ -135,7 +135,7 @@ export const lawForm = (app, law) => {
       <div data-pay>${input('Платёж позже подачи, дней', 'payAfter', l.payAfter ?? '', 'inputmode="numeric" autocomplete="off" placeholder="0"')}</div>
       ${input('Источник', 'source', l.source, 'maxlength="300" autocomplete="off" placeholder="Ссылка или описание"')}
       <div class="two even">${input('Проверено', 'checkedOn', law ? l.checkedOn ?? '' : app.today, 'type="date"')}${input('Проверить снова', 'checkAgain', l.checkAgain ?? '', 'type="date"')}</div>
-      ${share(l, 'Чат сможет отправить название, страну и сроки в Google, когда ты о них спросишь.')}`,
+      ${share(l, 'Чат сможет отправить название, страну и сроки в выбранный сервис, Claude или Gemini, когда ты о них спросишь.')}`,
     onInput: (v, form) => {
       showIf(form, '[data-yearly]', !v.every); showIf(form, '[data-period]', !!v.every); showIf(form, '[data-pay]', !!v.pay);
       const [d] = v.every && v.start ? D.declarations(D.put(D.emptyState(), { id: 'x', type: 'law', kind: 'declaration', every: v.every, start: v.start, lag: Number(v.lag) }), v.start) : [];

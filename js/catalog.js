@@ -3,7 +3,8 @@ import * as D from './domain.js';
 import { TYPES, carry, fresh, filled } from './schema.js';
 import { esc, num, pct, about, dayYear, plural, countries, countryName, raw, tariffText } from './format.js';
 import { sheet, over, input, select, check, showIf, uid } from './forms.js';
-import { askGemini, pageUrl, tariffTask, tariffValues } from './gemini.js';
+import { askAi, serviceOf } from './ai.js';
+import { pageUrl, tariffTask, tariffValues } from './tasks.js';
 
 const SERVICE_FORM = 'name kind country residencies docsUntil'.split(' ');
 const ROUTE_FORM = 'name fromServiceId toServiceId fromCurrency toCurrency feePct feeFixed feeCurrency markupPct min max daysMin daysMax network source checkedOn checkAgain'.split(' ');
@@ -85,7 +86,7 @@ export const tariffForm = (app, route) => {
         <div class="two even">${box('Дней от', 'daysMin', '')}${box('Дней до', 'daysMax', '')}</div>
         ${input('Сеть', 'network', r.network, 'maxlength="40" autocomplete="off"', 'Для криптовалют.')}</details>
       ${input('Источник', 'source', r.source, 'maxlength="300" autocomplete="off" placeholder="Ссылка или описание"')}
-      ${app.ai ? '<button type="button" class="btn ghost" data-fill>Заполнить по ссылке</button><p class="note" data-hint role="status">Gemini откроет страницу из поля «Источник» и найдёт на ней тариф. Уйдут ссылка, способ, сеть и валюты.</p>' : ''}
+      ${app.ai ? `<button type="button" class="btn ghost" data-fill>Заполнить по ссылке</button><p class="note" data-hint role="status">${serviceOf(app.ai).name} откроет страницу из поля «Источник» и найдёт на ней тариф. Уйдут ссылка, способ, сеть и валюты.</p>` : ''}
       <div class="two even">${input('Проверено', 'checkedOn', route ? r.checkedOn ?? '' : app.today, 'type="date"')}${input('Проверить снова', 'checkAgain', r.checkAgain ?? '', 'type="date"')}</div>`,
     onSave: (v) => {
       const read = (k) => {
@@ -112,8 +113,8 @@ export const tariffForm = (app, route) => {
     form.querySelector('.err').hidden = true; fill.disabled = true;
     try {
       const url = pageUrl(v.source);
-      hint.textContent = 'Gemini читает страницу. Это может занять минуту.';
-      const got = await askGemini(app.ai, tariffTask({ name: v.name.trim(), network: v.network.trim(), from: v.fromCurrency, to: v.toCurrency }), { url });
+      hint.textContent = `${serviceOf(app.ai).name} читает страницу. Это может занять минуту.`;
+      const got = await askAi(app.ai, tariffTask({ name: v.name.trim(), network: v.network.trim(), from: v.fromCurrency, to: v.toCurrency }), { url });
       const { values, quote } = tariffValues(got, curs.map(([c]) => c));
       if (!form.isConnected) return;
       for (const [k, x] of Object.entries(values)) form.elements[k].value = k === 'feeCurrency' ? x : raw(x);

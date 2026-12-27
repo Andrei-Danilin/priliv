@@ -111,7 +111,7 @@ const dates = (i, a = 'Действует с', b = 'Действует по') =>
 const checked = (app, item, isNew) => `${input('Источник', 'source', item.source, 'maxlength="300" autocomplete="off" placeholder="Ссылка или описание"')}
   <div class="two even">${input('Проверено', 'checkedOn', isNew ? app.today : item.checkedOn ?? '', 'type="date"')}${input('Проверить снова', 'checkAgain', item.checkAgain ?? '', 'type="date"')}</div>`;
 const checkedOf = (v) => ({ from: v.from, to: v.to, source: v.source.trim(), checkedOn: v.checkedOn, checkAgain: v.checkAgain });
-const share = (i) => check('Агенту можно читать', 'share', i.share, 'Чат сможет отправить эту запись в Google, когда ты о ней спросишь.');
+const share = (i) => check('Агенту можно читать', 'share', i.share, 'Чат сможет отправить эту запись в выбранный сервис, Claude или Gemini, когда ты о ней спросишь.');
 const land = (label, name, value) => select(label, name, [['', 'Выбери'], ...countries()], value ?? '');
 /** Сохранить и удалить одинаково у всех трёх видов. */
 const actions = (app, item, managed, build) => ({
