@@ -1,5 +1,5 @@
 // Сначала сеть (свежая версия), без сети — сохранённая копия. Чужие адреса не трогаем.
-const CACHE = 'priliv-v19';
+const CACHE = 'priliv-v20';
 const MODULES = ['index', 'analysis/module', 'analysis/report', 'calendar/module', 'ops-csv/module', 'year-report/module', 'year-report/report'];
 const FILES = ['./', 'css/style.css', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-180.png', 'css/fonts/report-regular.ttf', 'css/fonts/report-bold.ttf',
   ...['agent', 'app', 'ask', 'banks', 'catalog', 'changes', 'chart', 'chat', 'crypto', 'demo', 'domain', 'format', 'forms', 'gemini', 'hints', 'incomes', 'import', 'inbox', 'knowledge', 'modules', 'notes', 'papers', 'pdf', 'rates', 'reader', 'reminders', 'review', 'schema', 'snapshot', 'statement', 'store', 'sync', 'views', 'visibility'].map((f) => `js/${f}.js`),

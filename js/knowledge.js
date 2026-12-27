@@ -2,8 +2,8 @@
 import * as D from './domain.js';
 import { TYPES, carry, fresh, filled, webUrl } from './schema.js';
 import { esc, dayYear, countries } from './format.js';
-import { TOPICS, entries, noteState, search, topics } from './notes.js';
-import { sheet, input, select, check, chips, area, uid } from './forms.js';
+import { TOPICS, entries, isNote, noteState, search, topics } from './notes.js';
+import { sheet, over, input, select, check, chips, area, uid } from './forms.js';
 
 const FORM = 'type kind name text topic country serviceId accountId source checkedOn checkAgain to docId page quote share'.split(' ');
 const CUT = 90;
@@ -17,25 +17,33 @@ const row = (app, e) => {
 };
 const rows = (app, list) => `<ul class="rows">${list.map((e) => row(app, e)).join('')}</ul>`;
 
-/** view — что искали: после записи возвращаемся к тому же поиску. */
-export const knowledgeSheet = (app, view = {}) => {
-  const all = entries(app.state, app.today);
-  const names = topics(all);
-  let now = { q: view.q ?? '', topic: names.includes(view.topic) ? view.topic : '' };
+const EMPTY = 'Запиши сюда то, что иначе приходится искать заново: как перевести деньги, какие документы просит банк, что и когда сдаёт ИП.';
+const topicChips = (names, topic) => (names.length ? chips('Тема', 'topic', [['', 'Все'], ...names.map((t) => [t, t])], topic, 'scroll') : '');
+
+export const knowledgeSheet = (app) => {
+  let all = entries(app.state, app.today);
+  const show = (form) => {
+    const v = new FormData(form);
+    const found = search(all, { q: v.get('q'), topic: v.get('topic') ?? '' });
+    const [own, rest] = [found.filter((e) => e.own), found.filter((e) => !e.own)];
+    form.querySelector('[data-found]').innerHTML = `${own.length ? `<section><h3>Мои записи</h3>${rows(app, own)}</section>` : ''}${rest.length ? `<section><h3>Из других разделов</h3>${rows(app, rest)}</section>` : ''}${found.length ? '' : `<p class="note">${all.length ? 'Ничего не нашлось. Попробуй другое слово или тему.' : EMPTY}</p>`}`;
+  };
   const s = sheet({
     title: 'База знаний',
-    body: `${input('Поиск', 'q', now.q, 'type="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" placeholder="Например, комиссия или срок"')}
-      ${names.length ? chips('Тема', 'topic', [['', 'Все'], ...names.map((t) => [t, t])], now.topic, 'scroll') : ''}
+    body: `${input('Поиск', 'q', '', 'type="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" placeholder="Например, комиссия или срок"')}
+      <div data-topics>${topicChips(topics(all), '')}</div>
       <button type="button" class="btn ghost" data-new>Добавить запись</button>
       <div class="two even"><button type="button" class="btn ghost" data-export>Выгрузить всё</button><button type="button" class="btn ghost" data-agent>Правки агента</button></div>
       <p class="note">Файл со всеми данными, чтобы агент их проверил. Не зашифрован, гражданств, резидентств и подач в нём нет, кроме отмеченных «Агенту можно читать».</p>
       <div data-found role="status"></div>`,
-    onInput: (v, form) => {
-      now = { q: v.q, topic: v.topic ?? '' };
-      const found = search(all, now);
-      const [own, rest] = [found.filter((e) => e.own), found.filter((e) => !e.own)];
-      const none = all.length ? 'Ничего не нашлось. Попробуй другое слово или тему.' : 'Запиши сюда то, что иначе приходится искать заново: как перевести деньги, какие документы просит банк, что и когда сдаёт ИП.';
-      form.querySelector('[data-found]').innerHTML = `${own.length ? `<section><h3>Мои записи</h3>${rows(app, own)}</section>` : ''}${rest.length ? `<section><h3>Из других разделов</h3>${rows(app, rest)}</section>` : ''}${found.length ? '' : `<p class="note">${none}</p>`}`;
+    onInput: (v, form) => show(form),
+    // Вернулись из записи: поиск и тема те же, список и темы — свежие
+    back: () => {
+      all = entries(app.state, app.today);
+      const names = topics(all);
+      const topic = new FormData(s.form).get('topic') ?? '';
+      s.form.querySelector('[data-topics]').innerHTML = topicChips(names, names.includes(topic) ? topic : '');
+      show(s.form);
     },
   });
   s.form.addEventListener('click', (e) => {
@@ -44,13 +52,13 @@ export const knowledgeSheet = (app, view = {}) => {
     if ('export' in b.dataset) { app.exportAll(); return; }
     if ('agent' in b.dataset) { app.agent(); return; }
     const item = D.get(app.state, b.dataset.id);
-    if (!item || all.find((x) => x.item.id === item.id)?.own) noteForm(app, item, now); else app.open(item);
+    if (!item || isNote(item)) over(() => noteForm(app, item, new FormData(s.form).get('topic'))); else app.open(item);
   });
 };
 
-const noteForm = (app, note, view) => {
+const noteForm = (app, note, topic) => {
   const { state } = app;
-  const n = note ?? { topic: view.topic, checkedOn: app.today };
+  const n = note ?? { topic, checkedOn: app.today };
   const by = (type, key, word) => D.list(state, type).sort((a, b) => a.name.localeCompare(b.name)).map((x) => [`${key}:${x.id}`, `${word}: ${x.name}`]);
   const start = n.accountId ? `accountId:${n.accountId}` : n.serviceId ? `serviceId:${n.serviceId}` : '';
   const targets = [['', 'Не указан'], ...by('service', 'serviceId', 'Сервис'), ...by('account', 'accountId', 'Счёт')];
@@ -59,7 +67,6 @@ const noteForm = (app, note, view) => {
   const docs = D.list(state, 'doc').sort((a, b) => a.name.localeCompare(b.name)).map((d) => [d.id, d.name]);
   if (n.docId && !D.get(state, n.docId)) docs.push([n.docId, 'Удалённый документ']);
   const link = /^https?:/i.test(n.source ?? '') && webUrl(n.source);
-  const back = (change, text) => { app.commit(change, text); knowledgeSheet(app, view); return false; };
   sheet({
     title: note ? 'Запись' : 'Новая запись', focus: note ? null : '[name=name]',
     body: `${input('Заголовок', 'name', n.name, 'maxlength="100" autocomplete="off" placeholder="О чём запись"')}
@@ -82,8 +89,8 @@ const noteForm = (app, note, view) => {
       if (page !== undefined && !(Number.isInteger(page) && page > 0)) throw new Error('Страница: введи целое число');
       const next = { ...carry(note, FORM), id: note?.id ?? uid(), type: 'note',
         ...filled({ name: v.name.trim(), text: v.text.trim(), topic: v.topic.trim(), country: v.country, source: v.source.trim(), checkedOn: v.checkedOn, checkAgain: v.checkAgain, to: v.to, docId: v.docId, page, quote: v.quote.trim(), share: v.share && true, ...(key && { [key]: id }) }) };
-      return back((s) => D.put(s, fresh(next)), 'Запись сохранена');
+      app.commit((s) => D.put(s, fresh(next)), 'Запись сохранена');
     },
-    onDelete: note && (() => back((s) => D.remove(s, note.id), 'Запись удалена')),
+    onDelete: note && (() => app.commit((s) => D.remove(s, note.id), 'Запись удалена')),
   });
 };
