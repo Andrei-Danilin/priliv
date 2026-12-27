@@ -71,8 +71,8 @@ export const sheet = ({ title, body, save = 'Сохранить', onSave, onDele
 // ---------- элементы ----------
 export const input = (label, name, value = '', attrs = '', hint = '') => `<label class="f"><span>${label}</span><input name="${name}" value="${esc(value)}" ${attrs}>${hint ? `<small>${hint}</small>` : ''}</label>`;
 export const select = (label, name, opts, value) => `<label class="f"><span>${label}</span><select name="${name}">${opts.map(([v, t]) => `<option value="${esc(v)}" ${String(v) === String(value) ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`;
-const chips = (label, name, opts, value) => `<fieldset class="f"><legend>${label}</legend><div class="chips">${opts.map(([v, t]) => `<label><input type="radio" name="${name}" value="${esc(v)}" ${v === value ? 'checked' : ''}><span>${esc(t)}</span></label>`).join('')}</div></fieldset>`;
-const area = (label, name, value = '', attrs = '') => `<label class="f"><span>${label}</span><textarea name="${name}" ${attrs}>${esc(value)}</textarea></label>`;
+export const chips = (label, name, opts, value, cls = '') => `<fieldset class="f"><legend>${label}</legend><div class="chips ${cls}">${opts.map(([v, t]) => `<label><input type="radio" name="${name}" value="${esc(v)}" ${v === value ? 'checked' : ''}><span>${esc(t)}</span></label>`).join('')}</div></fieldset>`;
+export const area = (label, name, value = '', attrs = '') => `<label class="f"><span>${label}</span><textarea name="${name}" ${attrs}>${esc(value)}</textarea></label>`;
 export const check = (label, name, on, hint = '') => `<label class="check"><input type="checkbox" name="${name}" ${on ? 'checked' : ''}><span>${label}${hint ? `<small>${hint}</small>` : ''}</span></label>`;
 export const seg = (name, opts, value) => `<div class="seg" role="radiogroup">${opts.map(([v, t]) => `<label><input type="radio" name="${name}" value="${v}" ${v === value ? 'checked' : ''}><span>${t}</span></label>`).join('')}</div>`;
 const NUM = 'inputmode="decimal" autocomplete="off" data-num';

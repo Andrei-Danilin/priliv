@@ -2,7 +2,6 @@
 import * as D from './domain.js';
 import { TYPES, isObj } from './schema.js';
 import { readChanges, prepare, applyChanges, undoChanges, logs } from './changes.js';
-import { forAgent } from './agent.js';
 import { esc, dayYear, plural } from './format.js';
 import { sheet, input, check, uid } from './forms.js';
 
@@ -51,8 +50,8 @@ export const agentSheet = (app) => {
   const row = (l) => `<li><button type="button" class="row ${l.undone ? 'off' : ''}" data-log="${esc(l.id)}"><span class="main">${esc(l.title)}<small>${dayYear(l.date)}, ${count(l.changes.length)}${l.by ? `, ${esc(l.by)}` : ''}</small>${l.undone ? '<em class="soft">отменено</em>' : ''}</span></button></li>`;
   const s = sheet({
     title: 'Правки агента', save: 'Дальше',
-    body: `${offers.length ? `<section><h3>Ждут решения</h3><ul class="rows">${offers.map(offerRow).join('')}</ul></section>` : ''}<section><h3>Данные для агента</h3><p class="note">Записи, остатки и инструкция одним файлом. Он не зашифрован: давай его только агенту, которому доверяешь.</p>
-        ${check('Показать личное', 'priv', false, 'Гражданства, резидентства, декларации, где лежат документы.')}
+    body: `${offers.length ? `<section><h3>Ждут решения</h3><ul class="rows">${offers.map(offerRow).join('')}</ul></section>` : ''}<section><h3>Данные для агента</h3><p class="note">Все записи с базой знаний, остатки и инструкция одним файлом. Он не зашифрован: давай его только агенту, которому доверяешь.</p>
+        ${check('Показать личное', 'priv', false, 'Гражданства, резидентства, декларации, где лежат документы. Записи базы знаний входят всегда.')}
         <button type="button" class="btn ghost" data-give="copy">Скопировать</button><button type="button" class="btn ghost" data-give="file">Сохранить файл</button></section>
       <section><h3>Ответ агента</h3><p class="note">Агент предлагает правки файлом или текстом. Сначала ты увидишь их список, без твоего подтверждения ничего не изменится.</p>
       ${input('Файл правок', 'file', '', 'type="file" accept=".json,.txt,application/json,text/plain"')}
@@ -75,9 +74,9 @@ export const agentSheet = (app) => {
       try { if (o.undo) logSheet(app, o.undo, o.id); else reviewSheet(app, readChanges(JSON.stringify(o.file)), undefined, o.id); } catch (x) { app.settle(o.id, 'declined'); s.complain(new Error(`${x.message}. Предложение отклонено`)); }
       return;
     }
-    const text = JSON.stringify(forAgent(app.state, { today: app.today, priv: s.form.elements.priv.checked }));
-    if (b.dataset.give === 'file') { app.download(`priliv-agent-${app.today}.json`, 'application/json', text); return; }
-    navigator.clipboard.writeText(text).then(() => { b.textContent = 'Скопировано'; }, () => s.complain(new Error('Браузер не дал скопировать. Сохрани файл')));
+    const priv = s.form.elements.priv.checked;
+    if (b.dataset.give === 'file') { app.exportAll(priv); return; }
+    navigator.clipboard.writeText(app.exportText(priv)).then(() => { b.textContent = 'Скопировано'; }, () => s.complain(new Error('Браузер не дал скопировать. Сохрани файл')));
   });
 };
 

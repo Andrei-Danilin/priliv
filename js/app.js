@@ -7,15 +7,17 @@ import { restorePlan } from './changes.js';
 import { fetchRates, complete, ARS_SOURCES } from './rates.js';
 import { esc, field, day } from './format.js';
 import { home, plan, forecastView, remindersView, chartData, operations } from './views.js';
-import { incomesSheet, lawsSheet, filingSheet, moneySheet } from './incomes.js';
+import { incomesSheet, lawsSheet, lawForm, filingSheet, moneySheet } from './incomes.js';
 import { reminderForm, doneReminder } from './reminders.js';
-import { watchSheet } from './visibility.js';
+import { watchSheet, FORMS } from './visibility.js';
 import { drawChart } from './chart.js';
 import { sheet, over, shut, input, select, check, txForm, accountForm, ruleForm, confirmDue, dueSheet } from './forms.js';
 import { bankForm } from './banks.js';
-import { papersSheet } from './papers.js';
-import { servicesSheet, tariffsSheet, compareSheet } from './catalog.js';
+import { papersSheet, paperForm } from './papers.js';
+import { servicesSheet, tariffsSheet, compareSheet, serviceForm, tariffForm } from './catalog.js';
+import { knowledgeSheet } from './knowledge.js';
 import { agentSheet } from './review.js';
+import { forAgent } from './agent.js';
 import { modulesSheet, moduleSheet } from './modules.js';
 import { INBOX, settle, waiting } from './inbox.js';
 import { geminiForm } from './reader.js';
@@ -28,6 +30,9 @@ const local = { // мелкие настройки интерфейса; без 
   get: (k, d) => { try { return localStorage.getItem(`priliv.${k}`) ?? d; } catch { return d; } },
   set: (k, v) => { try { localStorage.setItem(`priliv.${k}`, v); } catch { /* недоступно */ } },
 };
+
+/** Форма записи по её виду. */
+const OPEN = { service: serviceForm, route: tariffForm, term: paperForm, doc: paperForm, status: FORMS.status, law: (a, l) => (l.kind === 'declaration' ? lawForm : FORMS[l.kind])(a, l) };
 
 const app = {
   state: D.emptyState(), vault: null, cfg: null, ai: null, inbox: D.emptyState(), demo: false, tab: 'home', today: D.localToday(),
@@ -43,6 +48,11 @@ const app = {
   saveAi: async (ai) => { app.ai = ai; await saveOwn('ai', ai); render(); },
   gemini: (done) => geminiForm(app, done),
   papers: (id) => over(() => papersSheet(app, id)),
+  /** Все данные и инструкция для внешнего агента. Не зашифровано, личное — только с priv. */
+  exportText: (priv = false) => JSON.stringify(forAgent(app.state, { today: app.today, priv, notes: true })),
+  exportAll: (priv) => app.download(`priliv-agent-${app.today}.json`, 'application/json', app.exportText(priv)),
+  agent: () => over(() => agentSheet(app)),
+  open: (item) => over(() => OPEN[item.type](app, item)),
   bank: (o) => bankForm(app, o),
   /** Переложить наличные: обычный перевод, счета уже выбраны. */
   move: (a) => txForm(app, { kind: 'transfer', preset: { accountId: a.id, toAccountId: D.cashTargets(app.state, a)[0].id, route: 'Свой счёт' } }),
@@ -228,7 +238,8 @@ const settings = () => {
         ${rated.map(rate).join('')}
         <p class="note">${r.date ? `Обновлены ${day(r.date)}. ` : ''}USDT и USDC считаются равными доллару${app.demo ? '' : ', пока не задан курс'}.</p>
         ${app.demo ? '' : '<button type="button" class="btn ghost" data-x="rates">Обновить курсы</button><p class="note" role="status" data-from="button" hidden></p>'}</section>
-      <section><h3>Справочники</h3><p class="note">Банки, биржи и кошельки, где открыты счета, цены переводов между ними и декларации.</p>
+      <section><h3>Справочники</h3><p class="note">Банки, биржи и кошельки, где открыты счета, цены переводов между ними и декларации. Всё вместе, с поиском и твоими записями, — в базе знаний.</p>
+        <button type="button" class="btn ghost" data-x="knowledge">База знаний</button>
         <button type="button" class="btn ghost" data-x="services">${labels().services}</button>
         <button type="button" class="btn ghost" data-x="tariffs">${labels().tariffs}</button>
         <button type="button" class="btn ghost" data-x="laws">${labels().laws}</button></section>
@@ -322,6 +333,7 @@ const settings = () => {
     if (!b) return;
     const x = b.dataset.x;
     if (x === 'github') over(() => githubForm(s.close));
+    if (x === 'knowledge') over(() => knowledgeSheet(app));
     if (x === 'services') over(() => servicesSheet(app));
     if (x === 'tariffs') over(() => tariffsSheet(app));
     if (x === 'laws') over(() => lawsSheet(app));
@@ -450,6 +462,7 @@ const ACTIONS = {
   add: () => txForm(app),
   compare: () => compareSheet(app),
   subscription: () => ruleForm(app, { preset: { category: D.SUBSCRIPTIONS } }),
+  knowledge: () => knowledgeSheet(app),
   watch: () => watchSheet(app),
   incomes: () => incomesSheet(app),
   filing: (d) => filingSheet(app, { id: d.id, year: +d.year, month: +d.month || undefined }),
