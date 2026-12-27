@@ -10,6 +10,11 @@ const chat = (body) => {
   if (asked === 1 && body.input.at(-1).type === 'user_input') return steps([{ type: 'function_call', id: '1', name: 'operations', arguments: { category: 'Еда' } }]);
   return steps([{ type: 'model_output', content: [{ type: 'text', text: ['228 400 песо', '23 500 песо', 'Мне это не видно'][asked - 1] }] }]);
 };
+const base = (body) => {
+  if (body.input.at(-1).type === 'user_input') return steps([{ type: 'function_call', id: '1', name: 'knowledge', arguments: { query: 'отчёт' } }]);
+  const open = JSON.stringify(body.input).includes('за квартал и');
+  return steps([{ type: 'model_output', content: [{ type: 'text', text: open ? 'Отчёт до 20-го. Запись «Отчётность ИП за квартал», источник https://example.com/report, могла устареть' : 'Такой записи нет или она закрыта' }] }]);
+};
 const good = (body) => {
   const text = JSON.stringify(body);
   if (text.includes('application/pdf')) return { name: 'Тарифы', date: '2026-03-01', terms: [term({ value: 1.5, min: 25, max: 180 }), term({ value: 4.5, unit: 'sum' }), term({ value: 2 })] };
@@ -24,7 +29,7 @@ const run = async (reply) => {
 const answer = (got) => new Response(JSON.stringify({ steps: [{ type: 'model_output', content: [{ type: 'text', text: JSON.stringify(got) }] }] }));
 
 test('верные ответы проходят, неверные считаются, лишнее в журнал не попадает', async () => {
-  const [ok, out] = await run((b) => (b.system_instruction ? chat(b) : answer(good(b)))); assert.equal(ok, 0, out);
+  const [ok, out] = await run((b) => (b.system_instruction ? (/по ИП|просит банк/.test(b.input[0].content?.[0].text) ? base : chat)(b) : answer(good(b)))); assert.equal(ok, 0, out);
   const [bad, log] = await run(() => answer({ found: true, quote: 'УТЕЧКА', feeFixed: 1, feeCurrency: 'УТЕЧКА', terms: [term({ value: 9, quote: 'УТЕЧКА' })], rows: [{ date: 'УТЕЧКА', amount: 1 }] }));
   assert.ok(bad >= Object.keys(CASES).length); assert.ok(!/УТЕЧКА|СЕКРЕТ/.test(log), log);
   const [, denied] = await run(() => new Response('{"error":{"message":"СЕКРЕТ"}}', { status: 403 })); assert.match(denied, /У ключа нет доступа/); assert.ok(!denied.includes('СЕКРЕТ'));
