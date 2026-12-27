@@ -1,8 +1,8 @@
-// Что из прочитанного документа или страницы подставить в форму записи плана, а что только показать рядом с введённым.
+// Что из прочитанного документа или страницы подставить в форму записи плана или операции, а что только показать рядом с введённым.
 // Чистые функции без DOM и сети.
-import { occurrences, addDays, addMonths, parseNum } from './domain.js';
+import { occurrences, addDays, addMonths, convert, parseNum } from './domain.js';
 import { isCurrency, isDate, webUrl } from './schema.js';
-import { dayYear, field, num, plural } from './format.js';
+import { dayYear, field, num, plural, tidy } from './format.js';
 
 const AHEAD = 13; // месяцев вперёд ищем ближайшую дату: хватает и на оплату раз в год
 const text = (v) => (typeof v === 'string' ? v.trim() : '');
@@ -54,4 +54,28 @@ export const split = (items, v, { touched, saved }) => {
   const free = { name: !v.name?.trim(), price: !v.amount?.trim() && !(touched.has('currency') && v.currency !== price?.currency), url: !v.url?.trim(), end: !v.end && !saved && !touched.has('end'), repeat: !saved && !['freq', 'every', 'unit'].some((k) => touched.has(k)), start: !saved && !touched.has('start') };
   const fresh = items.filter((i) => Object.entries(i.values).some(([k, x]) => !equal(k, v[k], x)));
   return { fill: fresh.filter((i) => free[i.key]), differ: fresh.filter((i) => !free[i.key] && i.key !== 'name') };
+};
+
+/**
+ * Прочитанный чек → то же { fill, differ, note } для формы операции. Сумма операции — всегда в валюте счёта (currency),
+ * поэтому сумма в другой валюте сама не ставится: по курсу её можно только взять кнопкой (offer), а верно то, что списал банк.
+ */
+export const receiptFill = (plan, v, { currency, rates, touched, saved }) => {
+  const items = []; const notes = [];
+  const add = (key, label, say, values, free, offer) => {
+    if (Object.entries(values).some(([k, x]) => !equal(k, v[k], x))) items.push({ key, label, text: say, values, free, ...(offer && { offer }) });
+  };
+  const name = text(plan?.name).slice(0, 60);
+  if (name && !v.note?.trim()) add('note', 'Заметка', name, { note: name }, true);
+  const { amount, currency: cur } = plan ?? {};
+  if (Number.isFinite(amount) && amount > 0) {
+    const say = `${num(amount)} ${isCurrency(cur) ? cur : ''}`.trim();
+    const here = currency && isCurrency(cur) && cur !== currency ? convert(amount, cur, currency, rates) : null;
+    if (!isCurrency(cur)) notes.push(`Сумма ${say}, но валюта не названа. Впиши сумму сам.`);
+    else if (cur === currency) add('price', 'Сумма', say, { amount: field(amount) }, !v.amount?.trim());
+    else if (here) add('price', 'Сумма', say, { amount: field(tidy(here)) }, false, `${num(tidy(here))} ${currency}`);
+    else notes.push(currency ? `Сумма ${say}, а счёт в ${currency}, и курса нет. Впиши, сколько прошло по счёту.` : `Сумма ${say}. Выбери счёт.`);
+  }
+  if (isDate(plan?.date)) add('date', 'Дата', dayYear(plan.date), { date: plan.date }, !saved && !touched.has('date'));
+  return { fill: items.filter((i) => i.free), differ: items.filter((i) => !i.free), note: notes.join(' ') };
 };

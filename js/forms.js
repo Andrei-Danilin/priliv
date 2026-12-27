@@ -2,6 +2,7 @@ import * as D from './domain.js';
 import { TYPES, carry, webUrl } from './schema.js';
 import { esc, field, tidy, num, pct, fine, about, money, day, dayYear, plural } from './format.js';
 import { assist } from './assist.js';
+import { receiptFill } from './fill.js';
 import { chosen } from './files.js';
 import { frequent, lastLike, lastWay, transferHints, remindDate, remindTexts } from './hints.js';
 
@@ -360,6 +361,14 @@ export const txForm = (app, { tx, kind = 'expense', preset, due, sample } = {}) 
     // Без повтора «в следующий раз» — через месяц
     date: remindDate(ofRule || { ...schedule(v.repeat || 'month1'), start: v.date }, app.today, true),
   }));
+  const helper = assist(app, {
+    item: tx, kind: () => (s.form.elements.kind.value === 'income' ? 'received' : 'paid'),
+    receipt: (plan, v, o) => receiptFill(plan, v, { ...o, currency: cur(v.accountId), rates }),
+    onFill: (key, form) => {
+      if (key === 'price') amountTouched = true;
+      if (key === 'note' && !tx && form.elements.kind.value === 'expense' && !chosen.category) setChip(form, 'category', lastLike(state, 'expense', form.elements.note.value)?.category);
+    },
+  });
   const calc = (v) => {
     const sent = D.parseNum(v.amount);
     const known = cur(v.accountId) && cur(v.toAccountId); // у удалённого счёта валюта неизвестна
@@ -372,6 +381,7 @@ export const txForm = (app, { tx, kind = 'expense', preset, due, sample } = {}) 
     focus: tx || t.amount ? null : '[name=amount]',
     body: `${seg('kind', kinds, t.kind)}
       ${amountBox('amount', field(t.amount), '', 'Сумма')}
+      ${helper.html}
       ${usual.length ? `<fieldset class="f" data-usual><legend>Как раньше</legend><div class="chips">${usual.map((x, i) => `<button type="button" data-like="${i}" data-kind="${x.kind}">${esc(x.note)}</button>`).join('')}</div></fieldset>` : ''}
       ${chips('Счёт', 'accountId', [...accOpts(state), ...withGone(state, tx?.accountId), ...(newCash ? [[NEW, `${newCash.name}, новый счёт`]] : [])], from)}
       <div data-t>${chips('На счёт', 'toAccountId', [...accOpts(state), ...withGone(state, tx?.toAccountId)], to)}
@@ -396,6 +406,7 @@ export const txForm = (app, { tx, kind = 'expense', preset, due, sample } = {}) 
       ${input('Заметка', 'note', t.note, 'maxlength="120" autocomplete="off" list="notes"')}<datalist id="notes">${notes.map((n) => `<option value="${esc(n)}"></option>`).join('')}</datalist>
       ${remind.html}`,
     onInput: (v, form, target) => {
+      helper.touch(target?.name);
       if (target?.name in chosen) chosen[target.name] = !!target.value;
       if (usual.length) {
         for (const b of form.querySelectorAll('[data-like]')) b.hidden = b.dataset.kind !== v.kind;
@@ -419,7 +430,9 @@ export const txForm = (app, { tx, kind = 'expense', preset, due, sample } = {}) 
         const sum = D.convert(due.amount, due.currency, cur(v.accountId) || due.currency, rates);
         v.amount = form.elements.amount.value = sum === null ? '' : field(tidy(sum));
       }
+      if (target?.name === 'accountId') { helper.reprice(form); v.amount = form.elements.amount.value; }
       if (via) exchange.update(v, form, target);
+      showIf(form, '[data-assist]', v.kind !== 'transfer');
       showIf(form, '[data-t]', v.kind === 'transfer'); showIf(form, '[data-i]', v.kind === 'income');
       showIf(form, '[data-e]', v.kind === 'expense');
       const legend = form.querySelector('[name=accountId]').closest('fieldset').querySelector('legend');
@@ -515,11 +528,17 @@ export const txForm = (app, { tx, kind = 'expense', preset, due, sample } = {}) 
         return remind.save(out, rule ? { ruleId: rule.id } : { txId: next.id });
       },
         rule ? 'Записано, повтор добавлен в план' : swap ? 'Записаны обмен и оплата' : 'Записано');
+      // У операции с повтором документ относится к самой записи плана: условия нужны и в следующий раз
+      const reviews = helper.reviews(rule ? { ruleId: rule.id } : { txId: next.id });
+      if (!reviews.length) return true;
+      app.reviewAll(reviews);
+      return false;
     },
     onDelete: tx && (() => app.commit((s) => D.removeTx(s, tx.id), 'Удалено')),
-    sure: linked ? 'Точно удалить? Обмен тоже удалится' : tx && D.remindersOf(state, { txId: tx.id }, app.today).length ? KEPT : undefined,
+    sure: linked ? 'Точно удалить? Обмен тоже удалится' : tx && D.papersOf(state, tx.id).length ? 'Точно удалить? Удалятся и её документы' : tx && D.remindersOf(state, { txId: tx.id }, app.today).length ? KEPT : undefined,
   });
   remind.start(s.form);
+  helper.bind(s.form);
   s.form.addEventListener('click', (e) => {
     const b = e.target.closest('[data-like],[data-got],[data-fee]');
     if (!b) return;
@@ -618,7 +637,7 @@ export const ruleForm = (app, { rule, kind = 'expense', preset } = {}) => {
   const cats = [...new Set([...D.categories(state), ...(r.category ? [r.category] : [])])];
   let curTouched = !!r.currency;
   let catTouched = !!r.category;
-  const helper = r.kind === 'transfer' ? null : assist(app, { rule, kind: r.kind, once: !sub, repeat: repeatFields });
+  const helper = r.kind === 'transfer' ? null : assist(app, { item: rule, kind: () => r.kind, once: !sub, repeat: repeatFields });
   const remind = remindBlock(app, rule ? { ruleId: rule.id } : null, (v) => {
     let rep = { freq: 'once' };
     try { rep = readRepeat(v); } catch { /* свой период ещё не введён */ }
@@ -704,7 +723,7 @@ export const ruleForm = (app, { rule, kind = 'expense', preset } = {}) => {
       if (twin) throw new Error(`На категорию «${next.category}» уже есть бюджет «${twin.name}». Измени его или выбери другую категорию`);
       app.commit((x) => remind.save(D.put(x, D.reschedule(rule, next, app.today)), { ruleId: next.id }), 'План обновлён');
       // Условия из прочитанного проверяет владелец, когда запись, к которой они относятся, уже есть
-      const reviews = helper?.reviews(next.id) ?? [];
+      const reviews = helper?.reviews({ ruleId: next.id }) ?? [];
       if (!reviews.length) return true;
       app.reviewAll(reviews);
       return false;

@@ -41,7 +41,7 @@ const ranges = (a, b) => (a.min ?? 0) <= (b.max ?? Infinity) && (b.min ?? 0) <= 
 const text = (k) => (a, b) => plain(a[k]) === plain(b[k]);
 const years = (l) => new Map((l.due ?? []).map((d) => [d.year, d.date]));
 
-const homed = (x) => !!(x.serviceId || x.accountId || x.ruleId);
+const homed = (x) => !!(x.serviceId || x.accountId || x.ruleId || x.txId);
 
 /** Для вида записи: near — речь об одном и том же, facts — поля, которые при этом должны совпадать. */
 const RULES = {
@@ -126,7 +126,7 @@ export const inspect = (state, rows, today) => {
   const real = (item) => refs(item).reduce((x, { field, id }) => (typeof x[field] === 'string' && alias.has(id) ? { ...x, [field]: alias.get(id) } : x), item);
   const serviceOf = (x) => { const acc = x.serviceId ? null : find(x.accountId); return x.serviceId ?? (acc && real(acc).serviceId); };
   // Условие сервиса относится и к его счетам, условия двух разных счетов — о разном
-  const place = (a, b) => (a.ruleId || b.ruleId ? a.ruleId === b.ruleId : a.accountId && b.accountId ? a.accountId === b.accountId : !!serviceOf(a) && serviceOf(a) === serviceOf(b));
+  const place = (a, b) => (a.txId || b.txId ? a.txId === b.txId : a.ruleId || b.ruleId ? a.ruleId === b.ruleId : a.accountId && b.accountId ? a.accountId === b.accountId : !!serviceOf(a) && serviceOf(a) === serviceOf(b));
   const touched = new Set(live.filter(({ r }) => r.before).map(({ r }) => r.id));
   const gone = new Set(rows.filter((r) => r.op === 'remove').map((r) => r.id));
   const closest = (r, i) => {
