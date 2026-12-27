@@ -6,7 +6,7 @@ import { TOPICS, entries, grouped, isNote, search, topics } from './notes.js';
 import { sheet, over, input, select, check, chips, area, uid } from './forms.js';
 
 const FORM = 'type kind name text topic country source checkedOn checkAgain to docId page quote share'.split(' ');
-const TARGETS = ['ruleId', 'accountId', 'serviceId'];
+const TARGETS = ['ruleId', 'txId', 'accountId', 'serviceId'];
 const CUT = 90;
 const OLD = { expired: (i) => `<em>было верно до ${dayYear(i.to)}</em>`, stale: () => '<em>пора проверить снова</em>' };
 
@@ -20,7 +20,7 @@ const row = (e, group) => {
   return `<button type="button" class="row ${e.old ? 'off' : ''}" data-id="${esc(e.item.id)}"><span class="main">${esc(e.title)}${small.map((t) => `<small>${esc(t)}</small>`).join('')}${state}</span><span class="amt soft">${esc(side)}</span></button>`;
 };
 /** Записи сворачиваются под названием подписки, дохода, расхода, счёта или темы. */
-const block = (g, open) => (g.plain ? row(g.list[0]) : `<details class="group" ${open ? 'open' : ''}><summary class="row" data-group="${esc(g.key)}"><span class="main">${esc(g.name)}${g.important ? `<em class="warn">важное: ${g.important}</em>` : ''}${g.check ? `<em>пора проверить: ${g.check}</em>` : ''}</span><span class="amt soft">${g.list.length}</span></summary>${g.list.map((e) => row(e, g)).join('')}</details>`);
+const block = (g, open) => (g.plain ? row(g.list[0]) : `<details class="group" ${open ? 'open' : ''}><summary class="row" data-group="${esc(g.key)}"><span class="main">${esc(g.name)}${g.small ? `<small>${esc(g.small)}</small>` : ''}${g.important ? `<em class="warn">важное: ${g.important}</em>` : ''}${g.check ? `<em>пора проверить: ${g.check}</em>` : ''}</span><span class="amt soft">${g.list.length}</span></summary>${g.list.map((e) => row(e, g)).join('')}</details>`);
 const sections = (list, isOpen) => list.map((s) => `<section><h3>${s.name}</h3><ul class="rows">${s.groups.map((g) => `<li>${block(g, isOpen(g))}</li>`).join('')}</ul></section>`).join('');
 
 const EMPTY = 'Запиши сюда то, что иначе приходится искать заново: как перевести деньги, какие документы просит банк, что и когда сдаёт ИП.';
@@ -76,6 +76,8 @@ const noteForm = (app, note, topic) => {
   const at = TARGETS.find((k) => n[k]);
   const start = at ? `${at}:${n[at]}` : '';
   const targets = [['', 'Не указан'], ...by('service', 'serviceId', 'Сервис'), ...by('account', 'accountId', 'Счёт'), ...['expense', 'income', 'transfer'].flatMap((k) => by('rule', 'ruleId', TYPES.rule.fields.kind.options[k], (x) => x.kind === k))];
+  const paid = at === 'txId' && D.get(state, n.txId);
+  if (paid) targets.push([start, `Операция: ${D.itemName(paid)}, ${dayYear(paid.date)}`]);
   if (!targets.some(([k]) => k === start)) targets.push([start, 'Удалённая запись']);
   const known = [...new Set([...TOPICS, ...topics(entries(state, app.today))])];
   const docs = D.list(state, 'doc').sort((a, b) => a.name.localeCompare(b.name)).map((d) => [d.id, d.name]);

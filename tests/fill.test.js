@@ -1,6 +1,6 @@
 import test from 'node:test'; import assert from 'node:assert/strict';
 import * as D from '../js/domain.js';
-import { planItems, split } from '../js/fill.js';
+import { planItems, receiptFill, split } from '../js/fill.js';
 import { termChanges } from '../js/tasks.js';
 import { verifyPages } from '../js/prepare.js';
 import { applyChanges, prepare, undoChanges, logs } from '../js/changes.js';
@@ -70,4 +70,35 @@ test('условия из интернета: вместо страницы до
   assert.deepEqual(verifyPages([{ url, text: 'It **renews\nautomatically**.' }], file).wrong.map((w) => w.index), [2]); assert.equal(verifyPages([{ url, text: '' }], file).wrong.length, 2);
   assert.ok(problems({ id: 't', type: 'term', kind: 'other', text: 'x', ruleId: 'r', docId: 'd', quote: 'q' }, { by: 'agent' }).some((p) => p.field === 'page'));
   assert.throws(() => termChanges({}, { place: { ruleId: 'r' }, today }), /не нашлось/); assert.equal(termChanges({}, { place: { ruleId: 'r' }, today, bare: true }).changes.length, 1);
+});
+
+const rates = { USD: 1, ARS: 1500, EUR: 0.9 };
+const receipt = { name: 'Магазин', amount: 12.5, currency: 'USD', date: '2026-12-20', quote: 'Total 12.50' };
+const open = { note: '', amount: '', date: today }; const calm = { rates, touched: new Set(), saved: false };
+test('чек: пустая форма заполняется, введённое остаётся', () => {
+  const r = receiptFill(receipt, open, { ...calm, currency: 'USD' });
+  assert.deepEqual(Object.assign({}, ...r.fill.map((i) => i.values)), { note: 'Магазин', amount: '12,5', date: '2026-12-20' }); assert.deepEqual([r.differ, r.note], [[], '']);
+  const mine = receiptFill(receipt, { note: 'Моё', amount: '10', date: '2026-12-19' }, { ...calm, currency: 'USD', touched: new Set(['date']) });
+  assert.deepEqual([keys(mine.fill), keys(mine.differ)], [[], ['price', 'date']]);
+  assert.deepEqual(keys(receiptFill(receipt, { ...open, amount: '5' }, { ...calm, currency: 'USD', saved: true }).fill), ['note']);
+  assert.deepEqual(receiptFill(undefined, open, { ...calm, currency: 'USD' }), { fill: [], differ: [], note: '' });
+});
+test('чек в другой валюте: сумма сама не ставится, по курсу только предлагается', () => {
+  const r = receiptFill(receipt, open, { ...calm, currency: 'ARS' });
+  assert.ok(!keys(r.fill).includes('price')); assert.equal(r.differ[0].text, '12,5 USD'); assert.equal(D.parseNum(r.differ[0].values.amount), 18750); assert.match(r.differ[0].offer, /18\s750 ARS/);
+  assert.match(receiptFill(receipt, open, { ...calm, currency: 'GEL' }).note, /12,5 USD, а счёт в GEL, и курса нет/);
+  assert.match(receiptFill({ ...receipt, currency: null }, open, { ...calm, currency: 'USD' }).note, /валюта не названа/);
+  for (const amount of [0, -5, null, '12']) assert.ok(!keys(receiptFill({ ...receipt, amount }, open, { ...calm, currency: 'USD' }).fill).includes('price'));
+  assert.ok(!keys(receiptFill({ ...receipt, date: '20.12' }, open, { ...calm, currency: 'USD' }).fill).includes('date'));
+});
+test('документ чека живёт с операцией: удаляется с ней, запись базы знаний остаётся без ссылки', () => {
+  const paid = { id: 't', type: 'tx', kind: 'expense', date: today, accountId: 'a', amount: 12.5, category: 'Дом', note: 'Магазин' };
+  const base = [{ id: 'a', type: 'account', name: 'А', currency: 'USD', opening: 0 }, paid].reduce((s, i) => D.put(s, i, 1), D.emptyState());
+  const got = { name: 'Чек', date: null, terms: [{ kind: 'deadline', value: 30, unit: 'days', text: 'Возврат', page: 1, quote: 'q' }], notes: [{ name: 'Гарантия', text: 'Год', page: 1, quote: 'w' }] };
+  const file = termChanges(got, { place: { txId: 't' }, today, by: 'Claude' });
+  const st = applyChanges(base, file, { today, uid }); assert.deepEqual(D.papersOf(st, 't').map((i) => i.type), ['doc', 'term']);
+  const doc = termChanges({ ...got, plan: { date: '2026-12-20' } }, { place: { txId: 't' }, today, by: 'Claude' }); assert.deepEqual([doc.changes[0].set.kind, doc.changes[0].set.date], ['other', '2026-12-20']); assert.doesNotMatch(doc.title, /Даты/);
+  const gone = D.removeTx(st, 't', 50); assert.deepEqual(['doc', 'term'].flatMap((t) => D.list(gone, t)), []);
+  const [n] = D.list(gone, 'note'); assert.equal(n.name, 'Гарантия'); assert.equal(n.txId, undefined); assert.deepEqual(problems(n), []);
+  assert.deepEqual(D.balances(st, today), D.balances(base, today));
 });

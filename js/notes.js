@@ -25,28 +25,29 @@ const LAWS = {
 };
 const SUBS = 'Подписки';
 const PLAN = { expense: 'Расходы', income: 'Доходы', transfer: MOVES };
-const ruleTopic = (rule) => (D.isSubscription(rule) ? SUBS : PLAN[rule.kind]);
+/** Тема записи о плане или операции, для остального — undefined. */
+const planTopic = (about) => (about?.type === 'rule' && D.isSubscription(about) ? SUBS : ['rule', 'tx'].includes(about?.type) ? PLAN[about.kind] : undefined);
 const FILED = 3; // последних подач в строке декларации
 const TERM_FEES = ['transfer', 'conversion', 'upkeep', 'withdrawal'];
 // Что показать о записи каждого раздела. Порядок здесь — порядок в списке
 const VIEWS = {
   route: (state, r) => ({ topic: MOVES, value: tariffText(r), small: [`${r.fromCurrency} → ${r.toCurrency}`, r.network] }),
-  term: (state, t, about) => ({ topic: about?.type === 'rule' ? ruleTopic(about) : TERM_FEES.includes(t.kind) ? FEES : BANK, title: label('term', 'kind', t.kind), value: termValue(t), small: [t.text, t.warn && `Важно: ${t.warn}`] }),
+  term: (state, t, about) => ({ topic: planTopic(about) ?? (TERM_FEES.includes(t.kind) ? FEES : BANK), title: label('term', 'kind', t.kind), value: termValue(t), small: [t.text, t.warn && `Важно: ${t.warn}`] }),
   law: (state, l) => LAWS[l.kind]?.(state, l),
   status: (state, s) => ({ topic: STATUS, title: label('status', 'kind', s.kind), value: '', small: [countryName(s.country), s.from && `с ${dayYear(s.from)}`, s.to && `по ${dayYear(s.to)}`] }),
   service: (state, s) => ({ topic: BANK, value: label('service', 'kind', s.kind), small: [s.country && countryName(s.country), s.docsUntil && `документы до ${dayYear(s.docsUntil)}`] }),
-  doc: (state, d, about) => ({ topic: about?.type === 'rule' ? ruleTopic(about) : BANK, value: d.kind === 'other' ? 'Документ' : label('doc', 'kind', d.kind), small: [d.kind === 'statement' ? `${dayYear(d.from)} – ${dayYear(d.to)}` : dayYear(d.date)] }),
+  doc: (state, d, about) => ({ topic: planTopic(about) ?? BANK, value: d.kind === 'other' ? 'Документ' : label('doc', 'kind', d.kind), small: [d.kind === 'statement' ? `${dayYear(d.from)} – ${dayYear(d.to)}` : dayYear(d.date)] }),
 };
-const LINKS = ['accountId', 'ruleId', 'serviceId', 'fromServiceId', 'toServiceId', 'routeId'];
-const linked = (state, i, fields) => fields.map((f) => D.get(state, i[f])?.name).filter(Boolean);
+const LINKS = ['accountId', 'ruleId', 'txId', 'serviceId', 'fromServiceId', 'toServiceId', 'routeId'];
+const linked = (state, i, fields) => fields.map((f) => D.get(state, i[f])).filter(Boolean).map(D.itemName);
 const uniq = (names) => [...new Set(names)];
 
-/** К чему относится запись: запись плана, счёт или банк (сервис). Своей ссылки нет — та, что у документа. */
+/** К чему относится запись: запись плана, операция, счёт или банк (сервис). Чек к операции из плана лежит вместе с этой записью плана. Своей ссылки нет — та, что у документа. */
 export const aboutOf = (state, item) => {
   if (item.type === 'service') return item;
   // Счёт назван так же, как его банк: одна группа, а не две с одинаковым заголовком
   const account = (a) => { const bank = D.get(state, a?.serviceId); return bank && bank.name === a.name ? bank : a; };
-  const of = (i) => D.get(state, i.ruleId) ?? account(D.get(state, i.accountId)) ?? D.get(state, i.serviceId);
+  const of = (i) => D.get(state, i.ruleId) ?? D.get(state, D.get(state, i.txId)?.ruleId) ?? D.get(state, i.txId) ?? account(D.get(state, i.accountId)) ?? D.get(state, i.serviceId);
   const doc = D.get(state, item.docId);
   return of(item) ?? (doc && of(doc)) ?? null;
 };
@@ -56,7 +57,7 @@ const BANKS = 'Банки и счета';
 const LOOSE = 'По темам';
 const NO_TOPIC = 'Без темы';
 const SECTIONS = [SUBS, ...Object.values(PLAN), BANKS, LOOSE];
-const groupOf = (about, topic) => (about ? { key: about.id, name: about.name, section: about.type === 'rule' ? ruleTopic(about) : BANKS }
+const groupOf = (about, topic) => (about ? { key: about.id, name: D.itemName(about), section: planTopic(about) ?? BANKS, ...(about.type === 'tx' && { small: dayYear(about.date) }) }
   : { key: `topic:${low(topic)}`, name: topic || NO_TOPIC, section: LOOSE });
 
 /** small — подписи целиком, links и facts — они же по частям: внутри группы её название не повторяется. */
@@ -64,14 +65,14 @@ const entry = (state, item, about, today, { topic = '', title = item.name, value
   const names = uniq(linked(state, item, LINKS));
   const facts = small.filter(Boolean);
   const lines = [uniq([...names, ...linked(state, item, ['docId'])]).join(', '), ...facts].filter(Boolean);
-  const more = [topic, about?.name, value, ...lines, item.text, item.source, item.quote, item.country && countryName(item.country)].filter(Boolean).join(' ');
-  return { item, own, topic, title, value, small: lines, facts, links: names.length || !about || about === item ? names : [about.name], group: groupOf(about, topic),
+  const more = [topic, about && D.itemName(about), value, ...lines, item.text, item.source, item.quote, item.country && countryName(item.country)].filter(Boolean).join(' ');
+  return { item, own, topic, title, value, small: lines, facts, links: names.length || !about || about === item ? names : [D.itemName(about)], group: groupOf(about, topic),
     old: isOld(item, today), state: own ? noteState(state, item, today) : '', name: low(title), text: low(`${title} ${more}`) };
 };
 /** Весь список: сначала свои записи, новые выше, потом сведения из других разделов. */
 export const entries = (state, today) => {
   const notes = [...D.list(state, 'note'), ...D.list(state, 'law').filter(isNote)].sort((a, b) => b.updatedAt - a.updatedAt)
-    .map((n) => { const about = aboutOf(state, n); return entry(state, n, about, today, { topic: n.topic || (about?.type === 'rule' ? ruleTopic(about) : ''), own: true, small: [n.country && countryName(n.country)] }); });
+    .map((n) => { const about = aboutOf(state, n); return entry(state, n, about, today, { topic: n.topic || planTopic(about), own: true, small: [n.country && countryName(n.country)] }); });
   const rest = Object.entries(VIEWS).flatMap(([type, view]) => D.list(state, type).filter((i) => !isNote(i))
     .flatMap((i) => { const about = aboutOf(state, i); const v = view(state, i, about); return v ? [entry(state, i, about, today, v)] : []; })
     .sort((a, b) => a.old - b.old || a.title.localeCompare(b.title, 'ru')));
@@ -84,7 +85,7 @@ export const topics = (list) => {
 };
 
 /**
- * Список по разделам и группам: [{ name, groups: [{ key, name, list, plain, important, check }] }]. Группа — то, к чему относятся записи, и называется так же, а без этого — тема.
+ * Список по разделам и группам: [{ name, groups: [{ key, name, small, list, plain, important, check }] }]. Группа — то, к чему относятся записи, и называется так же, а без этого — тема.
  * plain — заголовок не нужен: в группе один сам банк или одна запись по теме.
  * ranked: порядок списка важнее алфавита, так показываются результаты поиска.
  */

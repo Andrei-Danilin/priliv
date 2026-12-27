@@ -44,8 +44,19 @@ const PLAN = object({
   site: maybe('string', 'Адрес сайта сервиса, если назван'),
   quote: maybe('string', 'Дословная цитата с суммой, до 200 знаков'),
 });
-/** Документ о подписке, регулярном расходе или доходе: те же условия и поля для записи плана. */
-export const planTask = (kind) => ({
+// Одна уже прошедшая или назначенная операция. Условий в чеке почти не бывает, и выписывать каждую строку незачем
+const RECEIPT = object({
+  name: maybe('string', 'Магазин, сервис или за что платёж, до 60 знаков, без имён людей'),
+  amount: maybe('number', 'Итоговая сумма вместе с налогами, комиссиями и скидками'), currency: maybe('string', 'Код валюты этой суммы, например USD'),
+  date: maybe('string', 'Дата платежа или зачисления, ГГГГ-ММ-ДД. Не дата печати и не срок оплаты, если платёж уже прошёл'),
+  quote: maybe('string', 'Дословная цитата с итоговой суммой, до 200 знаков'),
+});
+const receiptTask = (income) => ({
+  prompt: `Это чек, счёт, квитанция или снимок экрана об одном ${income ? 'поступлении владельцу' : 'расходе владельца'}. В plan выпиши, ${income ? 'от кого или за что пришло' : 'за что заплачено'}, сколько и когда. Если знак валюты подходит нескольким странам, а страна не ясна, currency — null. Операций несколько, и непонятно, какая нужна, — amount и date null. Состав покупки не переписывай. В terms и notes бери только то, что пригодится после оплаты: гарантию, срок возврата, автопродление. Обычно оба списка пусты. ${TERMS.prompt.slice(TERMS.prompt.indexOf('\n') + 1)}`,
+  schema: object({ ...TERMS.schema.properties, plan: RECEIPT }),
+});
+/** Документ о подписке, регулярном расходе или доходе: те же условия и поля для записи плана. paid и received — разовая операция. */
+export const planTask = (kind) => (kind === 'paid' || kind === 'received' ? receiptTask(kind === 'received') : {
   prompt: `Это условия, договор, счёт или письмо о ${kind === 'income' ? 'доходе' : 'подписке или другом расходе'} владельца. В plan выпиши, сколько, как часто и когда ${kind === 'income' ? 'приходит' : 'списывается'}. Тарифов несколько, и непонятно, какой его, — сумма null. Цену, повтор и дату из plan отдельным условием не повторяй, если добавить к ним нечего. ${TERMS.prompt}`,
   schema: object({ ...TERMS.schema.properties, plan: PLAN }),
 });
@@ -143,15 +154,16 @@ const dates = ({ from, to, text, ...rest }) => {
 const fit = (x, max) => ({ ...x, text: cut(x.text, max), ...(typeof x.quote === 'string' && { quote: x.quote.slice(0, 300) }) });
 
 /**
- * Ответ о документе → файл правок: сам документ, условия и свободные записи со ссылкой на него. place — { serviceId }, { accountId } или { ruleId }.
+ * Ответ о документе → файл правок: сам документ, условия и свободные записи со ссылкой на него. place — { serviceId }, { accountId }, { ruleId } или { txId }.
  * web — название того, что проверяли в интернете: документа тогда нет, у каждого условия своя страница. bare — документ нужен и без условий.
  */
 export const termChanges = (got, { place, today, text: pasted, by, web, bare }) => {
   const [terms, notes] = [array(got?.terms), array(got?.notes)];
   if (!terms.length && !notes.length && !bare) throw fail('Условий в документе не нашлось');
-  const dated = isDate(got.date);
+  // У чека одна дата — самой операции
+  const date = isDate(got.date) ? got.date : place.txId && isDate(got.plan?.date) ? got.plan.date : null;
   const [title, doc] = web ? [`Условия «${web}» из интернета`, { kind: 'other', name: `Проверка в интернете: ${web}`.slice(0, 80), date: today }]
-    : [`${pasted ? 'Записи из текста' : 'Условия из документа'}${dated ? '' : '. Даты в нём нет, поставлена сегодняшняя'}`, { kind: pasted ? 'other' : 'terms', name: String(got.name || (pasted ? 'Заметки' : 'Условия')).slice(0, 80), date: dated ? got.date : today }];
+    : [`${pasted ? 'Записи из текста' : 'Условия из документа'}${date ? '' : '. Даты в нём нет, поставлена сегодняшняя'}`, { kind: pasted || place.txId ? 'other' : 'terms', name: String(got.name || (pasted ? 'Заметки' : 'Условия')).slice(0, 80), date: date ?? today }];
   return {
     format: FORMAT, v: 1, by, title,
     changes: [{ type: 'doc', id: 'doc', set: { ...doc, ...place } },
