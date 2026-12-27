@@ -116,8 +116,8 @@ export const webSheet = (app, o) => {
       if (v.site.trim() && !site) throw new Error('Сайт: нужен адрес, например example.com');
       const res = await waiting(form, `${ai.name} ищет и читает страницы`, () => searchAi(app.ai, webTask({ name, detail, site }, o.kind), site));
       if (!res) return false;
-      const { queries, pages } = res;
-      const { lost, ...got } = fromPages(res.got, pages);
+      const { queries, pages, refused } = res;
+      const { lost, ...got } = fromPages(res.got, pages, refused);
       return o.take({ got, by: ai.name, web: { name, queries, pages, lost } }) ?? true;
     },
   });

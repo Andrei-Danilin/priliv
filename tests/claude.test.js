@@ -66,6 +66,9 @@ test('поиск в интернете: уходит только написан
   const got = fromPages(res.got, res.pages); assert.equal(got.lost, 1); assert.deepEqual(got.terms.map((t) => t.url), ['https://music.example/terms']); assert.equal(got.plan.amount, 5);
   assert.equal(fromPages({ ...answer, plan: { ...answer.plan, quote: 'costs $4' } }, res.pages).plan, null); // цены на странице нет — в форму она не попадёт
   for (const bad of [{ found: false, terms }, { found: true, terms: [terms[1]] }, null]) assert.throws(() => fromPages(bad, res.pages), /не нашлось/);
+  // сайт не пустил: причина видна, а не «условий нет»
+  const [shut] = await mock([stream([{ type: 'web_fetch_tool_result', tool_use_id: 'f', content: { type: 'web_fetch_tool_result_error', error_code: 'url_not_allowed' } }, text('{"found":false}')])], () => searchAi(ai, webTask({ name: 'Банк' }), ''));
+  assert.deepEqual([shut.pages, shut.refused], [[], ['url_not_allowed']]); assert.throws(() => fromPages(shut.got, shut.pages, shut.refused), /не пускает агента/); assert.deepEqual(res.refused, []);
   const [, [free]] = await mock([stream([text('{}')])], () => searchAi(ai, webTask({ name: 'Банк' }), '')); assert.ok(free.body.tools.every((t) => !('allowed_domains' in t)));
   assert.ok(canSearch(ai)); assert.ok(!canSearch({ use: 'gemini', gemini: { key: 'g' } }));
   await assert.rejects(mock([error(400, 'invalid_request_error', 'Web search is not enabled for this organization.')], () => searchAi(ai, webTask({ name: 'Банк' }), '')), /выключен поиск/);

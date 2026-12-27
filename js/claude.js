@@ -118,11 +118,13 @@ export const claude = {
       : [{ type: mime === 'application/pdf' ? 'document' : 'image', source: { type: 'base64', media_type: mime, data: toB64(bytes) } }, { type: 'text', text: prompt }];
     return (await solve(own, content, schema, url && [pageTool(url)], 'Документ слишком длинный, ответ оборвался. Раздели файл на части')).text;
   },
-  /** Поиск в интернете: ответ, запросы, которые ушли в поиск, и открытые страницы { url, text }. У PDF текста нет. */
+  /** Поиск в интернете: ответ, запросы, которые ушли в поиск, и открытые страницы { url, text } и refused — коды отказов по тем, что не открылись. У PDF текста нет. */
   search: async (own, { prompt, schema }, site) => {
     const { text, blocks } = await solve(own, prompt, schema, webTools(site), 'Условий слишком много, ответ оборвался. Уточни тариф');
+    const opened = blocks.filter((b) => b.type === 'web_fetch_tool_result').map((b) => b.content);
     return { text, queries: blocks.filter((b) => b.type === 'server_tool_use' && b.name === 'web_search').map((b) => b.input?.query).filter(Boolean),
-      pages: blocks.filter((b) => b.type === 'web_fetch_tool_result' && b.content?.type === 'web_fetch_result').map(({ content: { url, content } }) => ({ url, text: content?.source?.type === 'text' ? content.source.data : '' })) };
+      pages: opened.filter((c) => c?.type === 'web_fetch_result').map(({ url, content }) => ({ url, text: content?.source?.type === 'text' ? content.source.data : '' })),
+      refused: opened.flatMap((c) => c?.error_code ?? []) };
   },
   question: (text) => ({ role: 'user', content: text }),
   isQuestion: (step) => step.role === 'user' && typeof step.content === 'string',

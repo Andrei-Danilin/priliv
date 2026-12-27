@@ -26,7 +26,7 @@ export const askAi = async (ai, task, source) => {
 };
 /** Умеет ли выбранный сервис искать условия. Gemini — нет: правила Google не разрешают сохранять найденное его поиском. */
 export const canSearch = (ai) => !!serviceOf(ai).search;
-/** Поиск в интернете. site — искать только на нём. Возвращает { got, queries, pages }. */
+/** Поиск в интернете. site — искать только на нём. Возвращает { got, queries, pages, refused }. */
 export const searchAi = async (ai, task, site) => {
   const service = serviceOf(ai);
   const { text, ...rest } = await service.search(ai[ai.use], task, site);

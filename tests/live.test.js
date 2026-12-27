@@ -33,7 +33,7 @@ const answer = (got) => new Response(JSON.stringify({ steps: [{ type: 'model_out
 test('верные ответы проходят, неверные считаются, лишнее в журнал не попадает', async () => {
   const [ok, out] = await run((b) => (b.system_instruction ? (/по ИП|просит банк/.test(b.input[0].content?.[0].text) ? base : chat)(b) : answer(good(b)))); assert.equal(ok, 0, out);
   const [bad, log] = await run(() => answer({ found: true, quote: 'УТЕЧКА', feeFixed: 1, feeCurrency: 'УТЕЧКА', terms: [term({ value: 9, quote: 'УТЕЧКА' })], rows: [{ date: 'УТЕЧКА', amount: 1 }] }));
-  assert.ok(bad >= Object.keys(CASES).length - 1); // искать в интернете Gemini не умеет, эта проверка для него пустая
+  assert.ok(bad >= Object.keys(CASES).length - 2); // искать в интернете Gemini не умеет, две проверки для него пустые
   assert.ok(!/УТЕЧКА|СЕКРЕТ/.test(log), log);
   const [, denied] = await run(() => new Response('{"error":{"message":"СЕКРЕТ"}}', { status: 403 })); assert.match(denied, /У ключа нет доступа/); assert.ok(!denied.includes('СЕКРЕТ'));
 });
