@@ -189,12 +189,12 @@ const CASES = {
     // сведения других разделов открываются в своих формах
     for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
       const d = await mk(o); await d.goto(U); await d.click('[data-g=demo]'); await d.click('.book'); await narrow(d, `50-knowledge-${k}`);
-      for (const [id, title] of [['r1', 'Тариф перевода'], ['s1', 'Сервис'], ['c1', 'Условие'], ['d1', 'Документ'], ['p1', 'Гражданство или резидентство'], ['l1', 'Декларация'], ['l2', 'Правило обмена'], ['l3', 'Лимит'], ['k1', 'Запись']]) {
+      for (const [id, title] of [['r1', 'Тариф перевода'], ['s1', 'Сервис'], ['c1', 'Условие'], ['d1', 'Документ'], ['p1', 'Резидентство'], ['l1', 'Декларация'], ['l2', 'Правило обмена'], ['l3', 'Лимит'], ['k1', 'Запись']]) {
         await d.click(`#sheet [data-id=${id}]`); await d.locator('#sheet h2').getByText(title, { exact: true }).waitFor(); if (id === 'k1') { await narrow(d, `51-note-${k}`); await d.click('#sheet summary'); await d.locator('#sheet [data-del]').scrollIntoViewIfNeeded(); await narrow(d, `51-note-end-${k}`); } await d.click('#sheet [data-close]'); await d.locator('#sheet h2').getByText('База знаний', { exact: true }).waitFor();
       }
       await d.locator('#sheet [name=topic] + span', { hasText: 'Налоги' }).click(); assert.doesNotMatch(await d.locator('#sheet [data-found]').innerText(), /SWIFT/); await shot(d, `52-knowledge-topic-${k}`);
       // поиск и тема целы после формы другого раздела
-      await d.fill('#sheet [name=q]', 'деклар'); const before = await d.locator('#sheet [data-found]').innerText(); await d.locator('#sheet [data-id]').last().click(); await d.locator('#sheet [name=q]').waitFor({ state: 'detached' }); await d.keyboard.press('Escape'); await d.locator('#sheet [name=q]').waitFor();
+      await d.fill('#sheet [name=q]', 'деклар'); const before = await d.locator('#sheet [data-found]').innerText(); await d.locator('#sheet [data-id]').last().click(); await d.locator('#sheet [name=q]').waitFor({ state: 'detached' }); await d.click('#sheet [data-close]'); await d.locator('#sheet [name=q]').waitFor();
       assert.equal(await d.inputValue('#sheet [name=q]'), 'деклар'); assert.equal(await d.locator('#sheet [name=topic]:checked').inputValue(), 'Налоги'); assert.equal(await d.locator('#sheet [data-found]').innerText(), before);
     }
   },
@@ -242,6 +242,20 @@ const CASES = {
     // другой способ: описание прежнего больше не подходит
     await p.click('main [data-act=tx]'); await pick(p, 'route', 'Мой способ'); await save(p); s = await savedItems(p); assert.equal(s.t1.routeId, undefined); assert.equal(s.t1.fee, 2);
   },
+  'нажатие мимо окна и Escape не стирают введённое': async () => {
+    const p = await fresh({ viewport: { width: 1280, height: 800 }, isMobile: false, hasTouch: false }); await acc(p, 'Один', '1000');
+    const miss = async () => { await p.mouse.click(20, 20); await p.keyboard.press('Escape'); await p.keyboard.press('Escape'); await p.waitForTimeout(100); };
+    const kept = async (name, value) => { await p.fill(`#sheet [name=${name}]`, value); await miss(); assert.equal(await p.evaluate(() => document.activeElement.name), name); assert.equal(await p.inputValue(`#sheet [name=${name}]`), value); assert.ok(await S(p).isVisible()); };
+    await p.locator('main [data-act=account]', { hasText: 'Один' }).click(); await kept('name', 'Другой'); await shot(p, '60-desktop-form'); await shutAll(p);
+    await p.click('[data-act=add]'); await p.locator('#sheet .seg label', { hasText: 'Доход' }).click(); await kept('amount', '250'); await pick(p, 'accountId', 'Один'); await save(p);
+    assert.match(await p.locator('main [data-act=account]', { hasText: 'Один' }).innerText(), /1\s250/);
+    // форма поверх списка: остаются и она, и настройки под ней. Список без ввода закрывается на шаг назад
+    await p.click('.gear'); await p.fill('#sheet [name=categories]', 'Своя'); await p.click('#sheet [data-x=services]'); await p.click('#sheet [data-new]'); await kept('name', 'Черновик'); await p.click('#sheet [data-close]');
+    await p.locator('#sheet [data-new]').waitFor(); await p.mouse.click(20, 20); await p.locator('#sheet [name=categories]').waitFor(); await miss(); assert.equal(await p.inputValue('#sheet [name=categories]'), 'Своя'); await shutAll(p);
+    // окно без ввода закрывается как раньше
+    for (const close of [() => p.mouse.click(20, 20), () => p.keyboard.press('Escape')]) { await p.click('.book'); await p.locator('#sheet [name=q]').waitFor(); await close(); await S(p).waitFor({ state: 'hidden' }); }
+    await p.context().close();
+  },
   'сервисы, доступ, тарифы, комиссия и сравнение способов': async () => {
     const p = await fresh(); await acc(p, 'Один', '1000'); await acc(p, 'Два', '1000');
     const list = async (x) => { await p.click('.gear'); await p.click(`#sheet [data-x=${x}]`); };
@@ -253,7 +267,7 @@ const CASES = {
     await p.click('.gear'); await p.fill('#sheet [name=categories]', 'Еда\nСвоя'); await p.click('#sheet [data-x=tariffs]'); await p.click('#sheet [data-new]'); await p.fill('#sheet [name=name]', 'Черновик');
     await p.click('#sheet [data-close]'); assert.equal(await p.locator('#sheet h2').innerText(), 'Тарифы переводов'); assert.equal(await p.locator('#sheet [data-id]').count(), 0);
     await p.click('#sheet [data-close]'); assert.equal(await p.locator('#sheet h2').innerText(), 'Настройки'); assert.equal(await p.inputValue('#sheet [name=categories]'), 'Еда\nСвоя'); assert.equal(await p.locator('#sheet [data-x=services]').innerText(), 'Сервисы: 1');
-    await p.keyboard.press('Escape'); await S(p).waitFor({ state: 'hidden' });
+    await shutAll(p);
     await list('tariffs'); await p.click('#sheet [data-new]'); await p.fill('#sheet [name=name]', 'SWIFT'); await p.selectOption('#sheet [name=toCurrency]', 'USD'); await p.selectOption('#sheet [name=fromServiceId]', { label: 'Сервис <b>' });
     await p.fill('#sheet [name=feePct]', 'x'); await p.click('#sheet [type=submit]'); assert.match(await p.locator('#sheet .err').innerText(), /Комиссия: введи число/);
     await p.fill('#sheet [name=feePct]', '1'); await p.fill('#sheet [name=feeFixed]', '5'); await p.fill('#sheet [name=markupPct]', '0'); await submit(); assert.match(await S(p).innerText(), /не подтверждено/); await shutAll(p);
@@ -394,9 +408,14 @@ const CASES = {
   'обмен данными, анкета сервиса, лимиты и риски': async () => {
     const p = await fresh(); await acc(p, 'Один', '1000'); await acc(p, 'Два', '10');
     const body = () => S(p).innerText(); const watch = async () => { await p.click('main [data-act=watch]'); }; const submit = () => p.click('#sheet [type=submit]');
-    await watch(); assert.match(await body(), /Добавь налоговые резидентства/); assert.match(await body(), /Страна не указана, обмен неизвестен: Один, Два/);
-    await p.click('#sheet [data-list=status]'); await p.click('#sheet [data-new]'); await p.selectOption('#sheet [name=country]', 'BR'); await submit(); assert.match(await p.locator('#sheet .err').innerText(), /Действует с/);
-    await p.fill('#sheet [name=from]', '2024-01-01'); await submit(); await p.locator('#sheet [data-id]', { hasText: 'Бразилия' }).waitFor(); await shutAll(p);
+    await watch(); assert.match(await body(), /Добавь налоговое резидентство/); assert.match(await body(), /Страна не указана, обмен неизвестен: Один, Два/);
+    await p.click('#sheet [data-status]'); await p.locator('#sheet h2').getByText('Обо мне', { exact: true }).waitFor(); await shutAll(p);
+    // вносятся в настройках, у гражданства и резидентства свои кнопки
+    await p.click('.gear'); const me = p.locator('#sheet [data-x=status]'); assert.equal(await me.innerText(), 'Гражданство и резидентство: 0'); await me.click();
+    await p.click('#sheet [data-new=citizenship]'); await p.locator('#sheet h2').getByText('Гражданство', { exact: true }).waitFor(); await p.selectOption('#sheet [name=country]', 'CL'); await submit(); await p.locator('#sheet section', { hasText: 'Добавить гражданство' }).locator('[data-id]', { hasText: 'Чили' }).waitFor();
+    await p.click('#sheet [data-new=residency]'); await p.selectOption('#sheet [name=country]', 'BR'); await submit(); assert.match(await p.locator('#sheet .err').innerText(), /Действует с/);
+    await p.fill('#sheet [name=from]', '2024-01-01'); await submit(); await p.locator('#sheet section', { hasText: 'Добавить резидентство' }).locator('[data-id]', { hasText: 'Бразилия' }).waitFor();
+    await p.click('#sheet [data-close]'); await me.waitFor(); assert.equal(await me.innerText(), 'Гражданство и резидентство: 2'); await shutAll(p);
     // сервис: резидентства в анкете ещё нет
     await p.click('.gear'); await p.click('#sheet [data-x=services]'); await p.click('#sheet [data-new]'); await p.fill('#sheet [name=name]', 'Сервис <b>'); await p.selectOption('#sheet [name=country]', 'FR'); await p.fill('#sheet [name=docsUntil]', '2026-12-01'); await submit(); await p.locator('#sheet [data-id]').waitFor(); await shutAll(p);
     await p.locator('main [data-act=account]', { hasText: 'Один' }).click(); await p.selectOption('#sheet [name=serviceId]', { label: 'Сервис <b>' }); await save(p);
@@ -851,8 +870,9 @@ for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
   await d.click('nav [data-go=forecast]'); await shot(d, `11-forecast-${k}`, true);
   if (k === 'light') { await d.locator('.table details').nth(1).click(); await d.locator('.chips.scroll button', { hasText: 'Аргентине' }).click(); await d.locator('#chart svg').hover({ position: { x: 200, y: 80 } }); await shot(d, '12-forecast-acc', true); }
   await d.click('nav [data-go=home]'); await d.locator('main [data-act=account]', { hasText: 'Аргентине' }).click(); await shot(d, `18-account-${k}`); await d.click('#sheet [data-papers]'); await shot(d, `19-papers-${k}`); await d.setViewportSize({ width: 320, height: 700 }); assert.ok(await d.evaluate(() => { const b = document.querySelector('#sheet .body'); return b.scrollWidth <= b.clientWidth; }), 'условия@320'); await d.setViewportSize({ width: 390, height: 844 }); await shutAll(d);
-  await d.click('main [data-act=watch]'); await narrow(d, `45-watch-${k}`); await d.locator('#sheet [data-list=status]').scrollIntoViewIfNeeded(); await narrow(d, `46-watch-end-${k}`); await d.click('#sheet [data-see]'); await narrow(d, `47-exchange-${k}`); await shutAll(d);
+  await d.click('main [data-act=watch]'); await narrow(d, `45-watch-${k}`); await d.locator('#sheet [data-status]').scrollIntoViewIfNeeded(); await narrow(d, `46-watch-end-${k}`); await d.click('#sheet [data-see]'); await narrow(d, `47-exchange-${k}`); await shutAll(d);
   await d.click('main [data-act=watch]'); await d.click('#sheet [data-list=limit]'); await narrow(d, `48-limits-${k}`); await d.click('#sheet [data-id]'); await narrow(d, `49-limit-${k}`); await shutAll(d);
+  await d.click('.gear'); await shot(d, `57-settings-${k}`); await d.click('#sheet [data-x=status]'); await narrow(d, `58-status-${k}`); await d.click('#sheet [data-id]'); await narrow(d, `59-status-form-${k}`); await shutAll(d);
   await d.click('.bell'); await shot(d, `53-reminders-${k}`, true); await d.click('main .btn[data-act=remind]'); await narrow(d, `54-reminder-${k}`); await shutAll(d);
   await d.click('main [data-act=filing]'); await narrow(d, `55-tax-${k}`); await shutAll(d); await d.click('main [data-act=calendar]'); await d.locator('#sheet [data-run]').waitFor(); await narrow(d, `56-calendar-${k}`); await shutAll(d);
   await d.click('nav [data-go=plan]'); await shot(d, `13-plan-${k}`, true);
