@@ -7,7 +7,7 @@ const START = 300000; // мс до начала ответа: сюда вход�
 const SILENCE = 90000; // мс тишины посреди ответа; пока модель думает, сервер присылает ping
 const CUT = ['max_tokens', 'model_context_window_exceeded']; // ответ оборван на полуслове
 const PAUSES = 3; // сколько раз продолжить чтение страниц, если сервер прервался
-const [SEARCHES, PAGES, PAGE] = [3, 5, 15000]; // пределы одной проверки: запросов в поиск, попыток открыть страницу (неудачные тоже считаются) и токенов с каждой. От них зависит цена
+const [SEARCHES, PAGES, PAGE] = [3, 5, 10000]; // пределы одной проверки: запросов в поиск, попыток открыть страницу (неудачные тоже считаются) и токенов с каждой. От них зависит цена
 const fail = (message) => new Error(message);
 
 const explain = (status, body) => {
@@ -97,11 +97,11 @@ const pageTool = (url) => ({ type: 'web_fetch_20260318', name: 'web_fetch', max_
 const webTools = (site) => ['web_search', 'web_fetch'].map((name) => ({
   type: `${name}_20260318`, name, allowed_callers: ['direct'], ...(name === 'web_search' ? { max_uses: SEARCHES } : { max_uses: PAGES, max_content_tokens: PAGE }), ...(site && { allowed_domains: [site] }),
 }));
-/** Один запрос с ответом по схеме. Возвращает текст ответа и все блоки, в том числе страницы, которые открыл сервер. */
+/** Один запрос с ответом по схеме. После каждой страницы сервер отправляет модели всё накопленное заново, кэш делает это дешевле. Возвращает текст ответа и все блоки, в том числе страницы, которые открыл сервер. */
 const solve = async (own, content, schema, tools, long) => {
   const messages = [{ role: 'user', content }]; const all = [];
   for (let i = 0; i < PAUSES; i++) {
-    const { blocks, stop, cut } = await send(own, { messages, ...(tools && { tools }), output_config: { format: { type: 'json_schema', schema: strict(schema) } } });
+    const { blocks, stop, cut } = await send(own, { messages, ...(tools && { tools, cache_control: { type: 'ephemeral' } }), output_config: { format: { type: 'json_schema', schema: strict(schema) } } });
     if (cut) throw fail(long);
     all.push(...blocks);
     if (stop !== 'pause_turn') return { text: stop === 'end_turn' ? textOf(blocks).at(-1) : '', blocks: all };
