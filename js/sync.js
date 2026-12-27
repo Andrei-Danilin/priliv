@@ -1,5 +1,5 @@
 // Синхронизация: один зашифрованный файл в приватном репозитории через GitHub API.
-import { merge, sameState } from './domain.js';
+import { merge, sameState, fileGone } from './domain.js';
 import { open, seal, toB64, fromB64 } from './crypto.js';
 
 const API = 'https://api.github.com';
@@ -91,10 +91,11 @@ export const syncFiles = async (cfg, state, local) => {
   if (!files.length) return new Set();
   let there = await stored(cfg);
   for (const f of files) {
-    for (let i = 0; there.has(f.id) === !!f.deleted; i++) {
+    const gone = fileGone(state, f);
+    for (let i = 0; there.has(f.id) === gone; i++) {
       if (i === 4) throw fail('Не удалось записать файл: репозиторий всё время меняется. Повтори позже', 'CONFLICT');
-      if (i) { there = await stored(cfg); if (there.has(f.id) !== !!f.deleted) break; }
-      if (f.deleted) {
+      if (i) { there = await stored(cfg); if (there.has(f.id) !== gone) break; }
+      if (gone) {
         const res = await call(cfg, `/contents/${pathOf(f.id)}`, { method: 'DELETE', body: JSON.stringify({ message: 'sync', sha: there.get(f.id) }) });
         if (res.ok || res.status === 404) there.delete(f.id);
         else if (res.status !== 409 && res.status !== 422) throw fail(`GitHub ответил ${res.status}`, 'HTTP');

@@ -91,10 +91,10 @@ export const agentSheet = (app) => {
   });
 };
 
-/** Документ последних принятых правок: новый или прежний, на который они ссылаются. */
-const sourceDoc = (state) => {
-  const made = logs(state)[0].changes.map((c) => c.after).filter(Boolean);
-  return made.find((x) => x.type === 'doc')?.id ?? made.map((x) => x.docId).find((id) => D.get(state, id));
+/** Документ принятых правок (новый журнал в next): новый или прежний, на который они ссылаются. */
+const sourceDoc = (state, next) => {
+  const made = logs(next).find((l) => !state.items[l.id]).changes.map((c) => c.after && next.items[c.id]).filter(Boolean);
+  return made.find((x) => x.type === 'doc')?.id ?? made.map((x) => x.docId).find((id) => D.get(next, id));
 };
 const DECLINE = '<button type="button" class="btn ghost" data-decline>Отклонить предложение</button>';
 const onDecline = (app, form, offerId) => { form.querySelector('[data-decline]').onclick = () => { app.settle(offerId, 'declined'); app.toast('Предложение отклонено'); agentSheet(app); }; };
@@ -148,14 +148,16 @@ export const reviewSheet = (app, source, done = () => agentSheet(app), offerId, 
       const n = next.changes.length;
       const { source } = again;
       const files = n && source && source.bytes.length <= FILE_LIMIT ? await app.keep([source]) : [];
-      if (!form.isConnected) return false;
+      if (!form.isConnected) { app.unkeep(files); return false; }
       if (n) {
         let docId;
-        app.commit((s) => {
-          const x = applyChanges(s, next, { today: app.today, uid, from: offerId });
-          docId = files.length ? sourceDoc(x) : undefined;
-          return docId ? D.addFiles(x, docId, files) : x;
-        }, `${plural(n, 'Принята', 'Приняты', 'Принято')} ${count(n)}`);
+        try {
+          app.commit((s) => {
+            const x = applyChanges(s, next, { today: app.today, uid, from: offerId });
+            docId = files.length ? sourceDoc(s, x) : undefined;
+            return docId ? D.addFiles(x, docId, files) : x;
+          }, `${plural(n, 'Принята', 'Приняты', 'Принято')} ${count(n)}`);
+        } finally { if (!docId) app.unkeep(files); }
         if (source && !docId) app.toast(files.length ? 'Исходник не сохранён: документ не принят' : 'Исходник не сохранён: файл больше 10 МБ', 5000);
       } else app.toast('Прежние записи оставлены без изменений');
       if (offerId) app.settle(offerId, n ? 'accepted' : 'declined');

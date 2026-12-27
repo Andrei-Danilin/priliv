@@ -50,6 +50,8 @@ export const remove = (state, id, now = Date.now()) => {
 };
 /** Исходники документа: описания, само содержимое лежит отдельно. */
 export const filesOf = (state, docId) => list(state, 'file').filter((f) => f.docId === docId);
+/** Файл пора убрать: удалён сам или его документ (другое устройство могло приложить файл, не зная об удалении). */
+export const fileGone = (state, f) => !!f && !!(f.deleted || state.items[f.docId]?.deleted);
 /** Прикладывает файлы к документу. Тот же файл второй раз не добавляется. */
 export const addFiles = (state, docId, files, now = Date.now()) => files.reduce((s, f) => (filesOf(s, docId).some((x) => x.hash === f.hash) ? s : put(s, { ...f, docId }, now)), state);
 

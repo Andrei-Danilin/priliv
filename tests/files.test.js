@@ -62,6 +62,7 @@ test('GitHub: отправка, чтение на другом устройст�
   await syncFiles(cfg, s, async () => env); assert.equal(g.log.length, 2); // второй раз не отправляется
   assert.deepEqual(await unpack(record, await open(vault, await pullFile(cfg, 'f1'))), bytes); assert.equal(await pullFile(cfg, 'нет'), null); assert.equal(await pullFile(cfg, '../data'), null);
   g.files.set('чужой.enc.json', { sha: 'z', content: '' }); s = D.remove(s, 'd');
+  s = D.put(s, { ...record, docId: 'd' }); // другое устройство приложило файл, не зная, что документ удалён
   await syncFiles(cfg, s, async () => env); assert.deepEqual([...g.files.keys()], ['чужой.enc.json']); // файл без записи не трогаем
   assert.deepEqual([...await syncFiles(cfg, D.emptyState(), async () => env)], []);
 });

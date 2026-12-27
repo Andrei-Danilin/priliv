@@ -201,7 +201,7 @@ const CASES = {
       }
       await d.locator('#sheet [name=topic] + span', { hasText: 'Налоги' }).click(); assert.doesNotMatch(await d.locator('#sheet [data-found]').innerText(), /SWIFT/); await shot(d, `52-knowledge-topic-${k}`);
       // поиск и тема целы после формы другого раздела
-      await d.fill('#sheet [name=q]', 'деклар'); const before = await d.locator('#sheet [data-found]').innerText(); await d.locator('#sheet [data-id]').last().click(); await d.locator('#sheet [name=q]').waitFor({ state: 'detached' }); await d.keyboard.press('Escape'); await d.locator('#sheet [name=q]').waitFor();
+      await d.fill('#sheet [name=q]', 'деклар'); const before = await d.locator('#sheet [data-found]').innerText(); await d.locator('#sheet [data-id]').last().click(); await d.locator('#sheet [name=q]').waitFor({ state: 'detached' }); await d.click('#sheet [data-close]'); await d.locator('#sheet [name=q]').waitFor();
       assert.equal(await d.inputValue('#sheet [name=q]'), 'деклар'); assert.equal(await d.locator('#sheet [name=topic]:checked').inputValue(), 'Налоги'); assert.equal(await d.locator('#sheet [data-found]').innerText(), before);
     }
   },
@@ -249,6 +249,20 @@ const CASES = {
     // другой способ: описание прежнего больше не подходит
     await p.click('main [data-act=tx]'); await pick(p, 'route', 'Мой способ'); await save(p); s = await savedItems(p); assert.equal(s.t1.routeId, undefined); assert.equal(s.t1.fee, 2);
   },
+  'нажатие мимо окна и Escape не стирают введённое': async () => {
+    const p = await fresh({ viewport: { width: 1280, height: 800 }, isMobile: false, hasTouch: false }); await acc(p, 'Один', '1000');
+    const miss = async () => { await p.mouse.click(20, 20); await p.keyboard.press('Escape'); await p.keyboard.press('Escape'); await p.waitForTimeout(100); };
+    const kept = async (name, value) => { await p.fill(`#sheet [name=${name}]`, value); await miss(); assert.equal(await p.evaluate(() => document.activeElement.name), name); assert.equal(await p.inputValue(`#sheet [name=${name}]`), value); assert.ok(await S(p).isVisible()); };
+    await p.locator('main [data-act=account]', { hasText: 'Один' }).click(); await kept('name', 'Другой'); await shot(p, '60-desktop-form'); await shutAll(p);
+    await p.click('[data-act=add]'); await p.locator('#sheet .seg label', { hasText: 'Доход' }).click(); await kept('amount', '250'); await pick(p, 'accountId', 'Один'); await save(p);
+    assert.match(await p.locator('main [data-act=account]', { hasText: 'Один' }).innerText(), /1\s250/);
+    // форма поверх списка: остаются и она, и настройки под ней. Список без ввода закрывается на шаг назад
+    await p.click('.gear'); await p.fill('#sheet [name=categories]', 'Своя'); await p.click('#sheet [data-x=services]'); await p.click('#sheet [data-new]'); await kept('name', 'Черновик'); await p.click('#sheet [data-close]');
+    await p.locator('#sheet [data-new]').waitFor(); await p.mouse.click(20, 20); await p.locator('#sheet [name=categories]').waitFor(); await miss(); assert.equal(await p.inputValue('#sheet [name=categories]'), 'Своя'); await shutAll(p);
+    // окно без ввода закрывается как раньше
+    for (const close of [() => p.mouse.click(20, 20), () => p.keyboard.press('Escape')]) { await p.click('.book'); await p.locator('#sheet [name=q]').waitFor(); await close(); await S(p).waitFor({ state: 'hidden' }); }
+    await p.context().close();
+  },
   'сервисы, доступ, тарифы, комиссия и сравнение способов': async () => {
     const p = await fresh(); await acc(p, 'Один', '1000'); await acc(p, 'Два', '1000');
     const list = async (x) => { await p.click('.gear'); await p.click(`#sheet [data-x=${x}]`); };
@@ -260,7 +274,7 @@ const CASES = {
     await p.click('.gear'); await p.fill('#sheet [name=categories]', 'Еда\nСвоя'); await p.click('#sheet [data-x=tariffs]'); await p.click('#sheet [data-new]'); await p.fill('#sheet [name=name]', 'Черновик');
     await p.click('#sheet [data-close]'); assert.equal(await p.locator('#sheet h2').innerText(), 'Тарифы переводов'); assert.equal(await p.locator('#sheet [data-id]').count(), 0);
     await p.click('#sheet [data-close]'); assert.equal(await p.locator('#sheet h2').innerText(), 'Настройки'); assert.equal(await p.inputValue('#sheet [name=categories]'), 'Еда\nСвоя'); assert.equal(await p.locator('#sheet [data-x=services]').innerText(), 'Сервисы: 1');
-    await p.keyboard.press('Escape'); await S(p).waitFor({ state: 'hidden' });
+    await shutAll(p);
     await list('tariffs'); await p.click('#sheet [data-new]'); await p.fill('#sheet [name=name]', 'SWIFT'); await p.selectOption('#sheet [name=toCurrency]', 'USD'); await p.selectOption('#sheet [name=fromServiceId]', { label: 'Сервис <b>' });
     await p.fill('#sheet [name=feePct]', 'x'); await p.click('#sheet [type=submit]'); assert.match(await p.locator('#sheet .err').innerText(), /Комиссия: введи число/);
     await p.fill('#sheet [name=feePct]', '1'); await p.fill('#sheet [name=feeFixed]', '5'); await p.fill('#sheet [name=markupPct]', '0'); await submit(); assert.match(await S(p).innerText(), /не подтверждено/); await shutAll(p);
@@ -399,6 +413,11 @@ const CASES = {
     await one.setInputFiles('#sheet [name=files]', [{ name: 'фото <b>.png', mimeType: 'image/png', buffer: png }, { name: 'договор.pdf', mimeType: 'application/pdf', buffer: pdf }]); await one.click('#sheet [type=submit]');
     await one.locator('#sheet [data-doc]', { hasText: 'Договор' }).click(); assert.equal(await one.locator('#sheet [data-file]').count(), 2); await shot(one, '62-doc-files');
     await one.locator('#sheet [data-file]', { hasText: 'фото <b>.png' }).click(); await one.locator('#sheet img.scan').waitFor(); assert.match(await S(one).innerText(), /только на этом устройстве/); await shot(one, '63-file'); await shutAll(one);
+    // без GitHub стирание предупреждает об исходниках, удалённый файл сразу пропадает с устройства
+    await one.click('.gear'); await one.click('[data-x=wipe]'); await one.locator('[data-x=wipe]', { hasText: 'нет на GitHub: 2' }).waitFor(); await shutAll(one);
+    const blobs = () => one.evaluate(() => new Promise((ok) => { const r = indexedDB.open('priliv'); r.onsuccess = () => { const q = r.result.transaction('kv').objectStore('kv').getAllKeys(); q.onsuccess = () => { r.result.close(); ok(q.result.filter((k) => k.startsWith('file:')).length); }; }; }));
+    await papers(one); await one.click('#sheet [data-doc]'); await one.setInputFiles('#sheet [name=files]', { name: 'лишний.txt', mimeType: 'text/plain', buffer: Buffer.from('x') }); await one.click('#sheet [type=submit]'); await one.locator('#sheet [data-new=doc]').waitFor(); assert.equal(await blobs(), 3);
+    await one.click('#sheet [data-doc]'); await one.locator('#sheet [data-file]', { hasText: 'лишний' }).click(); await one.click('#sheet [data-del]'); await one.click('#sheet [data-del]'); assert.equal(await one.locator('#sheet [data-file]').count(), 2); await one.waitForTimeout(500); assert.equal(await blobs(), 2); await shutAll(one);
     gh.file = null; await one.click('.gear'); await one.click('[data-x=github]'); await one.fill('#sheet [name=owner]', 'me'); await one.fill('#sheet [name=token]', 't0k'); await save(one);
     for (let i = 0; gh.docs.size < 2 && i < 100; i++) await one.waitForTimeout(100);
     assert.equal(gh.docs.size, 2); assert.ok([...gh.docs.values()].every((x) => !Buffer.from(x, 'base64').toString().includes('PDF'))); await one.locator('.sync.ok').waitFor();

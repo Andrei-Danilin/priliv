@@ -88,7 +88,7 @@ export const reviewStatement = async (app, accountId, found, source, done, note 
       const wrong = [doc, ...txs].flatMap((i) => problems(i))[0];
       if (wrong) throw new Error(wrong.text);
       const files = source.bytes.length > FILE_LIMIT ? [] : await app.keep([source]);
-      if (!form.isConnected) return false;
+      if (!form.isConnected) { app.unkeep(files); return false; }
       app.commit((s) => D.addFiles(D.addStatement(s, doc, txs, app.today), doc.id, files), `${plural(txs.length, 'Добавлена', 'Добавлены', 'Добавлено')} ${txs.length} ${plural(txs.length, 'операция', 'операции', 'операций')}`);
       done?.();
       return false;

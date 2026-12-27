@@ -14,7 +14,7 @@ import { incomesSheet, lawsSheet, lawForm, filingSheet, moneySheet } from './inc
 import { reminderForm, doneReminder } from './reminders.js';
 import { watchSheet, FORMS } from './visibility.js';
 import { drawChart } from './chart.js';
-import { sheet, over, shut, uid, input, select, check, txForm, accountForm, ruleForm, confirmDue, dueSheet } from './forms.js';
+import { sheet, over, shut, dismiss, uid, input, select, check, txForm, accountForm, ruleForm, confirmDue, dueSheet } from './forms.js';
 import { bankForm } from './banks.js';
 import { papersSheet, paperForm, docForm, docsOf, fileSheet, fileButtons } from './papers.js';
 import { openingSheet } from './opening.js';
@@ -62,14 +62,19 @@ const app = {
     }
     return out;
   },
+  /** Файлы зашифрованы, но документ не сохранён. */
+  unkeep: (records) => Promise.all(records.map((f) => store.drop(localFile(f.id)))),
   /** Содержимое файла: с устройства, а если его тут нет — с GitHub. */
   fileBytes: async (record) => {
     const key = localFile(record.id);
     const own = await store.read(key);
-    if (own?.salt === app.vault?.salt) return unpack(record, await open(app.vault, own));
+    if (own && own.salt === app.vault.salt) {
+      const bytes = await open(app.vault, own).then((x) => unpack(record, x)).catch(() => null);
+      if (bytes) return bytes; // копия на устройстве повреждена — берём с GitHub
+    }
     const cfg = onDrive() ? app.cfg.github : app.cfg;
     const env = cfg ? await pullFile(cfg, record.id) : null;
-    if (!env) throw new Error('Файла ещё нет на GitHub. Открой приложение на устройстве, где его добавили, и дождись отправки');
+    if (!env) throw new Error(app.cfg && !onDrive() ? 'Файла ещё нет на GitHub. Открой приложение на устройстве, где его добавили, и дождись отправки' : 'Файла на этом устройстве нет. Он остался там, где его добавили');
     if (env.salt !== app.vault.salt) throw new Error('Файл зашифрован другим паролем');
     const bytes = await unpack(record, await open(app.vault, env));
     await store.write(key, env).catch(() => {}); // чтобы открывался и без сети
@@ -160,7 +165,8 @@ const pickUp = () => store.read('state').then((env) => { if (env) persist(); }, 
 const setSync = (status, text = '') => { app.sync = { status, text }; updateChrome(); };
 let timer; let running = null; let dirty = false;
 const scheduleSync = () => {
-  if (!app.cfg || app.demo) return;
+  if (app.demo || !app.vault) return;
+  if (!app.cfg) { moveFiles(); return; } // удалённые исходники убрать с устройства
   dirty = true;
   if (!running) { if (app.sync.status !== 'login') setSync('wait'); render(); }
   clearTimeout(timer); timer = setTimeout(runSync, 2500);
@@ -209,16 +215,19 @@ const moveFiles = async () => {
   const { cfg, vault } = app;
   if (moving) { again = true; return; }
   moving = true; again = false;
-  const gone = (id) => app.state.items[id]?.deleted;
+  const gone = (id) => D.fileGone(app.state, app.state.items[id]);
+  const note = 'Отправляются файлы документов.';
   try {
+    await queue; // сначала удаление записи должно сохраниться
     const here = (await localFiles()).map((k) => k.slice(FILES.length));
     for (const id of here.filter(gone)) await store.drop(localFile(id));
     if (!cfg || onDrive()) return;
     const isNew = here.some((id) => !gone(id) && !sent?.has(id) && app.state.items[id]);
-    if (isNew) setSync('busy', 'Отправляются файлы документов.');
+    if (isNew) setSync('busy', note);
     sent = await syncFiles(cfg, app.state, async (id) => { const env = await store.read(localFile(id)); return env?.salt === vault.salt ? env : null; });
-    if (isNew && !running && !dirty) setSync('ok');
+    if (app.sync.text === note) setSync('ok');
   } catch (e) {
+    if (!cfg) return; // с устройства удалим в следующий раз
     setSync(e.code === 'OFFLINE' ? 'wait' : 'error', `Файлы документов не отправлены: ${e.message}`);
   } finally { moving = false; }
   if (again) moveFiles();
@@ -386,7 +395,7 @@ const settings = () => {
         ${app.demo ? '<button type="button" class="btn" data-x="exit">Выйти из примера</button>' : `<button type="button" class="btn ghost" data-x="backup">Сохранить зашифрованную копию</button>
         <button type="button" class="btn ghost" data-x="restore">Восстановить из копии</button>
         <button type="button" class="btn ghost" data-x="lock">Заблокировать</button>
-        <button type="button" class="btn danger" data-x="wipe">Стереть с этого устройства</button><p class="note">Исходники документов в копию не входят: они лежат отдельно в твоём репозитории.</p>`}</div></section>`,
+        <button type="button" class="btn danger" data-x="wipe">Стереть с этого устройства</button><p class="note">Исходники документов в копию не входят.</p>`}</div></section>`,
     onSave: (v) => {
       const edits = {}; // только то, что изменили в форме: остальное могла обновить синхронизация
       for (const c of rated) {
@@ -481,7 +490,8 @@ const settings = () => {
     if (x === 'exit') location.reload();
     if (x === 'lock') { await queue; await store.drop('key'); location.reload(); }
     if (x === 'wipe') {
-      if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = app.cfg && app.sync.status === 'ok' ? `Точно стереть? Копия останется на ${place()}` : onDrive() ? 'Точно стереть? Последние правки не отправлены на Google Drive' : 'Точно стереть? Копии на GitHub нет'; return; }
+      if (!b.dataset.sure) { b.dataset.sure = 1; const only = (await localFiles()).map((k) => k.slice(FILES.length)).filter((id) => D.get(app.state, id) && !sent?.has(id)).length;
+        b.textContent = only ? `Точно стереть? Исходников документов, которых нет на GitHub: ${only}. Они пропадут` : app.cfg && app.sync.status === 'ok' ? `Точно стереть? Копия останется на ${place()}` : onDrive() ? 'Точно стереть? Последние правки не отправлены на Google Drive' : 'Точно стереть? Копии на GitHub нет'; return; }
       await queue; await store.wipe(); location.reload();
     }
   });
@@ -633,7 +643,10 @@ document.addEventListener('click', (e) => {
   if (!b || b.closest('#sheet')) return;
   if (b.dataset.go) go(b.dataset.go); else ACTIONS[b.dataset.act](b.dataset);
 });
-$('#sheet').addEventListener('click', (e) => { if (e.target === e.currentTarget) shut(); });
+$('#sheet').addEventListener('click', (e) => { if (e.target === e.currentTarget) dismiss(); });
+$('#sheet').addEventListener('mousedown', (e) => { if (e.target === e.currentTarget) e.preventDefault(); }); // курсор остаётся в поле
+// Второй Escape подряд Chrome не даёт отменить в событии cancel и закрывает лист сам, поэтому клавишу ловим раньше
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.isComposing && $('#sheet').open) { e.preventDefault(); dismiss(); } });
 document.addEventListener('visibilitychange', () => {
   if (!app.vault || document.body.classList.contains('locked')) return;
   if (document.visibilityState === 'hidden') { if (dirty) runSync(); } else { if (app.today !== D.localToday()) render(); pickUp(); updateRates(); runSync(); }

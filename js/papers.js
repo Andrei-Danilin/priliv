@@ -147,7 +147,7 @@ export const docForm = (app, accountId, doc, { kind = 'terms', done } = {}) => {
       fresh(next);
       const sources = await Promise.all([...(form.elements.files?.files ?? [])].map((f) => readSource(f, FILE_LIMIT)));
       const files = await app.keep(sources);
-      if (!form.isConnected) return; // лист закрыли, пока шифровались файлы
+      if (!form.isConnected) { app.unkeep(files); return; } // лист закрыли, пока шифровались файлы
       app.commit((x) => D.addFiles(D.put(x, next), next.id, files), 'Документ сохранён');
       done?.(next.id);
     },

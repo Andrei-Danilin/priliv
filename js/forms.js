@@ -8,12 +8,14 @@ export const uid = () => crypto.randomUUID?.() ?? Array.from(crypto.getRandomVal
 
 // ---------- стопка листов ----------
 // Виден только верхний лист. Нижние вынуты из страницы вместе с введённым: после возврата в них всё как было.
-const levels = []; // { form, close, back, scroll }
+const levels = []; // { form, close, back, hold, scroll }
 let above = false;
 /** Открыть лист поверх текущего: после «Отмена», «Сохранить» и «Удалить» покажется прежний. Без over новый лист заменяет текущий. */
 export const over = (open) => { above = true; try { return open(); } finally { above = false; } };
-/** Закрыть верхний лист: Escape и нажатие мимо листа. */
+/** Закрыть верхний лист. */
 export const shut = () => { const top = levels.at(-1); if (top) top.close(); else if (dlg().open) dlg().close(); };
+/** Escape и нажатие мимо листа. Лист с кнопкой сохранения закрывают только его кнопки: случайное нажатие не должно стирать введённое. */
+export const dismiss = () => { if (!levels.at(-1)?.hold) shut(); };
 
 /**
  * Нижний лист с формой. onSave(values) бросает Error с текстом — он показывается в форме. false из onSave и onDelete оставляет лист открытым.
@@ -39,11 +41,11 @@ export const sheet = ({ title, body, save = 'Сохранить', onSave, onDele
     pane(levels.at(-1).form).scrollTop = prev.scroll;
   };
   const top = levels.at(-1);
-  const level = { form, close, back };
+  const level = { form, close, back, hold: !!onSave };
   if (top && above) { top.scroll = pane(top.form).scrollTop; top.form.remove(); levels.push(level); } else { top?.form.remove(); levels.splice(-1, 1, level); }
   above = false;
   d.append(form);
-  d.oncancel = (e) => { e.preventDefault(); shut(); };
+  d.oncancel = (e) => { e.preventDefault(); dismiss(); };
   const values = () => Object.fromEntries(new FormData(form));
   const complain = (e) => { err.textContent = e.message; err.hidden = false; err.scrollIntoView({ block: 'nearest' }); };
   form.querySelector('[data-close]').onclick = close;
