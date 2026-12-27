@@ -23,9 +23,9 @@ const LAWS = {
   exchange: (state, l) => ({ topic: TAXES, value: 'Обмен данными', title: `${countryName(l.country)} → ${countryName(l.toCountry)}`, small: [`${label('law', 'system', l.system)}: ${label('law', 'state', l.state).toLowerCase()}`] }),
   limit: (state, l) => ({ topic: MOVES, value: 'Лимит', small: [`${termValue({ value: l.amount, unit: 'sum', currency: l.currency })}, ${label('law', 'period', l.period).toLowerCase()}`, l.country && countryName(l.country)] }),
 };
-const PLAN = 'План';
 const SUBS = 'Подписки';
-const ruleTopic = (rule) => (D.isSubscription(rule) ? SUBS : PLAN);
+const PLAN = { expense: 'Расходы', income: 'Доходы', transfer: MOVES };
+const ruleTopic = (rule) => (D.isSubscription(rule) ? SUBS : PLAN[rule.kind]);
 const FILED = 3; // последних подач в строке декларации
 const TERM_FEES = ['transfer', 'conversion', 'upkeep', 'withdrawal'];
 // Что показать о записи каждого раздела. Порядок здесь — порядок в списке
@@ -41,10 +41,12 @@ const LINKS = ['accountId', 'ruleId', 'serviceId', 'fromServiceId', 'toServiceId
 const linked = (state, i, fields) => fields.map((f) => D.get(state, i[f])?.name).filter(Boolean);
 const uniq = (names) => [...new Set(names)];
 
-/** К чему относится запись: запись плана, банк (сервис) или счёт без банка. Своей ссылки нет — та, что у документа. */
+/** К чему относится запись: запись плана, счёт или банк (сервис). Своей ссылки нет — та, что у документа. */
 export const aboutOf = (state, item) => {
   if (item.type === 'service') return item;
-  const of = (i) => { const acc = D.get(state, i.accountId); return D.get(state, i.ruleId) ?? D.get(state, i.serviceId) ?? D.get(state, acc?.serviceId) ?? acc; };
+  // Счёт назван так же, как его банк: одна группа, а не две с одинаковым заголовком
+  const account = (a) => { const bank = D.get(state, a?.serviceId); return bank && bank.name === a.name ? bank : a; };
+  const of = (i) => D.get(state, i.ruleId) ?? account(D.get(state, i.accountId)) ?? D.get(state, i.serviceId);
   const doc = D.get(state, item.docId);
   return of(item) ?? (doc && of(doc)) ?? null;
 };
@@ -53,7 +55,7 @@ const low = (s) => s.toLowerCase().replaceAll('ё', 'е');
 const BANKS = 'Банки и счета';
 const LOOSE = 'По темам';
 const NO_TOPIC = 'Без темы';
-const SECTIONS = [SUBS, PLAN, BANKS, LOOSE];
+const SECTIONS = [SUBS, ...Object.values(PLAN), BANKS, LOOSE];
 const groupOf = (about, topic) => (about ? { key: about.id, name: about.name, section: about.type === 'rule' ? ruleTopic(about) : BANKS }
   : { key: `topic:${low(topic)}`, name: topic || NO_TOPIC, section: LOOSE });
 
@@ -82,7 +84,8 @@ export const topics = (list) => {
 };
 
 /**
- * Список по разделам и группам: [{ name, groups: [{ key, name, list, important, check }] }]. Группа — то, к чему относятся записи, а без этого — тема.
+ * Список по разделам и группам: [{ name, groups: [{ key, name, list, plain, important, check }] }]. Группа — то, к чему относятся записи, и называется так же, а без этого — тема.
+ * plain — заголовок не нужен: в группе один сам банк или одна запись по теме.
  * ranked: порядок списка важнее алфавита, так показываются результаты поиска.
  */
 export const grouped = (list, { ranked = false } = {}) => {
@@ -91,7 +94,7 @@ export const grouped = (list, { ranked = false } = {}) => {
     if (!groups.has(e.group.key)) groups.set(e.group.key, { ...e.group, list: [] });
     groups.get(e.group.key).list.push(e);
   }
-  const all = [...groups.values()].map((g) => ({ ...g, important: g.list.filter((e) => e.item.warn && !e.old).length, check: g.list.filter((e) => e.state).length }));
+  const all = [...groups.values()].map((g) => ({ ...g, plain: g.list.length === 1 && (g.section === LOOSE || g.list[0].item.id === g.key), important: g.list.filter((e) => e.item.warn && !e.old).length, check: g.list.filter((e) => e.state).length }));
   const place = (g) => (g.section !== LOOSE ? 0 : g.name === NO_TOPIC ? TOPICS.length + 1 : TOPICS.includes(g.name) ? TOPICS.indexOf(g.name) : TOPICS.length);
   if (!ranked) all.sort((a, b) => place(a) - place(b) || a.name.localeCompare(b.name, 'ru'));
   const names = ranked ? uniq(all.map((g) => g.section)) : SECTIONS;

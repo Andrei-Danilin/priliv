@@ -2,7 +2,7 @@
 import * as D from './domain.js';
 import { askAi, canSearch, searchAi, serviceOf, SERVICES, withKey, withoutKey } from './ai.js';
 import { TERMS, STATEMENT, fromPages, planTask, statementTable, webTask } from './tasks.js';
-import { webUrl } from './schema.js';
+import { TYPES, webUrl } from './schema.js';
 import { toReview, trail } from './assist.js';
 import { esc, num } from './format.js';
 import { sheet, input, fileInput, seg, select, showIf } from './forms.js';
@@ -142,11 +142,11 @@ export const readerSheet = (app, id, done) => {
   const ai = serviceOf(app.ai); const reader = ai.name;
   const home = id && D.get(app.state, id);
   const acc = home?.type === 'account' ? home : null;
-  const places = [...D.list(app.state, 'service').map((s) => [`serviceId:${s.id}`, s.name]), ...D.list(app.state, 'account').map((a) => [`accountId:${a.id}`, `Счёт: ${a.name}`])];
+  const places = [...D.list(app.state, 'service').map((s) => [`serviceId:${s.id}`, s.name]), ...D.list(app.state, 'account').map((a) => [`accountId:${a.id}`, `Счёт: ${a.name}`]), ...D.list(app.state, 'rule').map((r) => [`ruleId:${r.id}`, `${TYPES.rule.fields.kind.options[r.kind]}: ${r.name}`])];
   if (!home && !places.length) { app.toast('Сначала добавь сервис или счёт'); return null; }
   const { form } = sheet({
     title: home ? 'PDF или фото' : 'Документ', save: 'Прочитать',
-    body: `${acc ? seg('kind', [['terms', 'Тарифы, договор'], ['statement', 'Выписка']], 'terms') : home ? '' : select('О каком сервисе или счёте', 'place', places)}
+    body: `${acc ? seg('kind', [['terms', 'Тарифы, договор'], ['statement', 'Выписка']], 'terms') : home ? '' : select('К чему относится', 'place', places)}
       ${FILE}${TEXT}
       <p class="note">${home ? `${acc ? 'Счёт' : 'Запись плана'}: ${esc(home.name)}, ${esc(home.currency)}. ` : ''}${leaves(ai)} Длинный документ лучше разделить на части по 20–30 страниц: так меньше риск, что что-то пропущено.</p>
       ${WAIT}`,
