@@ -477,6 +477,31 @@ const CASES = {
     await bell(); await p.locator('main [data-k=""]').click(); await p.click('main [data-act=calendar]'); const [f] = await Promise.all([p.waitForEvent('download'), p.click('#sheet [data-run]')]); assert.equal(f.suggestedFilename(), 'priliv-2026-12-26.ics'); assert.match(fs.readFileSync(await f.path(), 'utf8'), /BEGIN:VCALENDAR[\s\S]*Документ <b>[\s\S]*END:VCALENDAR/); await shutAll(p);
     await p.locator('main .due', { hasText: 'Анкета' }).locator('.row').click(); await p.click('#sheet [data-del]'); await p.click('#sheet [data-del]'); await S(p).waitFor({ state: 'hidden' }); assert.doesNotMatch(await main(p), /Анкета/);
   },
+  'напоминание из форм: подписка, операция, подтверждение, отмена': async () => {
+    const p = await fresh(); await acc(p, 'Один', '1000'); await acc(p, 'Два', '10');
+    const add = () => p.locator('#sheet [data-r-id=""]').click(); const title = (t) => p.locator('#sheet h2', { hasText: t }).waitFor(); const submit = () => p.click('#sheet [type=submit]');
+    const block = () => p.locator('#sheet [data-remind]').innerText(); const count = async () => { await p.click('.bell'); const n = await p.locator('main [data-act=remind].row').count(); await p.click('nav [data-go=plan]'); return n; };
+    // новая подписка: введённое не теряется, напоминание сохраняется только вместе с ней
+    await p.click('nav [data-go=plan]');
+    const sub = async () => { await p.click('[data-act=subscription]'); await p.fill('#sheet [name=name]', 'Музыка <b>'); await p.fill('#sheet [name=amount]', '5'); await p.fill('#sheet [name=start]', '2027-01-10'); await add(); await title('Напоминание'); };
+    await sub(); assert.equal(await p.inputValue('#sheet [name=start]'), '2027-01-10'); await p.locator('#sheet [data-text]').first().click(); await submit(); await title('Новая подписка'); await p.click('#sheet [data-close]'); assert.equal(await count(), 0);
+    await sub(); await p.locator('#sheet [data-text]', { hasText: 'дату списания' }).click(); await p.locator('#sheet .check', { hasText: 'примерная' }).click(); await shot(p, '60-remind-from-form'); await submit(); await title('Новая подписка');
+    assert.equal(await p.inputValue('#sheet [name=name]'), 'Музыка <b>'); assert.match(await block(), /10 янв 2027: Проверить дату списания[\s\S]*Ещё/);
+    // черновик можно поправить и удалить
+    await add(); await p.fill('#sheet [name=name]', 'Лишнее'); await submit(); await title('Новая подписка'); await p.locator('#sheet [data-r-id]', { hasText: 'Лишнее' }).click(); assert.equal(await p.locator('#sheet [data-mark]').count(), 0); await p.click('#sheet [data-del]'); await p.click('#sheet [data-del]'); await title('Новая подписка'); assert.doesNotMatch(await block(), /Лишнее/);
+    await add(); await p.fill('#sheet [name=name]', 'Пополнить картой'); await p.selectOption('#sheet [name=freq]', 'month1'); await submit(); await title('Новая подписка'); await p.locator('#sheet [data-remind]').scrollIntoViewIfNeeded(); await narrow(p, '61-remind-block'); await save(p);
+    await p.click('.bell'); const text = await main(p); assert.match(text, /Проверить дату списания \(Музыка <b>\)[\s\S]*дата примерная/); assert.match(text, /Пополнить картой \(Музыка <b>\)[\s\S]*10 числа/);
+    // из напоминания открывается сама подписка, в ней видны оба
+    await p.locator('main .due', { hasText: 'дату списания' }).locator('.row').click(); await p.click('#sheet [data-source]'); await title('Подписка'); assert.match(await block(), /дату списания[\s\S]*Пополнить картой/); await shutAll(p);
+    // разовая операция: через месяц; перевод тоже
+    await p.click('[data-act=add]'); await p.fill('#sheet [name=amount]', '7'); await p.locator('#sheet .seg span', { hasText: 'Перевод' }).click(); await add(); assert.equal(await p.inputValue('#sheet [name=start]'), '2027-01-26'); await p.locator('#sheet [data-text]', { hasText: 'другим способом' }).click(); await submit(); await title('Новая операция'); assert.equal(await p.inputValue('#sheet [name=amount]'), '7'); await save(p);
+    // доход с повтором: напоминание относится к записи плана
+    await p.click('[data-act=add]'); await p.fill('#sheet [name=amount]', '9'); await p.locator('#sheet .seg span', { hasText: 'Доход' }).click(); await p.fill('#sheet [name=note]', 'Проект'); await p.selectOption('#sheet [name=repeat]', 'week1'); await add(); assert.equal(await p.inputValue('#sheet [name=start]'), '2027-01-02'); await p.locator('#sheet [data-text]').first().click(); await submit(); await title('Новая операция'); await save(p);
+    await p.click('nav [data-go=plan]'); await p.locator('main [data-act=rule]', { hasText: 'Проект' }).click(); assert.match(await block(), /деньги пришли/);
+    // у сохранённой записи — сразу, даже если её форму закрыть; удаление записи его не трогает
+    await add(); await p.fill('#sheet [name=name]', 'Сверить сумму'); await submit(); await title('Доход'); await p.click('#sheet [data-close]'); assert.equal(await count(), 5);
+    await p.locator('main [data-act=rule]', { hasText: 'Проект' }).click(); await p.click('#sheet [data-del]'); assert.match(await p.locator('#sheet [data-del]').innerText(), /Напоминания останутся/); await p.click('#sheet [data-del]'); await S(p).waitFor({ state: 'hidden' }); assert.equal(await count(), 5);
+  },
   'обмен данными, анкета сервиса, лимиты и риски': async () => {
     const p = await fresh(); await acc(p, 'Один', '1000'); await acc(p, 'Два', '10');
     const body = () => S(p).innerText(); const watch = async () => { await p.click('main [data-act=watch]'); }; const submit = () => p.click('#sheet [type=submit]');
@@ -973,6 +998,7 @@ for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
   await d.click('.bell'); await shot(d, `53-reminders-${k}`, true); await d.click('main .btn[data-act=remind]'); await narrow(d, `54-reminder-${k}`); await shutAll(d);
   await d.click('main [data-act=filing]'); await narrow(d, `55-tax-${k}`); await shutAll(d); await d.click('main [data-act=calendar]'); await d.locator('#sheet [data-run]').waitFor(); await narrow(d, `56-calendar-${k}`); await shutAll(d);
   await d.click('nav [data-go=plan]'); await shot(d, `13-plan-${k}`, true);
+  await d.locator('#subs [data-act=rule]', { hasText: 'Музыка' }).click(); await d.locator('#sheet [data-remind]').scrollIntoViewIfNeeded(); await narrow(d, `62-remind-rule-${k}`); await d.click('#sheet [data-r-id=""]'); await narrow(d, `63-remind-form-${k}`); await shutAll(d);
   await d.click('nav [data-go=ops]'); await d.locator('[data-k=transfer]').click(); await shot(d, `14-ops-${k}`);
   await d.click('[data-act=compare]'); await d.selectOption('#sheet [name=from]', { label: 'Счёт в США, USD' }); await d.selectOption('#sheet [name=to]', { label: 'Банк в Аргентине, ARS' }); await d.fill('#sheet [name=amount]', '1000'); await narrow(d, `32-compare-${k}`); await shutAll(d);
   await d.click('main [data-act=tx]'); await d.click('#sheet summary'); await narrow(d, `33-transfer-${k}`); await shutAll(d);

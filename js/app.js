@@ -37,7 +37,7 @@ const local = { // мелкие настройки интерфейса; без 
 };
 
 /** Форма записи по её виду. */
-const OPEN = { service: serviceForm, route: tariffForm, term: paperForm, doc: paperForm, status: FORMS.status, law: (a, l) => (l.kind === 'declaration' ? lawForm : FORMS[l.kind])(a, l) };
+const OPEN = { rule: (a, rule) => ruleForm(a, { rule }), tx: (a, tx) => txForm(a, { tx }), service: serviceForm, route: tariffForm, term: paperForm, doc: paperForm, status: FORMS.status, law: (a, l) => (l.kind === 'declaration' ? lawForm : FORMS[l.kind])(a, l) };
 
 const app = {
   state: D.emptyState(), vault: null, cfg: null, ai: null, inbox: D.emptyState(), demo: false, tab: 'home', today: D.localToday(),
@@ -90,6 +90,7 @@ const app = {
   exportAll: (priv) => app.download(`priliv-agent-${app.today}.json`, 'application/json', app.exportText(priv)),
   agent: () => over(() => agentSheet(app)),
   open: (item) => over(() => OPEN[item.type](app, item)),
+  remind: (o) => over(() => reminderForm(app, o)),
   bank: (o) => bankForm(app, o),
   /** Переложить наличные: обычный перевод, счета уже выбраны. */
   move: (a) => txForm(app, { kind: 'transfer', preset: { accountId: a.id, toAccountId: D.cashTargets(app.state, a)[0].id, route: 'Свой счёт' } }),
@@ -625,7 +626,7 @@ const ACTIONS = {
   watch: () => watchSheet(app),
   incomes: () => incomesSheet(app),
   filing: (d) => filingSheet(app, { id: d.id, year: +d.year, month: +d.month || undefined }),
-  remind: (d) => reminderForm(app, d.id),
+  remind: (d) => reminderForm(app, { item: D.get(app.state, d.id) }),
   reminded: (d) => doneReminder(app, d.id),
   laws: () => lawsSheet(app),
   calendar: () => moduleSheet(app, 'calendar'),

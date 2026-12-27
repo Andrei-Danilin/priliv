@@ -291,6 +291,14 @@ test('свои напоминания: пропущенные собираютс
   assert.equal(D.nextOwn(remind({ start: '2030-05-05' }), '2026-12-26'), '2030-05-05'); assert.equal(D.nextOwn(remind({ doneTo: '2027-01-02' }), '2026-12-26'), undefined);
   assert.deepEqual(D.doneReminders(build(remind({ doneTo: '2027-01-02' }), remind({ id: 'n2', freq: 'month', doneTo: '2027-01-02' }))).map((r) => r.id), ['n1']);
 });
+test('напоминание к записи: название с записью, список по записи, удаление записи его не трогает', () => {
+  const music = { id: 'm', type: 'rule', kind: 'expense', name: 'Музыка', amount: 5, currency: 'USD', accountId: 'usd', freq: 'month', interval: 1, start: '2027-01-10', paused: true };
+  const s = build(usd, music, { id: 't', type: 'tx', kind: 'transfer', date: '2026-12-20', accountId: 'usd', amount: 1 }, remind({ ruleId: 'm' }), remind({ id: 'n2', name: 'Проверить музыку', start: '2026-12-30', ruleId: 'm' }), remind({ id: 'n3', txId: 't' }), remind({ id: 'n4', ruleId: 'm', doneTo: '2027-01-02' }));
+  const names = (x) => D.deadlines(x, '2026-12-26', '2027-01-31').map((y) => y.name);
+  assert.deepEqual(names(s), ['Проверить музыку (Музыка)', 'Продлить (Музыка)', 'Продлить (Перевод)']);
+  assert.deepEqual(D.remindersOf(s, { ruleId: 'm' }, '2026-12-26').map((x) => [x.item.id, x.date]), [['n2', '2026-12-30'], ['n1', '2027-01-02']]);
+  assert.deepEqual(names(D.remove(D.remove(s, 'm'), 't')), ['Проверить музыку', 'Продлить', 'Продлить']);
+});
 test('правка напоминания: заметка не сбивает расписание, новая дата начинает его заново', () => {
   const prev = remind({ freq: 'month', start: '2026-10-31', doneTo: '2027-01-31' });
   const form = (o) => D.remindAgain(prev, { ...prev, start: '2027-02-28', ...o }, '2027-02-28');

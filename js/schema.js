@@ -145,6 +145,8 @@ export const TYPES = {
       freq: pick('Как часто', { once: 'Один раз', week: 'По неделям', month: 'По месяцам' }, { req: true }),
       interval: num('Раз в сколько недель или месяцев', { int: true, min: 1, def: 1 }),
       before: num('Предупредить за, дней', { int: true, max: 366, def: 7 }), note: text('Заметка'),
+      approx: bool('Дата примерная'),
+      ruleId: ref('rule', 'К записи плана'), txId: ref('tx', 'К операции', { hint: 'Если её нет в плане' }),
       doneTo: date('Сделано по', { owner: true, hint: 'Все даты до этой включительно отмечены' }),
     },
   },

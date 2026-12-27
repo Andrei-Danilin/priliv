@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert/strict';
-import * as D from '../js/domain.js'; import { frequent, lastLike, lastWay, transferHints } from '../js/hints.js';
+import * as D from '../js/domain.js'; import { frequent, lastLike, lastWay, transferHints, remindDate, remindTexts } from '../js/hints.js';
 
 const today = '2026-12-26';
 const make = (...items) => items.reduce((s, i, n) => D.put(s, i, n + 1), D.emptyState());
@@ -44,4 +44,15 @@ test('условия счёта: пределы, валюта, срок, спо�
   assert.deepEqual(fee({ accountId: undefined, serviceId: 's' }, { serviceId: 's' }), [[2, 'USD']]); assert.deepEqual(fee({ accountId: undefined, serviceId: 's' }), []);
   for (const o of [{ confirmed: false }, { to: '2026-12-25' }, { from: '2026-12-27' }, { kind: 'withdrawal' }, { text: 'только SWIFT' }, { value: 0 }]) assert.deepEqual(fee(o), []);
   assert.deepEqual(fee({ text: 'только SWIFT' }, {}, { route: 'SWIFT' }), [[2, 'USD']]);
+});
+
+test('напоминание: день берётся из расписания записи', () => {
+  const at = (o, next) => remindDate({ freq: 'month', interval: 1, start: today, ...o }, today, next);
+  assert.equal(at({ start: '2027-01-10' }), '2027-01-10'); assert.equal(at({ start: '2026-03-31' }), '2026-12-31'); assert.equal(at({}), today);
+  assert.equal(at({}, true), '2027-01-26'); assert.equal(at({ start: '2026-01-05', interval: 24 }), '2028-01-05'); assert.equal(at({ freq: 'week', start: '2026-12-01', interval: 2 }), '2026-12-29');
+  assert.equal(at({ freq: 'once', start: '2026-12-01' }), today); assert.equal(at({ freq: 'budget', start: '2026-12-01' }), today); assert.equal(at({ start: '' }), today);
+});
+test('напоминание: готовые тексты зависят от вида записи', () => {
+  assert.match(remindTexts({ kind: 'expense', category: D.SUBSCRIPTIONS, freq: 'month' })[0], /дату списания/); assert.match(remindTexts({ kind: 'expense', category: 'Дом', freq: 'once' })[0], /списалось/);
+  assert.match(remindTexts({ kind: 'transfer' })[1], /другим способом/); assert.deepEqual(remindTexts({}), []);
 });
