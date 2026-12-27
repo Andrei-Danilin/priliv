@@ -22,8 +22,8 @@ export const refs = (item) => Object.entries(TYPES[item?.type]?.fields ?? {}).fl
   if (f.t === 'ref' && item[field]) return [{ field, to: f.to, id: item[field] }];
   return f.of === 'ref' && Array.isArray(item[field]) ? item[field].map((id) => ({ field, to: f.to, id })) : [];
 });
-// Операция остаётся связана с удалённой записью плана, это обычное дело
-const loose = (item, r) => item.type === 'tx' && r.field === 'ruleId';
+// Операция и напоминание остаются связаны с удалённой записью, это обычное дело
+const loose = (item, r) => item.type === 'reminder' || (item.type === 'tx' && r.field === 'ruleId');
 const holds = (item, id) => refs(item).some((r) => r.id === id && !loose(item, r));
 
 /** Текст → файл правок. Агент может прислать его внутри блока ```json. */

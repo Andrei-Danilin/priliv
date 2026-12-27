@@ -47,7 +47,8 @@ export const remove = (state, id, now = Date.now()) => {
   if (!prev) return state;
   // Исходники уходят вместе с документом, условия и документы — вместе с записью плана
   const own = prev.type === 'doc' ? filesOf(state, id) : prev.type === 'rule' ? papersOf(state, id) : [];
-  return put(own.reduce((s, i) => remove(s, i.id, now), state), { id, type: prev.type, deleted: true }, now);
+  const rest = own.reduce((s, i) => remove(s, i.id, now), prev.type === 'rule' ? unlink(state, 'ruleId', id, now) : state);
+  return put(rest, { id, type: prev.type, deleted: true }, now);
 };
 /** Исходники документа: описания, само содержимое лежит отдельно. */
 export const filesOf = (state, docId) => list(state, 'file').filter((f) => f.docId === docId);
@@ -430,6 +431,18 @@ const ownDates = (r, today, to) => {
 export const nextOwn = (r, today) => ownDates(r, today, today)[0];
 /** Разовое и уже сделанное: в списке его нет, но запись остаётся. */
 export const doneReminders = (state) => list(state, 'reminder').filter((r) => r.freq === 'once' && r.doneTo >= r.start).sort((a, b) => b.doneTo.localeCompare(a.doneTo));
+/** Запись плана или операция, к которой относится напоминание. null — ни к какой или её удалили. */
+export const remindedItem = (state, r) => get(state, r.ruleId) ?? get(state, r.txId);
+export const itemName = (i) => i.name || i.note || i.category || { income: 'Доход', expense: 'Расход', transfer: 'Перевод' }[i.kind];
+/** Название для списка и календаря: «Пополнить картой (Музыка)». */
+const ownName = (state, r) => {
+  const item = remindedItem(state, r);
+  const about = item ? itemName(item) : '';
+  return r.name.toLowerCase().includes(about.toLowerCase()) ? r.name : `${r.name} (${about})`;
+};
+/** Несделанные напоминания записи: [{ item, date }], ближайшие первыми. link — { ruleId } или { txId }. */
+export const remindersOf = (state, link, today) => list(state, 'reminder').filter((r) => Object.entries(link).some(([k, id]) => r[k] === id))
+  .map((item) => ({ item, date: nextOwn(item, today) })).filter((x) => x.date).sort((a, b) => a.date.localeCompare(b.date));
 /** Сохранение из формы, где показана ближайшая дата shown: новое расписание начинается с выбранной даты, прежние отметки к нему не относятся. */
 export const remindAgain = (prev, next, shown) => {
   if (prev && next.start === shown && prev.freq === next.freq && (prev.interval || 1) === (next.interval || 1)) return { ...next, start: prev.start, ...(prev.doneTo && { doneTo: prev.doneTo }) };
@@ -453,7 +466,7 @@ export const deadlines = (state, today, to) => {
     return [...(d.filing ? [] : [{ kind: 'filing', key, name: d.law.name, date: d.date, state: d.state, before, source: d }]),
       ...(['open', 'paused'].includes(d.tax?.state) ? [{ kind: 'tax', key, name: d.law.name, date: d.tax.date, state: at(d.tax.date, before), before, source: d }] : [])];
   });
-  const own = list(state, 'reminder').flatMap((r) => ownDates(r, today, to).map((date) => ({ kind: 'own', key: r.id, name: r.name, date, state: at(date, r.before ?? 7), before: r.before ?? 7, source: r })));
+  const own = list(state, 'reminder').flatMap((r) => ownDates(r, today, to).map((date) => ({ kind: 'own', key: r.id, name: ownName(state, r), date, state: at(date, r.before ?? 7), before: r.before ?? 7, source: r })));
   return [...rules, ...laws, ...own].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.name.localeCompare(b.name)));
 };
 /** Список для экрана: всё просроченное и на 30 дней вперёд, а дальше — только ближайший срок того, чего в этих днях нет. */

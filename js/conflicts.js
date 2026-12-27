@@ -41,6 +41,8 @@ const ranges = (a, b) => (a.min ?? 0) <= (b.max ?? Infinity) && (b.min ?? 0) <= 
 const text = (k) => (a, b) => plain(a[k]) === plain(b[k]);
 const years = (l) => new Map((l.due ?? []).map((d) => [d.year, d.date]));
 
+const homed = (x) => !!(x.serviceId || x.accountId || x.ruleId);
+
 /** Для вида записи: near — речь об одном и том же, facts — поля, которые при этом должны совпадать. */
 const RULES = {
   service: { near: text('name'), facts: ['kind', 'country'] },
@@ -66,7 +68,7 @@ const RULES = {
   },
   note: {
     // Записи без общего места сравниваем по заголовку: владелец мог не указать сервис
-    near: (a, b, o) => overlap(a, b) && (!a.country || !b.country || a.country === b.country) && (!(a.serviceId || a.accountId) || !(b.serviceId || b.accountId) || o.place(a, b)) && alike(a.name, b.name, o.strict),
+    near: (a, b, o) => overlap(a, b) && (!a.country || !b.country || a.country === b.country) && (!homed(a) || !homed(b) || o.place(a, b)) && alike(a.name, b.name, o.strict),
     facts: ['text'], text: 'name',
   },
   status: { near: (a, b) => eq(a, b, 'kind', 'country') && overlap(a, b), facts: ['from', 'to'] },
@@ -79,6 +81,7 @@ const compare = (a, b, o) => {
   const rule = RULES[a.type];
   if (!rule || a.type !== b.type || !rule.near(a, b, o)) return null;
   const fields = rule.facts.filter((k) => (typeof a[k] === 'string' && typeof b[k] === 'string' ? plain(a[k]) !== plain(b[k]) : (a[k] ?? defOf(a.type, k)) !== (b[k] ?? defOf(b.type, k))));
+  if (a.warn && !b.warn) fields.push('warn'); // новое предупреждение не должно пропасть вместе с повтором
   let fresh = false;
   if (a.due) {
     const old = years(b);

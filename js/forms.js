@@ -2,7 +2,7 @@ import * as D from './domain.js';
 import { TYPES, carry, webUrl } from './schema.js';
 import { esc, field, tidy, num, pct, fine, about, day, dayYear, plural } from './format.js';
 import { assist } from './assist.js';
-import { frequent, lastLike, lastWay, transferHints } from './hints.js';
+import { frequent, lastLike, lastWay, transferHints, remindDate, remindTexts } from './hints.js';
 
 const dlg = () => document.getElementById('sheet');
 export const uid = () => crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
@@ -124,6 +124,37 @@ export const nextRepeat = (rule, today) => {
   const from = rule.start < today ? today : D.addDays(rule.start, 1);
   return D.occurrences(rule, from, D.addMonths(from, 13))[0];
 };
+
+// ---------- напоминания к записи ----------
+/**
+ * Кнопка «Добавить напоминание» и несделанные напоминания записи. link — к чему они относятся: { ruleId } или { txId }.
+ * Без link запись ещё не сохранена: напоминания ждут здесь, и save() кладёт их вместе с ней.
+ * about(values) — { item, date }: по ним предлагаются текст и день.
+ */
+const remindBlock = (app, link, about) => {
+  let drafts = [];
+  let form = null;
+  const shown = () => (link ? D.remindersOf(app.state, link, app.today) : drafts.map((item) => ({ item, date: item.start })));
+  const draw = () => {
+    form.querySelector('[data-remind]').innerHTML = `${shown().map(({ item, date }) => `<button type="button" class="btn ghost" data-r-id="${esc(item.id)}">${dayYear(date)}: ${esc(item.name)}</button>`).join('')}<button type="button" class="btn ghost" data-r-id="">${shown().length ? 'Ещё напоминание' : 'Добавить напоминание'}</button>`;
+  };
+  const keep = link ? undefined : (id, next) => { drafts = [...drafts.filter((r) => r.id !== id), ...(next ? [next] : [])].sort((a, b) => a.start.localeCompare(b.start)); };
+  return {
+    html: '<div data-remind></div>',
+    draw,
+    start: (f) => {
+      form = f; draw();
+      form.querySelector('[data-remind]').onclick = (e) => {
+        const id = e.target.closest('button')?.dataset.rId;
+        if (id === undefined) return;
+        const { item, date } = about(Object.fromEntries(new FormData(form)));
+        app.remind({ item: shown().find((x) => x.item.id === id)?.item, about: { link, date, texts: remindTexts(item) }, keep });
+      };
+    },
+    save: (state, to) => drafts.reduce((s, r) => D.put(s, { ...r, ...to }), state),
+  };
+};
+const KEPT = 'Точно удалить? Напоминания останутся';
 
 // ---------- оплата через обмен ----------
 const NEW = 'new'; // счёт наличных, которого ещё нет: появится вместе с операцией
@@ -266,6 +297,12 @@ export const txForm = (app, { tx, kind = 'expense', preset, due, sample } = {}) 
     if (!(x >= 0)) throw new Error(`${what}: введи число`);
     return x || undefined;
   };
+  const ofRule = t.ruleId && D.get(state, t.ruleId);
+  const remind = remindBlock(app, ofRule ? { ruleId: ofRule.id } : tx ? { txId: tx.id } : null, (v) => ({
+    item: { kind: v.kind, category: v.category, freq: v.repeat ? 'month' : 'once' },
+    // Без повтора «в следующий раз» — через месяц
+    date: remindDate(ofRule || { ...schedule(v.repeat || 'month1'), start: v.date }, app.today, true),
+  }));
   const calc = (v) => {
     const sent = D.parseNum(v.amount);
     const known = cur(v.accountId) && cur(v.toAccountId); // у удалённого счёта валюта неизвестна
@@ -274,7 +311,7 @@ export const txForm = (app, { tx, kind = 'expense', preset, due, sample } = {}) 
   };
 
   const s = sheet({
-    title: tx ? 'Операция' : 'Новая операция',
+    title: tx ? 'Операция' : 'Новая операция', back: () => remind.draw(),
     focus: tx || t.amount ? null : '[name=amount]',
     body: `${seg('kind', kinds, t.kind)}
       ${amountBox('amount', field(t.amount), '', 'Сумма')}
@@ -299,7 +336,8 @@ export const txForm = (app, { tx, kind = 'expense', preset, due, sample } = {}) 
       <div data-e>${chips('Категория', 'category', cats.map((c) => [c, c]), t.category)}</div>
       ${input('Дата', 'date', t.date, 'type="date" required')}
       ${canRepeat ? `<div data-r>${select('Повторять', 'repeat', REPEAT, '')}<p class="note" data-next></p></div>` : ''}
-      ${input('Заметка', 'note', t.note, 'maxlength="120" autocomplete="off" list="notes"')}<datalist id="notes">${notes.map((n) => `<option value="${esc(n)}"></option>`).join('')}</datalist>`,
+      ${input('Заметка', 'note', t.note, 'maxlength="120" autocomplete="off" list="notes"')}<datalist id="notes">${notes.map((n) => `<option value="${esc(n)}"></option>`).join('')}</datalist>
+      ${remind.html}`,
     onInput: (v, form, target) => {
       if (target?.name in chosen) chosen[target.name] = !!target.value;
       if (usual.length) {
@@ -416,13 +454,15 @@ export const txForm = (app, { tx, kind = 'expense', preset, due, sample } = {}) 
       app.commit((x) => {
         let out = unused ? D.remove(x, linked.id) : x;
         if (added) out = D.saveBank(out, { service: purse, add: [newCash] });
-        return [swap, rule, next].filter(Boolean).reduce((y, i) => D.put(y, i), out);
+        out = [swap, rule, next].filter(Boolean).reduce((y, i) => D.put(y, i), out);
+        return remind.save(out, rule ? { ruleId: rule.id } : { txId: next.id });
       },
         rule ? 'Записано, повтор добавлен в план' : swap ? 'Записаны обмен и оплата' : 'Записано');
     },
     onDelete: tx && (() => app.commit((s) => D.removeTx(s, tx.id), 'Удалено')),
-    sure: linked ? 'Точно удалить? Обмен тоже удалится' : undefined,
+    sure: linked ? 'Точно удалить? Обмен тоже удалится' : tx && D.remindersOf(state, { txId: tx.id }, app.today).length ? KEPT : undefined,
   });
+  remind.start(s.form);
   s.form.addEventListener('click', (e) => {
     const b = e.target.closest('[data-like],[data-got],[data-fee]');
     if (!b) return;
@@ -499,6 +539,11 @@ export const accountForm = (app, acc) => {
 };
 
 // ---------- правило плана ----------
+const sureText = (state, ruleId, today) => {
+  const kept = D.remindersOf(state, { ruleId }, today).length;
+  if (D.papersOf(state, ruleId).length) return `Точно удалить? Удалятся и её условия с документами${kept ? ', напоминания останутся' : ''}`;
+  return kept ? KEPT : undefined;
+};
 export const ruleForm = (app, { rule, kind = 'expense', preset } = {}) => {
   const { state } = app;
   const accounts = D.list(state, 'account');
@@ -514,7 +559,13 @@ export const ruleForm = (app, { rule, kind = 'expense', preset } = {}) => {
   let curTouched = !!r.currency;
   let catTouched = !!r.category;
   const helper = r.kind === 'transfer' ? null : assist(app, { rule, kind: r.kind, once: !sub, repeat: repeatFields });
+  const remind = remindBlock(app, rule ? { ruleId: rule.id } : null, (v) => {
+    let rep = { freq: 'once' };
+    try { rep = readRepeat(v); } catch { /* свой период ещё не введён */ }
+    return { item: { kind: r.kind, category: v.category, ...rep }, date: remindDate({ ...rep, start: v.start }, app.today) };
+  });
   const s = sheet({
+    back: () => remind.draw(),
     title: sub ? (rule ? 'Подписка' : 'Новая подписка') : rule ? names[r.kind] : `${names[r.kind]} в план`,
     focus: rule || r.name ? null : '[name=name]',
     body: `${input('Название', 'name', r.name, `required maxlength="60" autocomplete="off" placeholder="${{ income: 'Зарплата, контракт', expense: sub ? 'Музыка, облако, связь' : 'Аренда, школа, еда', transfer: 'Пополнение счёта' }[r.kind]}"`)}
@@ -531,6 +582,7 @@ export const ruleForm = (app, { rule, kind = 'expense', preset } = {}) => {
       ${r.kind === 'transfer' ? input('Потери на переводе, %', 'loss', field(r.loss), 'inputmode="decimal" autocomplete="off" placeholder="0"') : ''}
       ${r.kind === 'expense' ? `<div data-url>${input('Адрес сервиса', 'url', r.url, 'inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" maxlength="500" placeholder="example.com"')}</div>` : ''}
       ${area('Заметка', 'note', r.note, 'rows="2" maxlength="500"')}
+      ${remind.html}
       <details class="more" ${r.index || r.end || r.paused ? 'open' : ''}><summary>Индексация и срок</summary>
         ${r.kind === 'transfer' ? '' : `<div class="two">${input('Рост, %', 'ixPct', field(r.index?.pct), 'inputmode="decimal" autocomplete="off" placeholder="0"')}${input('Раз в N мес', 'ixEvery', r.index?.every ?? '', 'inputmode="numeric" autocomplete="off" placeholder="3"')}</div>
         ${input('Ближайшее повышение', 'ixNext', r.index?.next ?? '', 'type="date"')}`}
@@ -551,7 +603,7 @@ export const ruleForm = (app, { rule, kind = 'expense', preset } = {}) => {
         if (hit) form.elements.category.value = hit;
       }
       if (r.kind === 'expense') showIf(form, '[data-url]', !!r.url || !!v.url || target?.name === 'url' || form.elements.category.value === D.SUBSCRIPTIONS);
-      if (target?.name === 'accountId' && v.accountId && !curTouched) form.elements.currency.value = D.get(state, v.accountId).currency;
+      if (target?.name === 'accountId' && v.accountId && !curTouched && !helper?.has('currency')) form.elements.currency.value = D.get(state, v.accountId).currency;
     },
     onSave: (v) => {
       const name = v.name.trim();
@@ -587,7 +639,7 @@ export const ruleForm = (app, { rule, kind = 'expense', preset } = {}) => {
       const known = new Set(rule ? D.budgetClash(rules, rule).map((x) => x.id) : []);
       const twin = D.budgetClash(rules, next).find((x) => !known.has(x.id));
       if (twin) throw new Error(`На категорию «${next.category}» уже есть бюджет «${twin.name}». Измени его или выбери другую категорию`);
-      app.commit((s) => D.put(s, D.reschedule(rule, next, app.today)), 'План обновлён');
+      app.commit((x) => remind.save(D.put(x, D.reschedule(rule, next, app.today)), { ruleId: next.id }), 'План обновлён');
       // Условия из прочитанного проверяет владелец, когда запись, к которой они относятся, уже есть
       const reviews = helper?.reviews(next.id) ?? [];
       if (!reviews.length) return true;
@@ -595,8 +647,9 @@ export const ruleForm = (app, { rule, kind = 'expense', preset } = {}) => {
       return false;
     },
     onDelete: rule && (() => app.commit((s) => D.remove(s, rule.id), 'Удалено из плана')),
-    sure: rule && D.papersOf(state, rule.id).length ? 'Точно удалить? Удалятся и её условия с документами' : undefined,
+    sure: rule && sureText(state, rule.id, app.today),
   });
+  remind.start(s.form);
   helper?.bind(s.form);
 };
 

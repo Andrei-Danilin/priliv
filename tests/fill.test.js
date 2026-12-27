@@ -20,8 +20,15 @@ test('поля формы из документа: прошедшая дата �
   assert.equal(items[1].text, '11,99 USD'); assert.equal(items[2].text, 'каждый месяц'); assert.deepEqual(items[3].values, { start: '2026-12-31' }); assert.equal(items[4].values.url, 'https://music.example');
   const year = planItems({ ...plan, interval: 12, start: '2024-12-25' }, o).items; assert.equal(year[2].text, 'раз в год'); assert.equal(year[3].values.start, '2027-12-25');
   const other = planItems({ ...plan, currency: 'GEL' }, o); assert.ok(!keys(other.items).includes('price')); assert.match(other.note, /11,99 GEL/);
-  assert.deepEqual(keys(planItems({ name: ' ', amount: -1, currency: 'USD', freq: 'daily', start: '31.12', end: '2020-01-01', site: 'javascript:x' }, o).items), []); assert.deepEqual(planItems(undefined, o).items, []);
+  assert.deepEqual(keys(planItems({ name: ' ', amount: -1, currency: 'USD', freq: 'daily', start: '31.12', end: '2020-01-01', site: 'javascript:x' }, o).items), []); assert.deepEqual(planItems(undefined, o).items, []); assert.match(planItems({ end: '2020-01-01' }, o).note, /закончился/);
   assert.deepEqual(keys(planItems({ ...plan, freq: null }, o).items), ['name', 'price', 'url']); // без повтора прошедшая дата ни о чём не говорит
+});
+test('дата из документа: короткий месяц не сбивает число, законченный срок не оживает', () => {
+  const start = (p, day) => { const r = planItems({ ...plan, ...p }, { ...o, today: day }); return [r.items.find((i) => i.key === 'start')?.values.start, r.note]; };
+  const [date, note] = start({}, '2027-02-05'); assert.equal(date, '2027-03-31'); assert.match(note, /28 февр 2027.*31-го/);
+  assert.equal(start({ interval: 12, start: '2024-02-29' }, '2026-12-26')[0], '2027-02-28'); // такого числа за год нет совсем
+  assert.equal(start({ freq: 'week', start: '2026-12-01' }, '2026-12-26')[0], '2026-12-29');
+  assert.deepEqual(start({ end: '2026-12-28' }, '2026-12-26'), [undefined, '']); assert.match(start({ end: '2026-12-01' }, '2026-12-26')[1], /закончился/); assert.equal(start({ end: '2026-12-01' }, '2026-12-26')[0], undefined);
 });
 test('введённое владельцем не меняется, расхождение видно', () => {
   const { items } = planItems(plan, o); const none = { touched: new Set(), saved: false };
@@ -29,6 +36,9 @@ test('введённое владельцем не меняется, расхо�
   const typed = split(items, { ...blank, name: 'Моя', amount: '10' }, { touched: new Set(['start']), saved: false }); assert.deepEqual([keys(typed.fill), keys(typed.differ)], [['url'], ['price', 'start']]);
   assert.deepEqual(keys(split(items, { ...blank, amount: '11,99' }, none).differ), []); assert.deepEqual(keys(split(items, { ...blank, amount: '11,99', currency: 'EUR' }, none).differ), ['price']);
   assert.deepEqual(keys(split(items, blank, { touched: new Set(), saved: true }).differ), ['start']);
+  const euro = split(items, { ...blank, currency: 'EUR' }, { touched: new Set(['currency']), saved: false }); assert.ok(!keys(euro.fill).includes('price')); assert.ok(keys(euro.differ).includes('price')); // выбранную валюту документ не меняет
+  const end = planItems({ ...plan, end: '2027-06-30' }, o).items; const at = (t) => keys(split(end, blank, t).fill).includes('end');
+  assert.deepEqual([at(none), at({ ...none, saved: true }), at({ touched: new Set(['end']), saved: false })], [true, false, false]);
 });
 test('условия подписки: документ, важное, удаление вместе с ней', () => {
   const file = termChanges({ name: 'Условия', date: '2026-01-01', terms: [term], notes: [] }, { place: { ruleId: 'r' }, today });
@@ -42,6 +52,16 @@ test('условия подписки: документ, важное, удал�
   assert.equal(undoChanges(next, logs(next)[0].id).done, 2);
   // то же условие другой подписки — не повтор
   const twin = (id) => { const f = termChanges({ name: 'Условия', date: '2026-01-01', terms: [term] }, { place: { ruleId: id }, today }); return inspect(next, prepare(next, f), today)[1].rival; }; assert.ok(twin('r').exact); assert.equal(twin('r2'), null);
+  // прежнее условие без предупреждения: новое предупреждение не пропадает как точный повтор
+  const { warn, ...calm } = next.items[D.papersOf(next, 'r').find((i) => i.type === 'term').id]; const old = D.put(next, calm, 9e12);
+  const again = inspect(old, prepare(old, file), today)[1].rival; assert.deepEqual([again.exact, again.fields], [false, ['warn']]);
+});
+test('заметки из документа подписки: относятся к ней, после удаления остаются без ссылки', () => {
+  const file = termChanges({ name: 'Условия', date: '2026-01-01', terms: [], notes: [{ name: 'Поддержка', text: 'Отвечает сутки', page: 1, quote: 'q' }] }, { place: { ruleId: 'r' }, today });
+  assert.deepEqual(prepare(state, file).flatMap((r) => r.errors), []);
+  const next = applyChanges(state, file, { today, uid }); const [note] = D.list(next, 'note'); assert.equal(note.ruleId, 'r');
+  const other = termChanges({ name: 'Условия', date: '2026-01-01', terms: [], notes: [{ name: 'Поддержка', text: 'Отвечает час', page: 1, quote: 'q' }] }, { place: { ruleId: 'r2' }, today }); assert.equal(inspect(next, prepare(next, other), today)[1].rival, null);
+  const left = D.get(D.remove(next, 'r'), note.id); assert.equal(left.text, 'Отвечает сутки'); assert.equal(left.ruleId, undefined);
 });
 test('условия из интернета: вместо страницы документа — адрес, цитата сверяется', () => {
   const url = 'https://music.example/terms'; const { page, ...web } = { ...term, url };

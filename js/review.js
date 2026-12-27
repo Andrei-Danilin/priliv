@@ -171,6 +171,7 @@ export const reviewSheet = (app, source, done = () => agentSheet(app), offerId, 
       return false;
     },
   });
+  if (again.skip) Object.assign(form.querySelector('[data-close]'), { textContent: 'Пропустить', onclick: again.skip });
   if (offerId) onDecline(app, form, offerId);
   const b = form.querySelector('[data-ai]');
   if (b) b.onclick = async () => {

@@ -12,15 +12,15 @@ export const important = (terms) => (terms.length ? `<div class="alert warn" dat
 /** Что ушло в поиск и какие страницы открывал агент. */
 export const trail = ({ queries, pages }) => `<details class="more"><summary>Запросы и страницы</summary>${queries.map((q) => `<p class="note">Поиск: ${esc(q)}</p>`).join('')}${pages.map(({ url }) => (webUrl(url) ? `<p class="note"><a href="${esc(webUrl(url))}" target="_blank" rel="noopener noreferrer">${esc(url)}</a></p>` : '')).join('')}</details>`;
 
-/** Прочитанное → файл правок и то, что нужно листу правок: исходник и сверка цитат. place — к чему относятся условия. */
-export const toReview = ({ got, by, source, pasted, web }, place, today) => {
-  const file = termChanges(got, { place, today, text: pasted, by, web: web?.name, bare: !web });
+/** Прочитанное → файл правок и то, что нужно листу правок: исходник и сверка цитат. place — к чему относятся условия, bare — сохранить документ и без условий. */
+export const toReview = ({ got, by, source, pasted, web }, place, today, bare = false) => {
+  const file = termChanges(got, { place, today, text: pasted, by, web: web?.name, bare });
   return { file, more: { source, ...(web && verifyPages(web.pages, file)), ...(pasted && verify([pasted], file)) } };
 };
 
 /**
  * Блок для формы расхода или дохода. once — можно ли записи быть разовой, repeat — повтор записи → поля формы.
- * Возвращает { html, bind(form), touch(имя поля), reviews(id записи) }.
+ * Возвращает { html, bind(form), touch(имя поля), has(имя поля), reviews(id записи) }.
  */
 export const assist = (app, { rule, kind, once, repeat }) => {
   const found = []; // прочитанное: { got, by, source?, pasted?, web?, fill, differ, note }
@@ -70,6 +70,6 @@ export const assist = (app, { rule, kind, once, repeat }) => {
     });
   };
   /** Правки по прочитанному, для уже сохранённой записи плана. Из интернета без условий сохранять нечего. */
-  const reviews = (ruleId) => found.filter((x) => !x.web || x.got.terms.length).map((x) => toReview(x, { ruleId }, app.today));
-  return { html, bind, touch: (name) => name && touched.add(name), reviews };
+  const reviews = (ruleId) => found.filter((x) => !x.web || x.got.terms.length).map((x) => toReview(x, { ruleId }, app.today, !x.web));
+  return { html, bind, touch: (name) => name && touched.add(name), has: (name) => touched.has(name), reviews };
 };

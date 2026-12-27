@@ -126,7 +126,7 @@ export const TYPES = {
     fields: {
       name: text('Заголовок', { req: true }), text: text('Текст', { req: true, max: 4000, hint: 'До 4000 знаков, своими словами или выжимка из документа. В расчётах не участвует' }),
       topic: text('Тема', { hint: 'Например «Переводы», «Комиссии», «Банк», «Налоги», «ИП», «Гражданство» или своя' }),
-      country: country('Страна'), serviceId: ref('service', 'Сервис'), accountId: ref('account', 'Счёт'),
+      country: country('Страна'), serviceId: ref('service', 'Сервис'), accountId: ref('account', 'Счёт'), ruleId: ref('rule', 'Запись плана', { hint: 'Например, подписка' }),
       docId: ref('doc', 'Документ'), page: num('Страница', { min: 1 }), quote: text('Цитата', { hint: 'Место в документе, на котором основана запись. Без номеров счетов и документов' }),
       ...CHECKED, from: date('Верно с'), to: date('Верно до', { hint: 'Последний день, когда это верно' }),
       ...SHARE,
@@ -148,6 +148,8 @@ export const TYPES = {
       freq: pick('Как часто', { once: 'Один раз', week: 'По неделям', month: 'По месяцам' }, { req: true }),
       interval: num('Раз в сколько недель или месяцев', { int: true, min: 1, def: 1 }),
       before: num('Предупредить за, дней', { int: true, max: 366, def: 7 }), note: text('Заметка'),
+      approx: bool('Дата примерная'),
+      ruleId: ref('rule', 'К записи плана'), txId: ref('tx', 'К операции', { hint: 'Если её нет в плане' }),
       doneTo: date('Сделано по', { owner: true, hint: 'Все даты до этой включительно отмечены' }),
     },
   },

@@ -129,11 +129,14 @@ export const webReview = (app, place, name, done) => webSheet(app, { name, site:
   reviewSheet(app, file, done, undefined, { ...more, trail: trail(x.web) });
   return false;
 } });
-/** Прочитанное из формы плана: листы правок один за другим. */
-export const reviewAll = (app, [first, ...rest], done) => (first ? reviewSheet(app, first.file, () => reviewAll(app, rest, done), undefined, first.more) : done());
+/** Прочитанное из формы плана: листы правок один за другим. Отказ от одного не отменяет следующие. */
+export const reviewAll = (app, [first, ...rest], done) => {
+  if (!first) { done(); return; }
+  const next = () => reviewAll(app, rest, done);
+  reviewSheet(app, first.file, next, undefined, { ...first.more, skip: next });
+};
 
-/** Без счёта разбирает документ или беседу о любом сервисе: к чему он относится, владелец выбирает на листе. */
-/** id — счёт или запись плана. */
+/** Без счёта разбирает документ или беседу о любом сервисе: к чему он относится, владелец выбирает на листе. id — счёт или запись плана. */
 export const readerSheet = (app, id, done) => {
   if (!app.ai) return aiForm(app, () => readerSheet(app, id, done));
   const ai = serviceOf(app.ai); const reader = ai.name;
