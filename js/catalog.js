@@ -1,7 +1,7 @@
 // Справочники: сервисы, где открыты счета, и тарифы переводов между ними. Сравнение способов.
 import * as D from './domain.js';
 import { TYPES, carry, fresh, filled } from './schema.js';
-import { esc, num, pct, about, fine, dayYear, plural, countries, countryName, raw } from './format.js';
+import { esc, num, pct, about, dayYear, plural, countries, countryName, raw, tariffText } from './format.js';
 import { sheet, over, input, select, check, showIf, uid } from './forms.js';
 import { askGemini, pageUrl, tariffTask, tariffValues } from './gemini.js';
 
@@ -24,7 +24,7 @@ export const servicesSheet = (app) => listSheet(() => servicesSheet(app), 'Се�
   return `<span class="main">${esc(x.name)}${small.map((t) => `<small>${esc(t)}</small>`).join('')}</span>`;
 }, 'Добавь банк, биржу или кошелёк, потом выбери его в счёте.', 'Добавить сервис', (id) => serviceForm(app, D.get(app.state, id)));
 
-const serviceForm = (app, service) => {
+export const serviceForm = (app, service) => {
   const x = service ?? { kind: 'bank' };
   const tied = service ? D.ofService(app.state, x.id).length : 0;
   const places = [...new Set([...D.residencies(app.state, app.today), ...(x.residencies ?? [])])];
@@ -50,7 +50,6 @@ const serviceForm = (app, service) => {
 };
 
 // ---------- тарифы ----------
-const tariffText = (r) => [(r.feePct || !(r.feeFixed || r.markupPct)) && pct(r.feePct, 3), r.feeFixed && `${fine(r.feeFixed)} ${r.feeCurrency}`, r.markupPct != null && `курс ${pct(r.markupPct, 3)}`].filter(Boolean).join(' + ');
 const daysText = (r) => {
   const [a, b] = [r.daysMin ?? r.daysMax, r.daysMax ?? r.daysMin];
   return a == null ? '' : `${a === b ? num(a) : `${num(a)}–${num(b)}`} ${plural(b, 'день', 'дня', 'дней')}`;
@@ -66,7 +65,7 @@ export const tariffsSheet = (app) => listSheet(() => tariffsSheet(app), 'Тар�
 const DEC = 'inputmode="decimal" autocomplete="off"';
 const NUMS = { feePct: 'Комиссия', feeFixed: 'Фиксированная комиссия', markupPct: 'Наценка в курсе', min: 'Сумма от', max: 'Сумма до', daysMin: 'Срок от', daysMax: 'Срок до' };
 const PERCENT = ['feePct', 'markupPct'];
-const tariffForm = (app, route) => {
+export const tariffForm = (app, route) => {
   const { state } = app;
   const r = route ?? {};
   const start = Object.fromEntries(Object.keys(NUMS).map((k) => [k, raw(r[k])]));

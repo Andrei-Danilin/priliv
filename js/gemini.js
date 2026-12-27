@@ -31,7 +31,7 @@ export const TERMS = {
       quote: { type: 'string', description: 'Дословная цитата до 200 знаков на языке документа' },
     }) },
     notes: { type: 'array', items: object({
-      name: { type: 'string', description: 'По-русски, коротко: о чём запись' }, text: { type: 'string', description: 'По-русски, до 900 знаков' },
+      name: { type: 'string', description: 'По-русски, коротко: о чём запись' }, text: { type: 'string', description: 'По-русски, до 3000 знаков' },
       page: { type: 'integer', description: 'Номер страницы файла, с 1' }, quote: { type: 'string', description: 'Дословная цитата до 200 знаков на языке документа' },
     }) },
   }),

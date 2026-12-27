@@ -1,6 +1,6 @@
 // Проверка новых записей перед добавлением: повторы, разные значения для одного и того же, сомнительные числа и сроки.
 // Ничего не исправляет: находит похожую запись и собирает правки по решению владельца. Без DOM и сети.
-import { TYPES, isObj, filled } from './schema.js';
+import { TYPES, isObj, isShared, filled } from './schema.js';
 import { list, addDays } from './domain.js';
 import { refs } from './changes.js';
 import { snapshot, stateOf } from './snapshot.js';
@@ -165,7 +165,7 @@ export const forCompare = (state, rows, today) => {
   const places = new Set(added.flatMap(({ r }) => place(r.after)));
   const touched = new Set(rows.filter((r) => r.before).map((r) => r.id));
   // Прежние записи базы знаний и правила государств уходят, только если владелец отметил, что агенту можно их читать. Лимиты видны всегда
-  const mayRead = (x) => x.share === true || (x.type !== 'note' && x.type !== 'law') || x.kind === 'limit';
+  const mayRead = (x) => isShared(x) || (x.type !== 'note' && x.type !== 'law') || x.kind === 'limit';
   const kept = COMPARED.flatMap((t) => list(state, t)).filter(mayRead).filter((x) => !touched.has(x.id) && !(x.to < today)).filter((x) => { const p = place(x); return p.length ? p.some((v) => places.has(v)) : x.type !== 'law' && x.type !== 'note'; });
   return { fresh: added.map(({ r, n }) => show(r.after, n)), old: kept.map(show), ids: kept.map((x) => x.id) };
 };

@@ -49,7 +49,9 @@ export const remove = (state, id, now = Date.now()) => {
 
 /** Документы и условия счёта. Удаляются вместе с ним. */
 export const papersOf = (state, accountId) => ['doc', 'term'].flatMap((t) => list(state, t)).filter((i) => i.accountId === accountId);
-export const removeAccount = (state, id, now = Date.now()) => papersOf(state, id).reduce((s, i) => remove(s, i.id, now), remove(state, id, now));
+/** Записи базы знаний остаются без ссылки на удалённое: сам текст ещё может пригодиться. */
+const unlink = (state, field, id, now) => list(state, 'note').filter((n) => n[field] === id).reduce((s, { [field]: _, ...n }) => put(s, n, now), state);
+export const removeAccount = (state, id, now = Date.now()) => papersOf(state, id).reduce((s, i) => remove(s, i.id, now), unlink(remove(state, id, now), 'accountId', id, now));
 
 const sumOn = (state, accountId, txs, today) => txs.filter((t) => t.date <= today).reduce((s, t) => s + effects(state, t).filter(([id]) => id === accountId).reduce((x, [, d]) => x + d, 0), 0);
 const shift = (state, id, by, now) => { const a = get(state, id); return a && by ? put(state, { ...a, opening: (a.opening || 0) + by }, now) : state; };
@@ -70,7 +72,7 @@ export const removeStatement = (state, docId, today, now = Date.now()) => {
 /** Тарифы, лимиты и документы описывают сам сервис и удаляются с ним, счета остаются без сервиса. */
 export const ofService = (state, id) => ['route', 'law', 'doc', 'term'].flatMap((t) => list(state, t)).filter((i) => [i.serviceId, i.fromServiceId, i.toServiceId].includes(id));
 export const removeService = (state, id, now = Date.now()) => {
-  const next = [{ id }, ...ofService(state, id)].reduce((s, i) => remove(s, i.id, now), state);
+  const next = [{ id }, ...ofService(state, id)].reduce((s, i) => remove(s, i.id, now), unlink(state, 'serviceId', id, now));
   return list(next, 'account').filter((a) => a.serviceId === id).reduce((s, { serviceId, ...a }) => put(s, a, now), next);
 };
 
@@ -716,11 +718,15 @@ export const offers = (state, fromId, toId, amount) => {
   const price = (o) => o.pct ?? o.own.avg;
   return [...found, ...rest].sort((x, y) => y.fits - x.fits || price(x) - price(y));
 };
+/** Пора проверить снова: по назначенной дате или через reviewDays после прошлой проверки. */
+export const reviewDue = (state, item, today) => {
+  const again = item.checkAgain ?? (item.checkedOn && addDays(item.checkedOn, get(state, 'settings')?.reviewDays ?? 365));
+  return !!again && again <= today;
+};
 /** 'unconfirmed' — нет источника или даты проверки, 'stale' — пора проверить снова. */
 export const checkState = (state, item, today) => {
   if (!item.source || !item.checkedOn) return 'unconfirmed';
-  const again = item.checkAgain ?? addDays(item.checkedOn, get(state, 'settings')?.reviewDays ?? 365);
-  return again <= today ? 'stale' : '';
+  return reviewDue(state, item, today) ? 'stale' : '';
 };
 
 // ---------- оплата через обмен ----------

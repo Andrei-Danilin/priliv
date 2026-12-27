@@ -58,6 +58,16 @@ export const freqText = (r) => {
   return `${d} числа${n === 1 ? '' : `, раз в ${n} ${plural(n, 'месяц', 'месяца', 'месяцев')}`}`;
 };
 
+// ---------- цены ----------
+/** Цена тарифа одной строкой. */
+export const tariffText = (r) => [(r.feePct || !(r.feeFixed || r.markupPct)) && pct(r.feePct, 3), r.feeFixed && `${fine(r.feeFixed)} ${r.feeCurrency}`, r.markupPct != null && `курс ${pct(r.markupPct, 3)}`].filter(Boolean).join(' + ');
+/** Значение условия счёта: процент, сумма или дни с пределами. */
+export const termValue = (t) => {
+  if (t.value == null) return '';
+  const main = t.unit === 'pct' ? pct(t.value, 3) : t.unit === 'days' ? `${num(t.value)} ${plural(t.value, 'день', 'дня', 'дней')}` : t.value === 0 ? 'бесплатно' : `${num(t.value)} ${t.currency}`;
+  return [main, t.min != null && `не меньше ${num(t.min)} ${t.currency}`, t.max != null && `не больше ${num(t.max)} ${t.currency}`].filter(Boolean).join(', ');
+};
+
 // ---------- валюты ----------
 const CRYPTO = ['USDT', 'USDC', 'DAI', 'BTC', 'ETH', 'SOL', 'TON', 'TRX', 'BNB'];
 const curNames = new Intl.DisplayNames('ru', { type: 'currency' });

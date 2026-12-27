@@ -2,7 +2,6 @@
 import * as D from './domain.js';
 import { TYPES, isObj } from './schema.js';
 import { readChanges, prepare, applyChanges, undoChanges, logs } from './changes.js';
-import { forAgent } from './agent.js';
 import { esc, dayYear, plural } from './format.js';
 import { sheet, input, check, uid } from './forms.js';
 import { named, inspect, choices, decide, forCompare, withPairs } from './conflicts.js';
@@ -54,8 +53,8 @@ export const agentSheet = (app) => {
   const row = (l) => `<li><button type="button" class="row ${l.undone ? 'off' : ''}" data-log="${esc(l.id)}"><span class="main">${esc(l.title)}<small>${dayYear(l.date)}, ${count(l.changes.length)}${l.by ? `, ${esc(l.by)}` : ''}</small>${l.undone ? '<em class="soft">отменено</em>' : ''}</span></button></li>`;
   const s = sheet({
     title: 'Правки агента', save: 'Дальше', back: () => agentSheet(app),
-    body: `${offers.length ? `<section><h3>Ждут решения</h3><ul class="rows">${offers.map(offerRow).join('')}</ul></section>` : ''}<section><h3>Данные для агента</h3><p class="note">Записи, остатки и инструкция одним файлом. Он не зашифрован: давай его только агенту, которому доверяешь.</p>
-        ${check('Показать личное', 'priv', false, 'Гражданства, резидентства, декларации, где лежат документы.')}
+    body: `${offers.length ? `<section><h3>Ждут решения</h3><ul class="rows">${offers.map(offerRow).join('')}</ul></section>` : ''}<section><h3>Данные для агента</h3><p class="note">Все записи с базой знаний, остатки и инструкция одним файлом. Он не зашифрован: давай его только агенту, которому доверяешь.</p>
+        ${check('Показать личное', 'priv', false, 'Гражданства, резидентства, декларации, где лежат документы. Записи базы знаний входят всегда.')}
         <button type="button" class="btn ghost" data-give="copy">Скопировать</button><button type="button" class="btn ghost" data-give="file">Сохранить файл</button></section>
       <section><h3>Разобрать документ</h3><p class="note">Договор, условия биржи или выжимка из беседы превратятся в записи с источником и цитатой. Скопируй инструкцию в Claude, Gemini или другой чат, приложи документ, а ответ загрузи ниже. Названия твоих сервисов и счетов уйдут в этот чат вместе с инструкцией. Остатков в ней нет.</p>
         <button type="button" class="btn ghost" data-guide="copy">Скопировать инструкцию</button><button type="button" class="btn ghost" data-guide="file">Сохранить инструкцию файлом</button>
@@ -82,10 +81,11 @@ export const agentSheet = (app) => {
       return;
     }
     if (b.dataset.read !== undefined) { app.read(); return; }
+    const priv = s.form.elements.priv.checked;
     const how = b.dataset.guide;
-    const text = how ? guide(context(app.state, app.today)) : JSON.stringify(forAgent(app.state, { today: app.today, priv: s.form.elements.priv.checked }));
+    if (b.dataset.give === 'file') { app.exportAll(priv); return; }
+    const text = how ? guide(context(app.state, app.today)) : app.exportText(priv);
     if (how === 'file') { app.download('priliv-instrukciya.txt', 'text/plain', text); return; }
-    if (b.dataset.give === 'file') { app.download(`priliv-agent-${app.today}.json`, 'application/json', text); return; }
     navigator.clipboard.writeText(text).then(() => { b.textContent = 'Скопировано'; }, () => s.complain(new Error('Браузер не дал скопировать. Сохрани файл')));
   });
 };
