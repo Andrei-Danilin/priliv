@@ -4,14 +4,15 @@
 //   { id, base?, set: { поле: значение } }   изменить поля; null очищает поле
 //   { id, base?, remove: true }              удалить
 // base — updatedAt записи, которую видел агент. Если она с тех пор изменилась, правка не применяется.
-import { get, list, put, remove } from './domain.js';
-import { TYPES, problems } from './schema.js';
+import { get, list, put, remove, merge } from './domain.js';
+import { TYPES, problems, isObj } from './schema.js';
 
 export const FORMAT = 'priliv-changes';
 const MAX = 500;
 const KEEP_LOGS = 50;
+const TEXT = 1000; // знаков в одном тексте правки, если в схеме у поля нет своего предела max
+const tooLong = (v, max = TEXT) => (typeof v === 'string' ? v.length > max : Array.isArray(v) ? v.some((x) => tooLong(x)) : isObj(v) && Object.entries(v).some(([k, x]) => tooLong(k) || tooLong(x)));
 const SINGLE = ['settings', 'rates'];
-const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const empty = (v) => v === undefined || v === null || v === '';
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const fieldsOf = (type) => (typeof type === 'string' && Object.hasOwn(TYPES, type) && !TYPES[type].system ? TYPES[type].fields : null);
@@ -59,6 +60,7 @@ const draft = (state, c) => {
   for (const [k, v] of Object.entries(set)) {
     if (!Object.hasOwn(fields, k)) errors.push(`Неизвестное поле «${k}»`);
     else if (fields[k].owner) errors.push(`${fields[k].label}: ставит только приложение или ты`);
+    else if (tooLong(v, fields[k].t === 'text' ? fields[k].max : TEXT)) errors.push(`${fields[k].label}: текст длиннее ${(fields[k].t === 'text' && fields[k].max) || TEXT} знаков`);
     else if (empty(v)) delete after[k];
     else after[k] = v;
   }
@@ -138,4 +140,24 @@ export const undoChanges = (state, logId, now = Date.now()) => {
   skipped.push(...fresh);
   const done = log.changes.length - skipped.length;
   return { state: done ? put(next, { ...log, undone: true }, now) : state, done, skipped };
+};
+
+// ---------- восстановление из копии ----------
+/**
+ * Что даст слияние с копией: next — итог, added — новые записи, updated — в копии правка позже,
+ * gone — записи копии, удалённые здесь позже неё (они не вернутся), same — без изменений. Повреждённая копия — ошибка.
+ */
+export const restorePlan = (state, data) => {
+  if (data?.v !== 1 || !isObj(data.items)) throw new Error('Неизвестный формат данных');
+  for (const [id, r] of Object.entries(data.items)) if (!isObj(r) || r.id !== id || typeof r.type !== 'string' || !Number.isFinite(r.updatedAt)) throw new Error('Файл копии повреждён');
+  const next = merge(state, data);
+  const out = { next, added: 0, updated: 0, gone: 0, same: 0 };
+  for (const [id, r] of Object.entries(data.items)) {
+    const l = state.items[id];
+    if (!l) out.added++;
+    else if (next.items[id] !== l) out.updated++;
+    else if (l.deleted && !r.deleted) out.gone++;
+    else out.same++;
+  }
+  return out;
 };

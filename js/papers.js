@@ -1,35 +1,29 @@
 // Документы счёта и условия из них: комиссии, лимиты, сроки. Сам файл в приложении не хранится.
 import * as D from './domain.js';
-import { TYPES, problems, carry } from './schema.js';
-import { esc, num, pct, dayYear, plural } from './format.js';
+import { TYPES, carry, fresh, filled } from './schema.js';
+import { esc, dayYear, plural, raw, termValue } from './format.js';
 import { importSheet } from './import.js';
 import { readerSheet } from './reader.js';
-import { sheet, input, select, seg, showIf, uid } from './forms.js';
+import { sheet, over, shut, input, select, seg, showIf, uid } from './forms.js';
 
 const opts = (type, field) => Object.entries(TYPES[type].fields[field].options);
 const label = (type, field, v) => TYPES[type].fields[field].options[v] ?? '';
 const TERM_FORM = 'kind value unit min max currency text from to docId page quote confirmed'.split(' ');
 const DOC_FORM = 'kind name date from to original'.split(' ');
 
-/** Число для поля ввода без округления: комиссия бывает 0,125 %. */
-export const raw = (v) => (v == null ? '' : String(v).replace('.', ','));
-export const fresh = (item) => { const [p] = problems(item); if (p) throw new Error(p.text); return item; };
-export const filled = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== '' && v != null));
 
-export const termValue = (t) => {
-  if (t.value == null) return '';
-  const main = t.unit === 'pct' ? pct(t.value, 3) : t.unit === 'days' ? `${num(t.value)} ${plural(t.value, 'день', 'дня', 'дней')}` : t.value === 0 ? 'бесплатно' : `${num(t.value)} ${t.currency}`;
-  return [main, t.min != null && `не меньше ${num(t.min)} ${t.currency}`, t.max != null && `не больше ${num(t.max)} ${t.currency}`].filter(Boolean).join(', ');
-};
+/** Записи счёта и его сервиса. */
+const papersOf = (state, type, acc) => D.list(state, type).filter((i) => i.accountId === acc.id || (acc.serviceId && i.serviceId === acc.serviceId));
+const docsOf = (state, acc) => papersOf(state, 'doc', acc).sort((a, b) => ((a.date ?? a.to) < (b.date ?? b.to) ? 1 : -1));
 
 /** Всё, что известно об условиях счёта: его собственные записи и записи его сервиса. */
 export const papersSheet = (app, accountId) => {
   const { state, today } = app;
   const acc = D.get(state, accountId);
-  const mine = (type) => D.list(state, type).filter((i) => i.accountId === acc.id || (acc.serviceId && i.serviceId === acc.serviceId));
+  const mine = (type) => papersOf(state, type, acc);
   const old = (t) => !!t.to && t.to < today;
   const terms = mine('term').sort((a, b) => old(a) - old(b) || label('term', 'kind', a.kind).localeCompare(label('term', 'kind', b.kind)));
-  const docs = mine('doc').sort((a, b) => ((a.date ?? a.to) < (b.date ?? b.to) ? 1 : -1));
+  const docs = docsOf(state, acc);
   const termRow = (t) => {
     const doc = D.get(state, t.docId);
     const small = [t.text, doc && `${doc.name}${t.page ? `, с. ${t.page}` : ''}`, old(t) ? `Действовало до ${dayYear(t.to)}` : t.from > today && `Начнёт действовать ${dayYear(t.from)}`].filter(Boolean);
@@ -37,7 +31,7 @@ export const papersSheet = (app, accountId) => {
   };
   const docRow = (d) => `<li><button type="button" class="row" data-doc="${esc(d.id)}"><span class="main">${esc(d.name)}<small>${esc(label('doc', 'kind', d.kind))}, ${d.kind === 'statement' ? `${dayYear(d.from)} – ${dayYear(d.to)}` : dayYear(d.date)}</small></span></button></li>`;
   const s = sheet({
-    title: acc.name,
+    title: acc.name, back: () => papersSheet(app, accountId),
     body: `<section><h3>Условия</h3>${terms.length ? `<ul class="rows">${terms.map(termRow).join('')}</ul>` : '<p class="note">Внеси комиссии, лимиты и ограничения из тарифов счёта.</p>'}
         <button type="button" class="btn ghost" data-new="term">Добавить условие</button></section>
       <section><h3>Документы</h3>${docs.length ? `<ul class="rows">${docs.map(docRow).join('')}</ul>` : '<p class="note">Запиши, какой документ есть и где он лежит. Сам файл в приложении не хранится.</p>'}
@@ -49,17 +43,23 @@ export const papersSheet = (app, accountId) => {
     const b = e.target.closest('[data-term],[data-doc],[data-new]');
     if (!b) return;
     const { term, doc, new: add } = b.dataset;
-    if (add === 'csv') importSheet(app, accountId, () => papersSheet(app, accountId));
-    else if (add === 'read') readerSheet(app, accountId, () => papersSheet(app, accountId));
-    else if (term || add === 'term') termForm(app, accountId, D.get(app.state, term), docs);
-    else docForm(app, accountId, D.get(app.state, doc));
+    // Загрузка идёт в несколько листов, в конце последний закрывается сам (shut)
+    if (add === 'csv') over(() => importSheet(app, accountId, shut));
+    else if (add === 'read') over(() => readerSheet(app, accountId, shut));
+    else if (term || add === 'term') over(() => termForm(app, accountId, D.get(app.state, term)));
+    else over(() => docForm(app, accountId, D.get(app.state, doc)));
   });
 };
 
-/** После сохранения и удаления возвращаемся к списку, лист не закрывается. */
-const back = (app, accountId, change, text) => { app.commit(change, text); papersSheet(app, accountId); return false; };
+/** Открыть условие или документ не со счёта. У записи сервиса берётся любой его счёт, без счетов показать её негде. */
+export const paperForm = (app, item) => {
+  const acc = D.get(app.state, item.accountId) ?? D.list(app.state, 'account').find((a) => a.serviceId === item.serviceId);
+  if (!acc) return app.toast('Сначала добавь счёт в этом сервисе');
+  return (item.type === 'term' ? termForm : docForm)(app, acc.id, item);
+};
 
-const termForm = (app, accountId, term, docs) => {
+const termForm = (app, accountId, term) => {
+  const docs = docsOf(app.state, D.get(app.state, accountId));
   const t = term ?? { kind: 'transfer', unit: 'pct' };
   const start = { value: raw(t.value), min: raw(t.min), max: raw(t.max) };
   const cur = t.currency ?? D.get(app.state, accountId).currency;
@@ -97,9 +97,9 @@ const termForm = (app, accountId, term, docs) => {
       const money = (value !== undefined && v.unit === 'sum') || range.min !== undefined || range.max !== undefined;
       const next = { ...carry(term, TERM_FORM), ...(term ? {} : { accountId }), id: term?.id ?? uid(), type: 'term', confirmed: true,
         ...filled({ kind: v.kind, value, unit: value === undefined ? '' : v.unit, ...range, currency: money ? v.currency : '', text: v.text.trim(), from: v.from, to: v.to, docId: v.docId ?? t.docId, page, quote: v.quote.trim() }) };
-      return back(app, accountId, (s) => D.put(s, fresh(next)), 'Условие сохранено');
+      app.commit((s) => D.put(s, fresh(next)), 'Условие сохранено');
     },
-    onDelete: term && (() => back(app, accountId, (s) => D.remove(s, term.id), 'Условие удалено')),
+    onDelete: term && (() => app.commit((s) => D.remove(s, term.id), 'Условие удалено')),
   });
 };
 
@@ -117,9 +117,9 @@ const docForm = (app, accountId, doc) => {
     onSave: (v) => {
       const dates = v.kind === 'statement' ? { from: v.from, to: v.to } : { date: v.date };
       const next = { ...carry(doc, DOC_FORM), ...(doc ? {} : { accountId }), id: doc?.id ?? uid(), type: 'doc', ...filled({ kind: v.kind, name: v.name.trim(), ...dates, original: v.original.trim() }) };
-      return back(app, accountId, (s) => D.put(s, fresh(next)), 'Документ сохранён');
+      app.commit((s) => D.put(s, fresh(next)), 'Документ сохранён');
     },
-    onDelete: doc && (() => back(app, accountId, (s) => (loaded ? D.removeStatement(s, doc.id, app.today) : D.remove(s, doc.id)), 'Документ удалён')),
+    onDelete: doc && (() => app.commit((s) => (loaded ? D.removeStatement(s, doc.id, app.today) : D.remove(s, doc.id)), 'Документ удалён')),
     sure: loaded ? `Точно удалить? Удалятся и ${loaded} ${plural(loaded, 'операция', 'операции', 'операций')} из выписки` : 'Точно удалить? Условия из него останутся',
   });
 };

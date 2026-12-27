@@ -49,7 +49,9 @@ export const remove = (state, id, now = Date.now()) => {
 
 /** Документы и условия счёта. Удаляются вместе с ним. */
 export const papersOf = (state, accountId) => ['doc', 'term'].flatMap((t) => list(state, t)).filter((i) => i.accountId === accountId);
-export const removeAccount = (state, id, now = Date.now()) => papersOf(state, id).reduce((s, i) => remove(s, i.id, now), remove(state, id, now));
+/** Записи базы знаний остаются без ссылки на удалённое: сам текст ещё может пригодиться. */
+const unlink = (state, field, id, now) => list(state, 'note').filter((n) => n[field] === id).reduce((s, { [field]: _, ...n }) => put(s, n, now), state);
+export const removeAccount = (state, id, now = Date.now()) => papersOf(state, id).reduce((s, i) => remove(s, i.id, now), unlink(remove(state, id, now), 'accountId', id, now));
 
 const sumOn = (state, accountId, txs, today) => txs.filter((t) => t.date <= today).reduce((s, t) => s + effects(state, t).filter(([id]) => id === accountId).reduce((x, [, d]) => x + d, 0), 0);
 const shift = (state, id, by, now) => { const a = get(state, id); return a && by ? put(state, { ...a, opening: (a.opening || 0) + by }, now) : state; };
@@ -70,7 +72,7 @@ export const removeStatement = (state, docId, today, now = Date.now()) => {
 /** Тарифы, лимиты и документы описывают сам сервис и удаляются с ним, счета остаются без сервиса. */
 export const ofService = (state, id) => ['route', 'law', 'doc', 'term'].flatMap((t) => list(state, t)).filter((i) => [i.serviceId, i.fromServiceId, i.toServiceId].includes(id));
 export const removeService = (state, id, now = Date.now()) => {
-  const next = [{ id }, ...ofService(state, id)].reduce((s, i) => remove(s, i.id, now), state);
+  const next = [{ id }, ...ofService(state, id)].reduce((s, i) => remove(s, i.id, now), unlink(state, 'serviceId', id, now));
   return list(next, 'account').filter((a) => a.serviceId === id).reduce((s, { serviceId, ...a }) => put(s, a, now), next);
 };
 
@@ -212,16 +214,61 @@ export const balances = (state, onDate) => {
 };
 
 // ---------- доходы и декларации ----------
-/** За сколько дней до срока напоминать о декларации. */
+/** За сколько дней до срока напоминать о декларации: раз в год и чаще. */
 export const FILING_DAYS = 30;
-/** Все сроки подачи по порядку. Доход относится к году своей даты, суммы не пересчитываются: у каждой страны свой курс. */
-export const declarations = (state, today) => list(state, 'law').filter((l) => l.kind === 'declaration').flatMap((law) => law.due.map(({ year, date }) => {
-  const filing = list(state, 'filing').find((f) => f.lawId === law.id && f.year === year);
-  const txs = list(state, 'tx').filter((t) => t.kind === 'income' && t.declarationIds?.includes(law.id) && t.date.startsWith(`${year}-`));
-  const sums = {};
-  for (const t of txs) { const c = state.items[t.accountId]?.currency ?? ''; sums[c] = (sums[c] ?? 0) + t.amount; }
-  return { law, year, date, filing, n: txs.length, sums, state: filing ? 'filed' : date < today ? 'late' : date <= addDays(today, FILING_DAYS) ? 'soon' : 'later' };
-})).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.law.name.localeCompare(b.law.name)));
+const PERIOD_DAYS = 10;
+const STEP = { month: 1, quarter: 3 };
+/** Сроки одной декларации: [{ year, month, date }]. month — первый месяц периода, у годовой его нет. Повторяющиеся — до to и ещё ближайший после today. */
+const lawDates = (law, today, to) => {
+  const step = STEP[law.every];
+  if (!step) return law.due ?? [];
+  const out = [];
+  for (let i = 0; i < 600; i++) {
+    const date = addMonths(law.start, step * i);
+    if (date > to && out.at(-1)?.date >= today) break;
+    const [y, m] = parts(date);
+    const first = Math.floor((y * 12 + m - 1) / step) * step - (law.lag ?? 1) * step;
+    const [year, month] = [Math.floor(first / 12), (first % 12) + 1];
+    if (law.to && `${year}-${pad(month)}-01` > law.to) break;
+    out.push({ year, month, date });
+  }
+  return out;
+};
+/** Запись плана с налогом за период. id вычисляется: оплату видно, даже если саму запись потом удалили, и два устройства не создадут две. */
+export const taxRuleId = (lawId, year, month) => `tax-${lawId}-${year}${month ? `-${pad(month)}` : ''}`;
+/**
+ * Налог за период: { state, date, rule, tx }. paid — оплачен, none — платить нечего, planned — сумма в плане,
+ * paused — в плане, но на паузе, open — сумма ещё неизвестна. Оплата сверяется так же, как в прогнозе: по записи плана и её дате. null — декларация без платежа.
+ */
+const taxOf = (state, law, { year, month, date }, filing) => {
+  const id = taxRuleId(law.id, year, month);
+  const rule = get(state, id);
+  const tx = list(state, 'tx').find((t) => t.ruleId === id && (!rule || t.ruleDate === rule.start));
+  if (!law.pay && !rule && !tx) return null;
+  const due = rule?.start ?? addDays(date, law.payAfter ?? 0);
+  return { state: tx ? 'paid' : filing?.noTax || rule?.skips?.includes(rule.start) ? 'none' : rule?.paused ? 'paused' : rule ? 'planned' : 'open', date: due, rule, tx };
+};
+/**
+ * Все сроки подачи по порядку. Доход относится к периоду по своей дате, суммы не пересчитываются: у каждой страны свой курс.
+ * Подача за период, которого в расписании больше нет, остаётся в списке.
+ */
+export const declarations = (state, today, to = addDays(today, FILING_DAYS)) => list(state, 'law').filter((l) => l.kind === 'declaration').flatMap((law) => {
+  const filings = list(state, 'filing').filter((f) => f.lawId === law.id);
+  const of = (d) => filings.find((f) => f.year === d.year && f.month === d.month);
+  const dates = lawDates(law, today, to);
+  const past = filings.filter((f) => (f.month || law.every) && !dates.some((d) => of(d) === f)).map((f) => ({ ...f, date: f.due ?? f.date }));
+  const income = list(state, 'tx').filter((t) => t.kind === 'income' && t.declarationIds?.includes(law.id));
+  return [...past, ...dates].map(({ year, month, date }) => {
+    const filing = of({ year, month });
+    const from = `${year}-${pad(month ?? 1)}-01`;
+    const till = endOfMonth(addMonths(from, month ? (STEP[law.every] ?? 1) - 1 : 11));
+    const txs = income.filter((t) => t.date >= from && t.date <= till);
+    const sums = {};
+    for (const t of txs) { const c = state.items[t.accountId]?.currency ?? ''; sums[c] = (sums[c] ?? 0) + t.amount; }
+    const soon = addDays(today, month ? PERIOD_DAYS : FILING_DAYS);
+    return { law, year, ...(month && { month }), date, filing, tax: taxOf(state, law, { year, month, date }, filing), n: txs.length, sums, state: filing ? 'filed' : date < today ? 'late' : date <= soon ? 'soon' : 'later' };
+  });
+}).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.law.name.localeCompare(b.law.name)));
 /** Чего не хватает, чтобы подтвердить доход. */
 export const incomeGaps = (tx) => [!tx.origin && 'origin', !tx.proof && 'proof', !tx.declarationIds?.length && 'declarations'].filter(Boolean);
 
@@ -348,6 +395,63 @@ export const pending = (state, today, to) => {
   }
   return out.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.rule.name.localeCompare(b.rule.name)));
 };
+
+// ---------- напоминания ----------
+/**
+ * Неотмеченные даты своего напоминания до to и ещё ближайшая после today.
+ * Пропущенные подряд — одна, последняя: отметка закрывает и более ранние.
+ */
+const ownDates = (r, today, to) => {
+  const from = r.doneTo ? addDays(r.doneTo, 1) : r.start;
+  const ahead = addMonths([r.start, from, today].reduce(maxDate), (r.interval || 1) + 1);
+  const all = occurrences(r, from, maxDate(to, ahead));
+  const past = all.filter((d) => d < today);
+  return [...past.slice(-1), ...all.slice(past.length).filter((d, i) => !i || d <= to)];
+};
+/** Ближайшая неотмеченная дата напоминания или undefined, если всё сделано. */
+export const nextOwn = (r, today) => ownDates(r, today, today)[0];
+/** Разовое и уже сделанное: в списке его нет, но запись остаётся. */
+export const doneReminders = (state) => list(state, 'reminder').filter((r) => r.freq === 'once' && r.doneTo >= r.start).sort((a, b) => b.doneTo.localeCompare(a.doneTo));
+/** Сохранение из формы, где показана ближайшая дата shown: новое расписание начинается с выбранной даты, прежние отметки к нему не относятся. */
+export const remindAgain = (prev, next, shown) => {
+  if (prev && next.start === shown && prev.freq === next.freq && (prev.interval || 1) === (next.interval || 1)) return { ...next, start: prev.start, ...(prev.doneTo && { doneTo: prev.doneTo }) };
+  const { doneTo, ...clean } = next;
+  return clean;
+};
+
+/**
+ * Всё, что нужно сделать к сроку, до даты to: расходы плана, подача деклараций, налоги и свои напоминания.
+ *   { kind: 'rule' | 'filing' | 'tax' | 'own', key, name, date, state: 'late' | 'soon' | 'later', before — за сколько дней предупредить,
+ *     source — строка pending() или declarations(), запись reminder }
+ * Налог с известной суммой — обычный расход плана, поэтому второй раз не выводится.
+ */
+export const deadlines = (state, today, to) => {
+  const at = (date, before) => (date < today ? 'late' : date <= addDays(today, before) ? 'soon' : 'later');
+  const rules = pending(state, today, to).filter((p) => p.rule.kind === 'expense')
+    .map((p) => ({ kind: 'rule', key: p.rule.id, name: p.rule.name, date: p.date, state: at(p.date, 0), before: 0, source: p }));
+  const laws = declarations(state, today, to).flatMap((d) => {
+    const before = d.month ? PERIOD_DAYS : FILING_DAYS;
+    const key = `${d.law.id}-${d.year}${d.month ? `-${d.month}` : ''}`;
+    return [...(d.filing ? [] : [{ kind: 'filing', key, name: d.law.name, date: d.date, state: d.state, before, source: d }]),
+      ...(['open', 'paused'].includes(d.tax?.state) ? [{ kind: 'tax', key, name: d.law.name, date: d.tax.date, state: at(d.tax.date, before), before, source: d }] : [])];
+  });
+  const own = list(state, 'reminder').flatMap((r) => ownDates(r, today, to).map((date) => ({ kind: 'own', key: r.id, name: r.name, date, state: at(date, r.before ?? 7), before: r.before ?? 7, source: r })));
+  return [...rules, ...laws, ...own].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.name.localeCompare(b.name)));
+};
+/** Список для экрана: всё просроченное и на 30 дней вперёд, а дальше — только ближайший срок того, чего в этих днях нет. */
+export const NEAR_DAYS = 30;
+export const reminders = (state, today) => {
+  const near = addDays(today, NEAR_DAYS);
+  const seen = new Set();
+  return deadlines(state, today, addMonths(today, 13)).filter((x) => {
+    const id = `${x.kind}|${x.source.law?.id ?? x.key}`;
+    if (x.date > near && seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
+};
+/** О чём предупредить: расходы плана — когда день прошёл, остальное — и заранее. */
+export const urgent = (items) => items.filter((x) => x.state !== 'later' && (x.kind !== 'rule' || x.state === 'late'));
 
 /** Бюджет («понемногу весь месяц»): сколько запланировано, потрачено и осталось в месяце. */
 export const budgetMonth = (state, rule, month, today) => {
@@ -614,11 +718,15 @@ export const offers = (state, fromId, toId, amount) => {
   const price = (o) => o.pct ?? o.own.avg;
   return [...found, ...rest].sort((x, y) => y.fits - x.fits || price(x) - price(y));
 };
+/** Пора проверить снова: по назначенной дате или через reviewDays после прошлой проверки. */
+export const reviewDue = (state, item, today) => {
+  const again = item.checkAgain ?? (item.checkedOn && addDays(item.checkedOn, get(state, 'settings')?.reviewDays ?? 365));
+  return !!again && again <= today;
+};
 /** 'unconfirmed' — нет источника или даты проверки, 'stale' — пора проверить снова. */
 export const checkState = (state, item, today) => {
   if (!item.source || !item.checkedOn) return 'unconfirmed';
-  const again = item.checkAgain ?? addDays(item.checkedOn, get(state, 'settings')?.reviewDays ?? 365);
-  return again <= today ? 'stale' : '';
+  return reviewDue(state, item, today) ? 'stale' : '';
 };
 
 // ---------- оплата через обмен ----------

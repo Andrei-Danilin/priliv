@@ -1,11 +1,23 @@
 // Проверка самой проверки: ответы Gemini придуманы, ключ настоящим не бывает.
 import test from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs'; import path from 'node:path';
-import { check, CASES } from './live/gemini.mjs';
+import { check, CASES, LONG } from './live/gemini.mjs';
 const flows = path.resolve(import.meta.dirname, '../.github/workflows');
 
 const term = (o) => ({ kind: 'transfer', unit: 'pct', min: null, max: null, currency: 'USD', text: 'Условие', page: 1, quote: 'цитата', ...o });
+const steps = (list) => new Response(JSON.stringify({ steps: list }));
+const chat = (body) => {
+  const asked = body.input.filter((s) => s.type === 'user_input').length;
+  if (asked === 1 && body.input.at(-1).type === 'user_input') return steps([{ type: 'function_call', id: '1', name: 'operations', arguments: { category: 'Еда' } }]);
+  return steps([{ type: 'model_output', content: [{ type: 'text', text: ['228 400 песо', '23 500 песо', 'Мне это не видно'][asked - 1] }] }]);
+};
+const base = (body) => {
+  if (body.input.at(-1).type === 'user_input') return steps([{ type: 'function_call', id: '1', name: 'knowledge', arguments: { query: 'отчёт' } }]);
+  const open = JSON.stringify(body.input).includes('за квартал и');
+  return steps([{ type: 'model_output', content: [{ type: 'text', text: open ? 'Отчёт до 20-го. Запись «Отчётность ИП за квартал», источник https://example.com/report, могла устареть' : 'Такой записи нет или она закрыта' }] }]);
+};
 const good = (body) => {
   const text = JSON.stringify(body);
+  if (text.includes('application/pdf') && text.length > 130000) return { name: 'Условия', date: '2026-10-01', terms: LONG.map(([page, value]) => term({ value, unit: 'sum', page })), notes: [] };
   if (text.includes('application/pdf')) return { name: 'Тарифы', date: '2026-03-01', terms: [term({ value: 1.5, min: 25, max: 180 }), term({ value: 4.5, unit: 'sum' }), term({ value: 2 })] };
   if (text.includes('image/jpeg')) return { opening: 1000, closing: 1603.2, rows: [['2026-11-03', -42.3], ['2026-11-10', 1250], ['2026-11-12', -600], ['2026-11-28', -4.5]].map(([date, amount]) => ({ date, amount, text: 'x', currency: 'USD' })) };
   return text.includes('Solana') ? { found: true, feeFixed: 0.8, feeCurrency: 'USDT', min: 15, quote: '0,8 USDT' } : { found: false };
@@ -18,7 +30,7 @@ const run = async (reply) => {
 const answer = (got) => new Response(JSON.stringify({ steps: [{ type: 'model_output', content: [{ type: 'text', text: JSON.stringify(got) }] }] }));
 
 test('верные ответы проходят, неверные считаются, лишнее в журнал не попадает', async () => {
-  const [ok, out] = await run((b) => answer(good(b))); assert.equal(ok, 0, out);
+  const [ok, out] = await run((b) => (b.system_instruction ? (/по ИП|просит банк/.test(b.input[0].content?.[0].text) ? base : chat)(b) : answer(good(b)))); assert.equal(ok, 0, out);
   const [bad, log] = await run(() => answer({ found: true, quote: 'УТЕЧКА', feeFixed: 1, feeCurrency: 'УТЕЧКА', terms: [term({ value: 9, quote: 'УТЕЧКА' })], rows: [{ date: 'УТЕЧКА', amount: 1 }] }));
   assert.ok(bad >= Object.keys(CASES).length); assert.ok(!/УТЕЧКА|СЕКРЕТ/.test(log), log);
   const [, denied] = await run(() => new Response('{"error":{"message":"СЕКРЕТ"}}', { status: 403 })); assert.match(denied, /У ключа нет доступа/); assert.ok(!denied.includes('СЕКРЕТ'));

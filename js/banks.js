@@ -1,9 +1,8 @@
 // Новый счёт, наличные и банк с несколькими валютами. Каждая валюта — отдельный счёт, банк — сервис, на который они ссылаются.
 import * as D from './domain.js';
-import { TYPES } from './schema.js';
+import { TYPES, fresh, filled } from './schema.js';
 import { esc, field, countries, currencyName, currencyCodes, inBank } from './format.js';
 import { sheet, input, select, check, seg, showIf, uid, readBalance, movedOpening } from './forms.js';
-import { fresh, filled } from './papers.js';
 
 const BALANCE = 'inputmode="text" autocomplete="off" data-num placeholder="0"';
 // Кошельку и наличным не нужна страна, поэтому вид выбирается первым

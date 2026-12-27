@@ -1,9 +1,8 @@
 // Справочники: сервисы, где открыты счета, и тарифы переводов между ними. Сравнение способов.
 import * as D from './domain.js';
-import { TYPES, carry } from './schema.js';
-import { esc, num, pct, about, fine, dayYear, plural, countries, countryName } from './format.js';
-import { sheet, input, select, check, showIf, uid } from './forms.js';
-import { raw, fresh, filled } from './papers.js';
+import { TYPES, carry, fresh, filled } from './schema.js';
+import { esc, num, pct, about, dayYear, plural, countries, countryName, raw, tariffText } from './format.js';
+import { sheet, over, input, select, check, showIf, uid } from './forms.js';
 import { askGemini, pageUrl, tariffTask, tariffValues } from './gemini.js';
 
 const SERVICE_FORM = 'name kind country residencies docsUntil'.split(' ');
@@ -12,21 +11,20 @@ const kinds = TYPES.service.fields.kind.options;
 const byName = (a, b) => a.name.localeCompare(b.name);
 export const CHECK = { unconfirmed: '<em class="soft">не подтверждено: нет источника или даты проверки</em>', stale: '<em>пора проверить снова</em>' };
 
-/** После сохранения и удаления возвращаемся к списку, лист не закрывается. */
-const back = (app, list, change, text) => { app.commit(change, text); list(app); return false; };
-const listSheet = (title, items, row, hint, add, open) => {
-  const s = sheet({ title, body: `${items.length ? `<ul class="rows">${items.map((i) => `<li><button type="button" class="row" data-id="${esc(i.id)}">${row(i)}</button></li>`).join('')}</ul>` : `<p class="note">${hint}</p>`}<button type="button" class="btn ghost" data-new>${add}</button>` });
-  s.form.addEventListener('click', (e) => { const b = e.target.closest('[data-id],[data-new]'); if (b) open(b.dataset.id); });
+/** Список: запись открывается поверх него, после неё список собирается заново (again). */
+const listSheet = (again, title, items, row, hint, add, open) => {
+  const s = sheet({ title, back: again, body: `${items.length ? `<ul class="rows">${items.map((i) => `<li><button type="button" class="row" data-id="${esc(i.id)}">${row(i)}</button></li>`).join('')}</ul>` : `<p class="note">${hint}</p>`}<button type="button" class="btn ghost" data-new>${add}</button>` });
+  s.form.addEventListener('click', (e) => { const b = e.target.closest('[data-id],[data-new]'); if (b) over(() => open(b.dataset.id)); });
 };
 
 // ---------- сервисы ----------
-export const servicesSheet = (app) => listSheet('Сервисы', D.list(app.state, 'service').sort(byName), (x) => {
+export const servicesSheet = (app) => listSheet(() => servicesSheet(app), 'Сервисы', D.list(app.state, 'service').sort(byName), (x) => {
   const n = D.list(app.state, 'account').filter((a) => a.serviceId === x.id).length;
   const small = [[kinds[x.kind], x.country && countryName(x.country)].filter(Boolean).join(', '), `${n} ${plural(n, 'счёт', 'счёта', 'счетов')}`, x.docsUntil && `документы до ${dayYear(x.docsUntil)}`].filter(Boolean);
   return `<span class="main">${esc(x.name)}${small.map((t) => `<small>${esc(t)}</small>`).join('')}</span>`;
 }, 'Добавь банк, биржу или кошелёк, потом выбери его в счёте.', 'Добавить сервис', (id) => serviceForm(app, D.get(app.state, id)));
 
-const serviceForm = (app, service) => {
+export const serviceForm = (app, service) => {
   const x = service ?? { kind: 'bank' };
   const tied = service ? D.ofService(app.state, x.id).length : 0;
   const places = [...new Set([...D.residencies(app.state, app.today), ...(x.residencies ?? [])])];
@@ -44,15 +42,14 @@ const serviceForm = (app, service) => {
       if (told.length) next.residencies = told;
       fresh(next);
       // Счета с названием по образцу «Банк USD» следуют за новым названием
-      return back(app, servicesSheet, (s) => D.put(service && service.name !== next.name ? D.saveBank(s, { service: next }) : s, next), 'Сервис сохранён');
+      app.commit((s) => D.put(service && service.name !== next.name ? D.saveBank(s, { service: next }) : s, next), 'Сервис сохранён');
     },
-    onDelete: service && (() => back(app, servicesSheet, (s) => D.removeService(s, service.id), 'Сервис удалён')),
+    onDelete: service && (() => app.commit((s) => D.removeService(s, service.id), 'Сервис удалён')),
     sure: tied ? `Точно удалить? Удалятся и связанные записи: ${tied}` : 'Точно удалить? Счета останутся',
   });
 };
 
 // ---------- тарифы ----------
-const tariffText = (r) => [(r.feePct || !(r.feeFixed || r.markupPct)) && pct(r.feePct, 3), r.feeFixed && `${fine(r.feeFixed)} ${r.feeCurrency}`, r.markupPct != null && `курс ${pct(r.markupPct, 3)}`].filter(Boolean).join(' + ');
 const daysText = (r) => {
   const [a, b] = [r.daysMin ?? r.daysMax, r.daysMax ?? r.daysMin];
   return a == null ? '' : `${a === b ? num(a) : `${num(a)}–${num(b)}`} ${plural(b, 'день', 'дня', 'дней')}`;
@@ -60,7 +57,7 @@ const daysText = (r) => {
 const rangeText = (r) => [r.min != null && `от ${num(r.min)}`, r.max != null && `до ${num(r.max)}`].filter(Boolean).join(' ') + (r.min != null || r.max != null ? ` ${r.fromCurrency}` : '');
 const between = (state, r) => (r.fromServiceId || r.toServiceId ? `${D.get(state, r.fromServiceId)?.name ?? 'любой сервис'} → ${D.get(state, r.toServiceId)?.name ?? 'любой сервис'}` : '');
 
-export const tariffsSheet = (app) => listSheet('Тарифы переводов', D.list(app.state, 'route').sort(byName), (r) => {
+export const tariffsSheet = (app) => listSheet(() => tariffsSheet(app), 'Тарифы переводов', D.list(app.state, 'route').sort(byName), (r) => {
   const small = [`${r.fromCurrency} → ${r.toCurrency}`, between(app.state, r), [rangeText(r), daysText(r)].filter(Boolean).join(', ')].filter(Boolean);
   return `<span class="main">${esc(r.name)}${small.map((t) => `<small>${esc(t)}</small>`).join('')}${CHECK[D.checkState(app.state, r, app.today)] ?? ''}</span><span class="amt">${esc(tariffText(r))}</span>`;
 }, 'Запиши, сколько стоит каждый способ, и приложение сравнит их с твоими переводами.', 'Добавить тариф', (id) => tariffForm(app, D.get(app.state, id)));
@@ -68,7 +65,7 @@ export const tariffsSheet = (app) => listSheet('Тарифы переводов'
 const DEC = 'inputmode="decimal" autocomplete="off"';
 const NUMS = { feePct: 'Комиссия', feeFixed: 'Фиксированная комиссия', markupPct: 'Наценка в курсе', min: 'Сумма от', max: 'Сумма до', daysMin: 'Срок от', daysMax: 'Срок до' };
 const PERCENT = ['feePct', 'markupPct'];
-const tariffForm = (app, route) => {
+export const tariffForm = (app, route) => {
   const { state } = app;
   const r = route ?? {};
   const start = Object.fromEntries(Object.keys(NUMS).map((k) => [k, raw(r[k])]));
@@ -103,9 +100,9 @@ const tariffForm = (app, route) => {
       const next = { ...carry(route, ROUTE_FORM), id: route?.id ?? uid(), type: 'route',
         ...filled({ ...nums, name: v.name.trim(), fromCurrency: v.fromCurrency, toCurrency: v.toCurrency, fromServiceId: v.fromServiceId, toServiceId: v.toServiceId,
           feeCurrency: nums.feeFixed ? v.feeCurrency : '', network: v.network.trim(), source: v.source.trim(), checkedOn: v.checkedOn, checkAgain: v.checkAgain }) };
-      return back(app, tariffsSheet, (s) => D.put(s, fresh(next)), 'Тариф сохранён');
+      app.commit((s) => D.put(s, fresh(next)), 'Тариф сохранён');
     },
-    onDelete: route && (() => back(app, tariffsSheet, (s) => D.remove(s, route.id), 'Тариф удалён')),
+    onDelete: route && (() => app.commit((s) => D.remove(s, route.id), 'Тариф удалён')),
     sure: 'Точно удалить? Переводы останутся',
   });
   const fill = form.querySelector('[data-fill]');

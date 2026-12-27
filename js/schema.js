@@ -4,6 +4,8 @@
 // Поле: { t — вид значения, label, hint, req, kinds, def, agent, private }
 //   req      true или функция от записи
 //   kinds    поле есть только у записей этих видов (item.kind)
+//   int      только целое число
+//   max      у текста — сколько знаков принимает правка агента
 //   def      начальное значение, если поле пустое
 //   agent    агент обязан заполнить, человек может оставить пустым
 //   owner    ставит только приложение или владелец, правки агента это поле не меняют
@@ -28,6 +30,9 @@ const CHECKED = {
   checkedOn: date('Проверено', { agent: true }),
   checkAgain: date('Проверить снова'),
 };
+/** Разрешение владельца на одну личную запись. Без него её не видят ни чат, ни внешний агент. */
+const SHARE = { share: bool('Агенту можно читать', { owner: true }) };
+export const isShared = (i) => i?.share === true && Object.hasOwn(TYPES[i.type]?.fields ?? {}, 'share');
 const PERIOD = { from: date('Действует с'), to: date('Действует по', { hint: 'Пусто — действует сейчас' }) };
 
 export const TYPES = {
@@ -37,6 +42,7 @@ export const TYPES = {
       kind: pick('Вид', { citizenship: 'Гражданство', residency: 'Налоговое резидентство' }, { req: true }),
       country: country('Страна', { req: true }),
       ...PERIOD, from: date('Действует с', { req: (i) => i.kind === 'residency', hint: 'Обязательно для резидентства' }),
+      ...SHARE,
     },
   },
   service: {
@@ -95,20 +101,48 @@ export const TYPES = {
       system: pick('Система', { crs: 'CRS', fatca: 'FATCA', carf: 'CARF', other: 'Другая' }, { kinds: ['exchange'], req: true }),
       state: pick('Состояние', { active: 'Передаётся', absent: 'Нет в списке', paused: 'Приостановлено', unclear: 'Неясно' }, { kinds: ['exchange'], req: true }),
       scope: pick('Чего касается', { income: 'Доходы', accounts: 'Счета', all: 'Всё' }, { kinds: ['declaration'], req: true }),
-      due: list('due', 'Срок подачи за каждый год', { kinds: ['declaration'], req: true, hint: 'Записи { year, date }: отчётный год и крайняя дата' }),
+      due: list('due', 'Срок подачи за каждый год', { kinds: ['declaration'], req: (i) => !i.every, hint: 'Записи { year, date }: отчётный год и крайняя дата. Для подачи раз в месяц или квартал не нужен' }),
+      every: pick('Подаётся чаще раза в год', { month: 'Каждый месяц', quarter: 'Каждый квартал' }, { kinds: ['declaration'], hint: 'Пусто — раз в год, по списку due' }),
+      start: date('Первый срок подачи', { kinds: ['declaration'], req: (i) => !!i.every, hint: 'Остальные сроки считаются от него' }),
+      lag: num('На сколько периодов отчёт раньше срока', { kinds: ['declaration'], int: true, max: 12, def: 1, hint: '1 — в декабре за ноябрь, 0 — в декабре за декабрь. Квартальный период считается в кварталах' }),
+      pay: bool('После подачи нужно платить налог', { kinds: ['declaration'], hint: 'Приложение напомнит и о платеже' }),
+      payAfter: num('Платёж позже подачи, дней', { kinds: ['declaration'], int: true, max: 366, def: 0 }),
       serviceId: ref('service', 'Сервис', { kinds: ['limit'] }), routeId: ref('route', 'Способ перевода', { kinds: ['limit'] }),
       amount: num('Сумма', { kinds: ['limit'], req: true, above: 0 }), currency: currency('Валюта', { kinds: ['limit', 'declaration'], req: (i) => i.kind === 'limit', hint: 'У декларации — в какой валюте её подают' }),
       period: pick('Период', { day: 'День', month: 'Месяц', year: 'Год' }, { kinds: ['limit'], req: true }),
-      text: text('Текст', { kinds: ['note'], req: true, hint: 'В расчётах не участвует' }),
-      ...CHECKED,
+      text: text('Текст', { kinds: ['note'], req: true, hint: 'Вид прежних версий. Для новых заметок есть запись note' }),
+      ...CHECKED, share: bool('Чату можно читать', { kinds: ['exchange', 'declaration', 'note'], owner: true, hint: 'Лимиты чат видит всегда' }),
     },
     check: (i) => (i.kind === 'limit' && !i.serviceId && !i.routeId && !i.country ? 'Лимит: укажи сервис, способ перевода или страну' : ''),
+  },
+  note: {
+    label: 'Запись базы знаний', private: true, order: [Object.keys(PERIOD)],
+    fields: {
+      name: text('Заголовок', { req: true }), text: text('Текст', { req: true, max: 4000, hint: 'До 4000 знаков, своими словами или выжимка из документа. В расчётах не участвует' }),
+      topic: text('Тема', { hint: 'Например «Переводы», «Комиссии», «Банк», «Налоги», «ИП», «Гражданство» или своя' }),
+      country: country('Страна'), serviceId: ref('service', 'Сервис'), accountId: ref('account', 'Счёт'),
+      docId: ref('doc', 'Документ'), page: num('Страница', { min: 1 }), quote: text('Цитата', { hint: 'Место в документе, на котором основана запись. Без номеров счетов и документов' }),
+      ...CHECKED, from: date('Верно с'), to: date('Верно до', { hint: 'Последний день, когда это верно' }),
+      ...SHARE,
+    },
   },
   filing: {
     label: 'Подача декларации', private: true,
     fields: {
       lawId: ref('law', 'Декларация', { req: true }), year: num('За какой год', { req: true, min: 1900, max: 9999 }),
-      date: date('Дата подачи', { req: true }),
+      month: num('Первый месяц периода', { int: true, min: 1, max: 12, hint: 'Только у декларации раз в месяц или квартал' }),
+      date: date('Дата подачи', { req: true }), due: date('Какой был срок', { hint: 'Остаётся в истории, если расписание потом изменится' }),
+      noTax: bool('Платить нечего'), ...SHARE,
+    },
+  },
+  reminder: {
+    label: 'Напоминание', private: true,
+    fields: {
+      name: NAME, start: date('Дата', { req: true, hint: 'У повторяющегося — первая' }),
+      freq: pick('Как часто', { once: 'Один раз', week: 'По неделям', month: 'По месяцам' }, { req: true }),
+      interval: num('Раз в сколько недель или месяцев', { int: true, min: 1, def: 1 }),
+      before: num('Предупредить за, дней', { int: true, max: 366, def: 7 }), note: text('Заметка'),
+      doneTo: date('Сделано по', { owner: true, hint: 'Все даты до этой включительно отмечены' }),
     },
   },
   tx: {
@@ -210,8 +244,8 @@ export const TYPES = {
 
 const empty = (v) => v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length);
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
-const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
-const isDate = (v) => {
+export const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+export const isDate = (v) => {
   if (typeof v !== 'string' || !/^\d{4}-\d\d-\d\d$/.test(v)) return false;
   const t = Date.parse(`${v}T00:00:00Z`);
   return !Number.isNaN(t) && new Date(t).toISOString().startsWith(v); // 31 февраля — не дата
@@ -235,7 +269,7 @@ export const webUrl = (s) => {
 const OK = {
   url: (v) => typeof v === 'string' && !!v && webUrl(v) === v,
   text: (v) => typeof v === 'string',
-  num: (v, f) => isNum(v) && v >= (f.min ?? -Infinity) && v <= (f.max ?? Infinity) && !(v <= f.above),
+  num: (v, f) => isNum(v) && v >= (f.min ?? -Infinity) && v <= (f.max ?? Infinity) && !(v <= f.above) && (!f.int || Number.isInteger(v)),
   date: isDate,
   bool: (v) => typeof v === 'boolean',
   country: (v) => typeof v === 'string' && /^[A-Z]{2}$/.test(v),
@@ -278,3 +312,8 @@ export const carry = (prev, managed, kind = prev?.kind) => {
   const fields = TYPES[prev?.type]?.fields ?? {};
   return Object.fromEntries(Object.entries(prev ?? {}).filter(([k]) => !managed.includes(k) && !(Object.hasOwn(fields, k) && !applies(fields[k], kind))));
 };
+
+/** Запись, собранная формой: первая же ошибка проверки останавливает сохранение. */
+export const fresh = (item) => { const [p] = problems(item); if (p) throw new Error(p.text); return item; };
+/** Только заполненные поля: пустая строка и null в запись не попадают. */
+export const filled = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== '' && v != null));

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { TYPES, problems, carry, webUrl } from '../js/schema.js';
+import { TYPES, problems, carry, webUrl, fresh, filled } from '../js/schema.js';
 import * as D from '../js/domain.js';
 import { demoState } from '../js/demo.js';
 import { fieldsDoc } from '../tools/build-fields.mjs';
@@ -97,4 +97,20 @@ test('адрес сервиса: только http и https, без пароля
   assert.deepEqual(problems({ ...rule, url: 'https://example.com', note: 'Семейный' }), []);
   assert.deepEqual(problems({ ...rule, url: 'javascript:alert(1)' }).map((p) => p.field), ['url']);
   assert.deepEqual(problems({ ...rule, kind: 'income', category: undefined, url: 'https://example.com' }).map((p) => p.field), ['url']);
+});
+
+test('декларация по расписанию и напоминание: старые записи верны, новые проверяются', () => {
+  const old = { type: 'law', kind: 'declaration', name: 'Годовая', country: 'AR', scope: 'all', due: [{ year: 2026, date: '2027-06-30' }] };
+  assert.deepEqual(bad(old), []); assert.deepEqual(bad({ type: 'filing', lawId: 'l', year: 2026, date: '2027-06-01' }), []);
+  assert.deepEqual(bad({ ...old, due: [] }), ['due']); assert.deepEqual(bad({ ...old, due: [], every: 'month' }), ['start']);
+  assert.deepEqual(bad({ ...old, due: [], every: 'quarter', start: '2027-01-20', lag: 0, pay: true, payAfter: 5 }), []);
+  const note = { type: 'reminder', name: 'Продлить документ', start: '2027-01-20', freq: 'once' };
+  assert.deepEqual(bad(note), []); assert.deepEqual(bad({ ...note, freq: 'budget', name: '' }), ['name', 'freq']);
+  assert.deepEqual(bad({ ...old, due: [], every: 'month', start: '2027-01-20', lag: 0.5, payAfter: 1.5 }), ['lag', 'payAfter']); assert.deepEqual(bad({ ...note, interval: 1.5, before: 0.5 }), ['interval', 'before']);
+});
+
+test('помощники форм: пустое не пишется, запись с ошибкой не сохраняется', () => {
+  assert.deepEqual(filled({ a: '', b: null, c: undefined, d: 0, e: false, f: 'x' }), { d: 0, e: false, f: 'x' });
+  const ok = { id: 'a', type: 'account', name: 'Счёт', currency: 'USD', opening: 0 };
+  assert.equal(fresh(ok), ok); assert.throws(() => fresh({ ...ok, currency: '' }), /Валюта/);
 });
