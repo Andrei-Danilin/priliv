@@ -4,7 +4,7 @@ import { TYPES, carry, fresh, filled } from './schema.js';
 import { esc, num, pct, dayYear, plural, raw } from './format.js';
 import { importSheet } from './import.js';
 import { readerSheet } from './reader.js';
-import { sheet, input, select, seg, showIf, uid } from './forms.js';
+import { sheet, over, shut, input, select, seg, showIf, uid } from './forms.js';
 
 const opts = (type, field) => Object.entries(TYPES[type].fields[field].options);
 const label = (type, field, v) => TYPES[type].fields[field].options[v] ?? '';
@@ -33,7 +33,7 @@ export const papersSheet = (app, accountId) => {
   };
   const docRow = (d) => `<li><button type="button" class="row" data-doc="${esc(d.id)}"><span class="main">${esc(d.name)}<small>${esc(label('doc', 'kind', d.kind))}, ${d.kind === 'statement' ? `${dayYear(d.from)} – ${dayYear(d.to)}` : dayYear(d.date)}</small></span></button></li>`;
   const s = sheet({
-    title: acc.name,
+    title: acc.name, back: () => papersSheet(app, accountId),
     body: `<section><h3>Условия</h3>${terms.length ? `<ul class="rows">${terms.map(termRow).join('')}</ul>` : '<p class="note">Внеси комиссии, лимиты и ограничения из тарифов счёта.</p>'}
         <button type="button" class="btn ghost" data-new="term">Добавить условие</button></section>
       <section><h3>Документы</h3>${docs.length ? `<ul class="rows">${docs.map(docRow).join('')}</ul>` : '<p class="note">Запиши, какой документ есть и где он лежит. Сам файл в приложении не хранится.</p>'}
@@ -45,15 +45,13 @@ export const papersSheet = (app, accountId) => {
     const b = e.target.closest('[data-term],[data-doc],[data-new]');
     if (!b) return;
     const { term, doc, new: add } = b.dataset;
-    if (add === 'csv') importSheet(app, accountId, () => papersSheet(app, accountId));
-    else if (add === 'read') readerSheet(app, accountId, () => papersSheet(app, accountId));
-    else if (term || add === 'term') termForm(app, accountId, D.get(app.state, term), docs);
-    else docForm(app, accountId, D.get(app.state, doc));
+    // Загрузка идёт в несколько листов, в конце последний закрывается сам (shut)
+    if (add === 'csv') over(() => importSheet(app, accountId, shut));
+    else if (add === 'read') over(() => readerSheet(app, accountId, shut));
+    else if (term || add === 'term') over(() => termForm(app, accountId, D.get(app.state, term), docs));
+    else over(() => docForm(app, accountId, D.get(app.state, doc)));
   });
 };
-
-/** После сохранения и удаления возвращаемся к списку, лист не закрывается. */
-const back = (app, accountId, change, text) => { app.commit(change, text); papersSheet(app, accountId); return false; };
 
 const termForm = (app, accountId, term, docs) => {
   const t = term ?? { kind: 'transfer', unit: 'pct' };
@@ -93,9 +91,9 @@ const termForm = (app, accountId, term, docs) => {
       const money = (value !== undefined && v.unit === 'sum') || range.min !== undefined || range.max !== undefined;
       const next = { ...carry(term, TERM_FORM), ...(term ? {} : { accountId }), id: term?.id ?? uid(), type: 'term', confirmed: true,
         ...filled({ kind: v.kind, value, unit: value === undefined ? '' : v.unit, ...range, currency: money ? v.currency : '', text: v.text.trim(), from: v.from, to: v.to, docId: v.docId ?? t.docId, page, quote: v.quote.trim() }) };
-      return back(app, accountId, (s) => D.put(s, fresh(next)), 'Условие сохранено');
+      app.commit((s) => D.put(s, fresh(next)), 'Условие сохранено');
     },
-    onDelete: term && (() => back(app, accountId, (s) => D.remove(s, term.id), 'Условие удалено')),
+    onDelete: term && (() => app.commit((s) => D.remove(s, term.id), 'Условие удалено')),
   });
 };
 
@@ -113,9 +111,9 @@ const docForm = (app, accountId, doc) => {
     onSave: (v) => {
       const dates = v.kind === 'statement' ? { from: v.from, to: v.to } : { date: v.date };
       const next = { ...carry(doc, DOC_FORM), ...(doc ? {} : { accountId }), id: doc?.id ?? uid(), type: 'doc', ...filled({ kind: v.kind, name: v.name.trim(), ...dates, original: v.original.trim() }) };
-      return back(app, accountId, (s) => D.put(s, fresh(next)), 'Документ сохранён');
+      app.commit((s) => D.put(s, fresh(next)), 'Документ сохранён');
     },
-    onDelete: doc && (() => back(app, accountId, (s) => (loaded ? D.removeStatement(s, doc.id, app.today) : D.remove(s, doc.id)), 'Документ удалён')),
+    onDelete: doc && (() => app.commit((s) => (loaded ? D.removeStatement(s, doc.id, app.today) : D.remove(s, doc.id)), 'Документ удалён')),
     sure: loaded ? `Точно удалить? Удалятся и ${loaded} ${plural(loaded, 'операция', 'операции', 'операций')} из выписки` : 'Точно удалить? Условия из него останутся',
   });
 };

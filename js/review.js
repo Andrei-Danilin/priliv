@@ -53,7 +53,7 @@ export const agentSheet = (app) => {
   const offerRow = (o) => `<li><button type="button" class="row" data-offer="${esc(o.id)}"><span class="main">${esc(o.undo ? `Отменить: ${D.get(app.state, o.undo).title}` : String(o.file?.title ?? 'Правки'))}<small>${esc(o.by ?? 'Агент')}, ${dayYear(o.date)}</small></span></button></li>`;
   const row = (l) => `<li><button type="button" class="row ${l.undone ? 'off' : ''}" data-log="${esc(l.id)}"><span class="main">${esc(l.title)}<small>${dayYear(l.date)}, ${count(l.changes.length)}${l.by ? `, ${esc(l.by)}` : ''}</small>${l.undone ? '<em class="soft">отменено</em>' : ''}</span></button></li>`;
   const s = sheet({
-    title: 'Правки агента', save: 'Дальше',
+    title: 'Правки агента', save: 'Дальше', back: () => agentSheet(app),
     body: `${offers.length ? `<section><h3>Ждут решения</h3><ul class="rows">${offers.map(offerRow).join('')}</ul></section>` : ''}<section><h3>Данные для агента</h3><p class="note">Записи, остатки и инструкция одним файлом. Он не зашифрован: давай его только агенту, которому доверяешь.</p>
         ${check('Показать личное', 'priv', false, 'Гражданства, резидентства, декларации, где лежат документы.')}
         <button type="button" class="btn ghost" data-give="copy">Скопировать</button><button type="button" class="btn ghost" data-give="file">Сохранить файл</button></section>

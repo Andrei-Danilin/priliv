@@ -2,7 +2,7 @@
 import * as D from './domain.js';
 import { TYPES, carry, fresh, filled } from './schema.js';
 import { esc, field, num, pct, money, day, dayYear, plural, periodName, countries, countryName } from './format.js';
-import { sheet, input, select, check, txForm, confirmDue, showIf, uid } from './forms.js';
+import { sheet, over, input, select, check, txForm, confirmDue, showIf, uid } from './forms.js';
 import { CHECK } from './catalog.js';
 
 const LAW_FORM = 'name kind country scope currency due every start lag to pay payAfter source checkedOn checkAgain'.split(' ');
@@ -30,7 +30,7 @@ export const incomesSheet = (app, year) => {
   const decls = all.filter((d) => d.year === y);
   const row = ({ t, gaps }) => `<li><button type="button" class="row" data-tx="${esc(t.id)}"><time>${day(t.date)}</time><span class="main">${esc(incomeName(t))}<em class="soft">не указано: ${gaps.map((g) => GAP[g]).join(', ')}</em></span><span class="amt income">${money(t.amount, D.get(state, t.accountId)?.currency ?? '')}</span></button></li>`;
   const s = sheet({
-    title: 'Доходы за год',
+    title: 'Доходы за год', back: () => incomesSheet(app, y),
     body: `${select('Год', 'year', years.map((v) => [v, v]), y)}
       <section><h3>Декларации</h3>${decls.length ? `<ul class="rows">${decls.map(declRow).join('')}</ul>` : `<p class="note">За ${y} год деклараций нет. Виды деклараций и сроки вносятся в настройках, в разделе «Справочники».</p>`}</section>
       <section><h3>Что дополнить</h3>${open.length ? `<ul class="rows">${open.map(row).join('')}</ul>` : `<p class="note">${mine.length ? 'У всех доходов есть происхождение, подтверждение и декларация.' : `Доходов за ${y} год нет.`}</p>`}</section>
@@ -39,8 +39,8 @@ export const incomesSheet = (app, year) => {
   s.form.querySelector('[name=year]').onchange = (e) => incomesSheet(app, e.target.value);
   s.form.addEventListener('click', (e) => {
     const b = e.target.closest('[data-decl],[data-tx]');
-    if (b?.dataset.tx) txForm(app, { tx: D.get(app.state, b.dataset.tx) });
-    else if (b) filingSheet(app, { id: b.dataset.decl, year: +b.dataset.year, month: +b.dataset.month || undefined }, () => incomesSheet(app, y));
+    if (b?.dataset.tx) over(() => txForm(app, { tx: D.get(app.state, b.dataset.tx) }));
+    else if (b) over(() => filingSheet(app, { id: b.dataset.decl, year: +b.dataset.year, month: +b.dataset.month || undefined }));
   });
 };
 
@@ -51,8 +51,8 @@ const taxRule = (d, amount, v) => {
   const { skips, paused, ...old } = d.tax.rule ?? { type: 'rule', kind: 'expense', name: `Налог: ${d.law.name} за ${periodName(d)}`, freq: 'once', interval: 1, category: TAXES };
   return fresh({ ...old, id: D.taxRuleId(d.law.id, d.year, d.month), amount, currency: v.taxCurrency, start: v.taxDate });
 };
-/** Подача и налог за один период. back — куда вернуться после сохранения, без него лист закрывается. */
-export const filingSheet = (app, { id, year, month }, back) => {
+/** Подача и налог за один период. */
+export const filingSheet = (app, { id, year, month }) => {
   const d = D.declarations(app.state, app.today).find((x) => x.law.id === id && x.year === year && x.month === month);
   if (!d) return;
   const { law, filing, tax } = d;
@@ -66,7 +66,6 @@ export const filingSheet = (app, { id, year, month }, back) => {
         ${input('Заплатить до', 'taxDate', tax.date, 'type="date"')}
         <p class="note">С суммой платёж попадёт в план и в прогноз.</p>
         <button type="button" class="btn ghost" data-plan>${rule ? 'Изменить платёж' : 'Запланировать платёж'}</button><button type="button" class="btn ghost" data-paid>Оплачено</button></div></section>`;
-  const done = (change, text) => { app.commit(change, text); back?.(); return !back; };
   /** Запись плана из полей или null, если сумма не введена. */
   const readTax = (v, need) => {
     if (!need && (!tax || paid || v.noTax || !v.taxAmount.trim())) return null;
@@ -89,16 +88,16 @@ export const filingSheet = (app, { id, year, month }, back) => {
       const next = readTax(v);
       const { noTax, ...old } = filing ?? {};
       const item = fresh({ ...old, id: filing?.id ?? uid(), type: 'filing', lawId: id, year, ...(month && { month, due: d.date }), ...(paid ? noTax && { noTax } : v.noTax && { noTax: true }), ...filled({ date: v.date }) });
-      return done((x) => {
+      app.commit((x) => {
         const saved = D.put(x, item);
         return next ? D.put(saved, next) : v.noTax && rule ? D.remove(saved, rule.id) : saved;
       }, 'Отмечено');
     },
-    onDelete: filing && (() => done((x) => D.remove(x, filing.id), 'Отметка снята')),
+    onDelete: filing && (() => app.commit((x) => D.remove(x, filing.id), 'Отметка снята')),
     sure: 'Точно снять отметку о подаче?',
   });
   const act = (sel, fn) => { const b = s.form.querySelector(sel); if (b) b.onclick = () => { try { fn(readTax(Object.fromEntries(new FormData(s.form)), true)); } catch (e) { s.complain(e); } }; };
-  act('[data-plan]', (r) => { if (done((x) => D.put(x, r), 'Платёж в плане')) s.close(); });
+  act('[data-plan]', (r) => { app.commit((x) => D.put(x, r), 'Платёж в плане'); s.close(); });
   act('[data-paid]', (r) => { app.commit((x) => D.put(x, r)); confirmDue(app, D.get(app.state, r.id), r.start); });
   s.form.querySelector('[data-report]').onclick = () => app.module('year-report', { law: id, year });
 };
@@ -107,8 +106,8 @@ export const filingSheet = (app, { id, year, month }, back) => {
 export const lawsSheet = (app) => {
   const laws = D.list(app.state, 'law').filter((l) => l.kind === 'declaration').sort((a, b) => a.name.localeCompare(b.name));
   const row = (l) => `<li><button type="button" class="row" data-id="${esc(l.id)}"><span class="main">${esc(l.name)}<small>${esc(countryName(l.country))}, ${TYPES.law.fields.scope.options[l.scope].toLowerCase()}</small><small>${l.every ? TYPES.law.fields.every.options[l.every].toLowerCase() : `сроки за ${(l.due ?? []).map((x) => x.year).sort().join(', ')}`}</small>${CHECK[D.checkState(app.state, l, app.today)] ?? ''}</span></button></li>`;
-  const s = sheet({ title: 'Декларации', body: `${laws.length ? `<ul class="rows">${laws.map(row).join('')}</ul>` : '<p class="note">Запиши, какие декларации подаёшь и до какого числа. Приложение напомнит заранее.</p>'}<button type="button" class="btn ghost" data-new>Добавить декларацию</button>` });
-  s.form.addEventListener('click', (e) => { const b = e.target.closest('[data-id],[data-new]'); if (b) lawForm(app, D.get(app.state, b.dataset.id)); });
+  const s = sheet({ title: 'Декларации', back: () => lawsSheet(app), body: `${laws.length ? `<ul class="rows">${laws.map(row).join('')}</ul>` : '<p class="note">Запиши, какие декларации подаёшь и до какого числа. Приложение напомнит заранее.</p>'}<button type="button" class="btn ghost" data-new>Добавить декларацию</button>` });
+  s.form.addEventListener('click', (e) => { const b = e.target.closest('[data-id],[data-new]'); if (b) over(() => lawForm(app, D.get(app.state, b.dataset.id))); });
 };
 const LAGS = [[1, 'Прошлый период'], [0, 'Тот же период, в котором срок'], [2, 'Позапрошлый период']];
 const lawForm = (app, law) => {
@@ -116,7 +115,6 @@ const lawForm = (app, law) => {
   const due = [...(l.due ?? [])].sort((a, b) => a.year - b.year);
   const following = due.length ? due.at(-1).year + 1 : +app.today.slice(0, 4);
   const rows = [...due, { year: following }];
-  const back = (change, text) => { app.commit(change, text); lawsSheet(app); return false; };
   const tied = law ? D.list(app.state, 'tx').filter((t) => t.declarationIds?.includes(law.id)).length : 0;
   sheet({
     title: law ? 'Декларация' : 'Новая декларация', focus: law ? null : '[name=name]',
@@ -151,9 +149,9 @@ const lawForm = (app, law) => {
       const item = { ...carry(law, LAW_FORM), id: law?.id ?? uid(), type: 'law', kind: 'declaration', due: list,
         ...(v.every && { every: v.every, start: v.start, lag: Number(v.lag) }), ...(v.pay && { pay: true }), ...(payAfter && { payAfter }),
         ...filled({ name: v.name.trim(), to: v.to, country: v.country, scope: v.scope, currency: v.currency, source: v.source.trim(), checkedOn: v.checkedOn, checkAgain: v.checkAgain }) };
-      return back((s) => D.put(s, fresh(item)), 'Декларация сохранена');
+      app.commit((s) => D.put(s, fresh(item)), 'Декларация сохранена');
     },
-    onDelete: law && (() => back((s) => D.removeLaw(s, law.id), 'Декларация удалена')),
+    onDelete: law && (() => app.commit((s) => D.removeLaw(s, law.id), 'Декларация удалена')),
     sure: tied ? `Точно удалить? Отметка пропадёт у доходов: ${tied}` : 'Точно удалить?',
   });
 };
@@ -175,12 +173,12 @@ export const moneySheet = (app, { tx, account }) => {
     return from ? `<li><button type="button" class="row" data-from="${esc(from.id)}">${inner}</button></li>` : `<li class="row static">${inner}</li>`;
   };
   const s = sheet({
-    title: 'Откуда деньги',
+    title: 'Откуда деньги', back: () => moneySheet(app, { tx, account }),
     body: parts.length ? `<p class="note">Подтверждено ${pct(total ? (sure / total) * 100 : 0)} суммы.</p><ul class="rows">${parts.map(row).join('')}</ul>
       <p class="note">Считается, что первыми уходят самые ранние поступления. Банк или налоговая могут считать иначе.</p>` : '<p class="note">На счёте нет денег, о происхождении которых можно судить по записям.</p>',
   });
   s.form.addEventListener('click', (e) => {
     const item = D.get(app.state, e.target.closest('[data-from]')?.dataset.from);
-    if (item) (item.type === 'tx' ? txForm(app, { tx: item }) : app.account(item));
+    if (item?.type === 'tx') over(() => txForm(app, { tx: item })); else if (item) app.account(item);
   });
 };
