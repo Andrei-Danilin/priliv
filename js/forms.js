@@ -551,7 +551,7 @@ export const ruleForm = (app, { rule, kind = 'expense', preset } = {}) => {
   const currency = r.currency ?? D.get(state, accountId)?.currency ?? 'USD';
   const names = { income: 'Доход', expense: 'Расход', transfer: 'Перевод' };
   const sub = D.isSubscription(r);
-  const rough = D.isApprox(r) && !sub;
+  const rough = D.isApprox(r);
   const cats = [...new Set([...D.categories(state), ...(r.category ? [r.category] : [])])];
   let curTouched = !!r.currency;
   let catTouched = !!r.category;
@@ -597,7 +597,7 @@ export const ruleForm = (app, { rule, kind = 'expense', preset } = {}) => {
         const hit = cats.find((c) => v.name.toLowerCase().includes(c.toLowerCase()));
         if (hit) form.elements.category.value = hit;
       }
-      showIf(form, '[data-approx]', v.freq !== 'budget' && form.elements.category?.value !== D.SUBSCRIPTIONS);
+      showIf(form, '[data-approx]', D.canApprox({ ...rule, kind: r.kind, freq: ['once', 'budget'].includes(v.freq) ? v.freq : 'month', category: v.category }));
       if (r.kind === 'expense') showIf(form, '[data-url]', !!r.url || form.elements.category.value === D.SUBSCRIPTIONS);
       if (target?.name === 'accountId' && v.accountId && !curTouched) form.elements.currency.value = D.get(state, v.accountId).currency;
     },
@@ -610,7 +610,7 @@ export const ruleForm = (app, { rule, kind = 'expense', preset } = {}) => {
       const amount = positive(v.amount);
       const next = { ...carry(rule, RULE_FORM), id: rule?.id ?? uid(), type: 'rule', kind: r.kind, name, amount, currency: v.currency, ...(v.accountId && { accountId: v.accountId }), ...readRepeat(v), start: v.start };
       if (r.kind === 'expense') next.category = v.category;
-      if (v.approx && next.freq !== 'budget' && !D.isSubscription(next)) next.approx = true;
+      if (v.approx && D.canApprox(next)) next.approx = true;
       if (v.url?.trim()) {
         next.url = webUrl(v.url);
         if (!next.url) throw new Error('Адрес сервиса: нужен сайт, например example.com');

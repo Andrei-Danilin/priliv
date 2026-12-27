@@ -91,6 +91,14 @@ test('примерная трата: через месяц после даты �
 test('примерная трата: операция без курса не пропадает молча', () => {
   assert.ok(D.forecast(build(usd, ars, gifts(), spend('1', 100, { accountId: 'a' })), today, 1).missing.includes('ARS'));
 });
+test('примерная трата: странные данные не ломают прогноз', () => {
+  const yearly = gifts({ freq: 'month', interval: 12 });
+  const { ruleDate, ...loose } = spend('1', 100);
+  assert.equal(D.pending(build(usd, yearly, loose), today, '2027-01-31')[0].amount, 300);
+  const gone = D.removeAccount(build(usd, ars, { ...yearly, accountId: undefined }, spend('1', 290)), 'u', 2);
+  assert.equal(D.pending(gone, today, '2027-01-31')[0]?.amount, 300); assert.equal(D.pending(gone, '2027-02-01', '2027-02-28').length, 0);
+  for (const o of [{ id: D.taxRuleId('l', 2026) }, { category: 'Подписки', freq: 'month' }, { freq: 'budget' }, { kind: 'income' }]) assert.equal(D.isApprox(gifts(o)), false);
+});
 test('чат и файл для анализа считают доступное так же, как экран', () => {
   const s = saved({ u: 700 }, gifts());
   const f = D.forecast(s, today, 3);

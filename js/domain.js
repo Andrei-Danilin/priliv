@@ -284,8 +284,10 @@ const lawDates = (law, today, to) => {
   }
   return out;
 };
+const TAX = 'tax-';
+const isTaxRule = (rule) => !!rule.id?.startsWith(TAX);
 /** Запись плана с налогом за период. id вычисляется: оплату видно, даже если саму запись потом удалили, и два устройства не создадут две. */
-export const taxRuleId = (lawId, year, month) => `tax-${lawId}-${year}${month ? `-${pad(month)}` : ''}`;
+export const taxRuleId = (lawId, year, month) => `${TAX}${lawId}-${year}${month ? `-${pad(month)}` : ''}`;
 /**
  * Налог за период: { state, date, rule, tx }. paid — оплачен, none — платить нечего, planned — сумма в плане,
  * paused — в плане, но на паузе, open — сумма ещё неизвестна. Оплата сверяется так же, как в прогнозе: по записи плана и её дате. null — декларация без платежа.
@@ -422,17 +424,21 @@ export const reschedule = (prev, next, today) => {
 };
 
 /** Примерная трата (подарки, отпуск): расход плана без точной суммы. Операций по ней может быть несколько. */
-export const isApprox = (rule) => rule?.kind === 'expense' && !!rule.approx && rule.freq !== 'budget';
+export const isApprox = (rule) => !!rule?.approx && canApprox(rule);
+/** Может ли расход быть примерным. У налога, подписки и бюджета сумма считается по-своему. */
+export const canApprox = (rule) => rule.kind === 'expense' && rule.freq !== 'budget' && !isSubscription(rule) && !isTaxRule(rule);
 /** Уже потрачено по примерным тратам: { 'id|дата': { rule, date, spent, missing } }, в валюте записи. У разовой дату можно двигать, прежние траты остаются с ней. */
 const approxSpent = (state) => {
   const rates = ratesOf(state);
   const out = {};
   for (const t of list(state, 'tx')) {
     const rule = t.ruleId && get(state, t.ruleId);
-    const currency = state.items[t.accountId]?.currency;
-    if (!isApprox(rule) || !currency) continue;
+    if (!isApprox(rule)) continue;
     const date = rule.freq === 'once' ? rule.start : t.ruleDate;
+    if (!date) continue; // операция связана с записью, но не с её датой
     const x = out[`${rule.id}|${date}`] ??= { rule, date, spent: 0, missing: [] };
+    const currency = state.items[t.accountId]?.currency;
+    if (!currency) continue; // счёт удалён, сумма неизвестна: трата останется открытой, пока её не закроют или не пройдёт срок
     const v = convert(t.amount, currency, rule.currency, rates);
     if (v === null) x.missing.push(rates[currency] ? rule.currency : currency); else x.spent += v;
   }

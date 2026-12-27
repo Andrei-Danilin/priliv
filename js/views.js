@@ -187,10 +187,9 @@ export const plan = ({ state, today }) => {
   const active = (r) => !r.paused && !(r.end && r.end < today) && !(r.freq === 'once' && r.start < today);
   const orphans = new Set(D.orphanRules(state, today).map((r) => r.id));
   const total = (kind) => D.monthlyTotal(state, rules.filter((r) => r.kind === kind && active(r)), today);
-  const isRough = (r) => D.isApprox(r) && !D.isSubscription(r);
   const partly = Object.fromEntries(D.pending(state, today, D.addMonths(today, 12)).filter((p) => p.spent).map((p) => [p.rule.id, p]));
   const group = (kind, title, hint, rough = false) => {
-    const rs = rules.filter((r) => r.kind === kind && !D.isSubscription(r) && isRough(r) === rough).sort((a, b) => active(b) - active(a) || a.start.slice(8).localeCompare(b.start.slice(8)));
+    const rs = rules.filter((r) => r.kind === kind && !D.isSubscription(r) && D.isApprox(r) === rough).sort((a, b) => active(b) - active(a) || a.start.slice(8).localeCompare(b.start.slice(8)));
     return `<section><h2>${title}</h2>
       ${rs.length ? `<ul class="rows">${rs.map((r) => {
     const b = r.freq === 'budget' && active(r) ? D.budgetMonth(state, r, D.monthOf(today), today) : null;
