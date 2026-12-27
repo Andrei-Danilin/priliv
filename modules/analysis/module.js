@@ -12,7 +12,7 @@ export default {
   id: 'analysis',
   title: 'Файл для анализа',
   about: 'Остатки, план, прогноз, итоги по месяцам и операции одним файлом. Его можно загрузить в проект Claude или в Gemini Notebook.',
-  reads: ['account', 'service', 'route', 'rule', 'tx'],
+  reads: ['account', 'service', 'route', 'rule', 'goal', 'reserve', 'tx'],
   private: false,
   options: () => [
     { name: 'ahead', label: 'Прогноз вперёд', options: ahead.map(months), value: '6' },
