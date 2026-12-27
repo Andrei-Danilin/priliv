@@ -44,8 +44,14 @@ export const put = (state, item, now = Date.now()) => {
 };
 export const remove = (state, id, now = Date.now()) => {
   const prev = state.items[id];
-  return prev ? put(state, { id, type: prev.type, deleted: true }, now) : state;
+  if (!prev) return state;
+  const files = prev.type === 'doc' ? filesOf(state, id) : []; // исходники уходят вместе с документом
+  return [prev, ...files].reduce((s, i) => put(s, { id: i.id, type: i.type, deleted: true }, now), state);
 };
+/** Исходники документа: описания, само содержимое лежит отдельно. */
+export const filesOf = (state, docId) => list(state, 'file').filter((f) => f.docId === docId);
+/** Прикладывает файлы к документу. Тот же файл второй раз не добавляется. */
+export const addFiles = (state, docId, files, now = Date.now()) => files.reduce((s, f) => (filesOf(s, docId).some((x) => x.hash === f.hash) ? s : put(s, { ...f, docId }, now)), state);
 
 /** Документы и условия счёта. Удаляются вместе с ним. */
 export const papersOf = (state, accountId) => ['doc', 'term'].flatMap((t) => list(state, t)).filter((i) => i.accountId === accountId);

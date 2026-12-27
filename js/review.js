@@ -1,6 +1,7 @@
 // Правки от агента: загрузка файла, просмотр «было → стало», журнал и отмена. Без подтверждения ничего не меняется.
 import * as D from './domain.js';
 import { TYPES, isObj } from './schema.js';
+import { FILE_LIMIT } from './files.js';
 import { readChanges, prepare, applyChanges, undoChanges, logs } from './changes.js';
 import { esc, dayYear, plural } from './format.js';
 import { sheet, input, check, uid } from './forms.js';
@@ -90,6 +91,11 @@ export const agentSheet = (app) => {
   });
 };
 
+/** Документ последних принятых правок: новый или прежний, на который они ссылаются. */
+const sourceDoc = (state) => {
+  const made = logs(state)[0].changes.map((c) => c.after).filter(Boolean);
+  return made.find((x) => x.type === 'doc')?.id ?? made.map((x) => x.docId).find((id) => D.get(state, id));
+};
 const DECLINE = '<button type="button" class="btn ghost" data-decline>Отклонить предложение</button>';
 const onDecline = (app, form, offerId) => { form.querySelector('[data-decline]').onclick = () => { app.settle(offerId, 'declined'); app.toast('Предложение отклонено'); agentSheet(app); }; };
 
@@ -133,15 +139,25 @@ export const reviewSheet = (app, source, done = () => agentSheet(app), offerId, 
       const p = picks(f); const open = rivals.filter((i) => !p[i]).length;
       f.querySelector('[data-sum]').textContent = `Отмечено ${p.filter((x) => x && x !== 'old').length} из ${rows.length}.${bad ? ` С ошибками: ${bad}, их принять нельзя.` : ''}${rivals.length ? ` Спорных: ${rivals.length}${open ? `, без решения: ${open}` : ', все решены'}.` : ''}`;
     },
-    onSave: () => {
+    onSave: async () => {
       const p = picks(form);
       const open = rivals.find((i) => !p[i]);
       if (open !== undefined) { form.querySelector(`[data-rival="${open}"]`).scrollIntoView({ block: 'center' }); throw new Error('Есть спорные записи без решения. Выбери, что с ними делать'); }
       if (!p.some(Boolean)) throw new Error('Отметь хотя бы одну правку');
       const next = decide(file, rows, checks, p);
       const n = next.changes.length;
-      if (n) app.commit((s) => applyChanges(s, next, { today: app.today, uid, from: offerId }), `${plural(n, 'Принята', 'Приняты', 'Принято')} ${count(n)}`);
-      else app.toast('Прежние записи оставлены без изменений');
+      const { source } = again;
+      const files = n && source && source.bytes.length <= FILE_LIMIT ? await app.keep([source]) : [];
+      if (!form.isConnected) return false;
+      if (n) {
+        let docId;
+        app.commit((s) => {
+          const x = applyChanges(s, next, { today: app.today, uid, from: offerId });
+          docId = files.length ? sourceDoc(x) : undefined;
+          return docId ? D.addFiles(x, docId, files) : x;
+        }, `${plural(n, 'Принята', 'Приняты', 'Принято')} ${count(n)}`);
+        if (source && !docId) app.toast(files.length ? 'Исходник не сохранён: документ не принят' : 'Исходник не сохранён: файл больше 10 МБ', 5000);
+      } else app.toast('Прежние записи оставлены без изменений');
       if (offerId) app.settle(offerId, n ? 'accepted' : 'declined');
       done();
       return false;
