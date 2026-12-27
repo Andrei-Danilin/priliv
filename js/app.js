@@ -15,7 +15,7 @@ import { goalForm } from './goals.js';
 import { reminderForm, doneReminder } from './reminders.js';
 import { watchSheet, statusSheet, statusLabel, FORMS } from './visibility.js';
 import { drawChart } from './chart.js';
-import { sheet, over, shut, dismiss, uid, input, select, check, txForm, accountForm, ruleForm, confirmDue, dueSheet } from './forms.js';
+import { sheet, over, shut, dismiss, watchFiles, uid, input, fileInput, select, check, txForm, accountForm, ruleForm, confirmDue, dueSheet } from './forms.js';
 import { bankForm } from './banks.js';
 import { papersSheet, paperForm, docForm, docsOf, fileSheet, fileButtons } from './papers.js';
 import { openingSheet } from './opening.js';
@@ -510,7 +510,7 @@ const settings = () => {
 const restoreForm = (done) => sheet({
   title: 'Восстановление', save: 'Восстановить',
   body: `<p class="note">Данные из копии добавятся к текущим. Если запись есть и там и там, останется более поздняя правка.</p>
-    ${input('Файл копии', 'file', '', 'type="file" accept=".json,application/json"')}
+    ${fileInput('Файл копии', 'file', 'accept=".json,application/json"')}
     ${input('Пароль, с которым сделана копия', 'password', '', 'type="password" autocomplete="current-password"')}`,
   onSave: async (v) => {
     if (!v.file?.size) throw new Error('Выбери файл копии');
@@ -659,6 +659,7 @@ $('#sheet').addEventListener('click', (e) => { if (e.target === e.currentTarget)
 $('#sheet').addEventListener('mousedown', (e) => { if (e.target === e.currentTarget) e.preventDefault(); }); // курсор остаётся в поле
 // Второй Escape подряд Chrome не даёт отменить в событии cancel и закрывает лист сам, поэтому клавишу ловим раньше
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.isComposing && $('#sheet').open) { e.preventDefault(); dismiss(); } });
+watchFiles(document);
 document.addEventListener('visibilitychange', () => {
   if (!app.vault || document.body.classList.contains('locked')) return;
   if (document.visibilityState === 'hidden') { if (dirty) runSync(); } else { if (app.today !== D.localToday()) render(); pickUp(); updateRates(); runSync(); }

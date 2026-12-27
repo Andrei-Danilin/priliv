@@ -12,6 +12,16 @@ export const readSource = async (file, limit = Infinity) => {
   return { name: file.name, mime: file.type, bytes: new Uint8Array(await file.arrayBuffer()) };
 };
 
+/** Подходит ли файл под accept поля: 'application/pdf,.pdf'. */
+const fits = ({ name, type }, accept) => !accept || accept.split(',').some((a) => (a.startsWith('.') ? name.toLowerCase().endsWith(a) : a === type));
+/** Файлы, вставленные из буфера или брошенные в окно, → что должно оказаться в поле. had — что в нём уже есть: в поле на несколько файлов новые добавляются. */
+export const chosen = (added, { accept, multiple, had = [] }) => {
+  const odd = added.find((f) => !fits(f, accept));
+  if (odd) throw new Error(`Файл «${odd.name}» сюда не подходит. Нужен ${accept.split(',').filter((a) => a.startsWith('.')).join(', ')}`);
+  if (!multiple && added.length > 1) throw new Error('Сюда можно добавить только один файл');
+  return multiple ? [...had, ...added] : added;
+};
+
 /** { name, mime, bytes } → запись file (docId добавит D.addFiles) и содержимое, которое нужно зашифровать. */
 export const pack = async ({ name, mime, bytes }, id) => {
   if (!bytes.length) throw new Error(`Файл «${name}» пустой`);

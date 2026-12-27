@@ -5,7 +5,7 @@ import { TERMS, STATEMENT, fromPages, planTask, statementTable, webTask } from '
 import { webUrl } from './schema.js';
 import { toReview, trail } from './assist.js';
 import { esc, num } from './format.js';
-import { sheet, input, seg, select, showIf } from './forms.js';
+import { sheet, input, fileInput, seg, select, showIf } from './forms.js';
 import { reviewSheet } from './review.js';
 import { reviewStatement } from './import.js';
 import { readSource } from './files.js';
@@ -53,7 +53,7 @@ export const aiForm = (app, done) => {
   return s;
 };
 
-const FILE = input('Файл', 'file', '', 'type="file" accept="application/pdf,image/jpeg,image/png,image/webp,.pdf,.jpg,.jpeg,.png"');
+const FILE = fileInput('Файл', 'file', 'accept="application/pdf,image/jpeg,image/png,image/webp,.pdf,.jpg,.jpeg,.png,.webp"');
 const TEXT = '<label class="f" data-text><span>Или вставь текст</span><textarea name="text" rows="5" placeholder="Условия, письмо поддержки, выжимка из беседы"></textarea></label>';
 const WAIT = '<p class="note" data-wait role="status"></p>';
 const leaves = ({ name, owner }) => `Файл или текст целиком уйдёт в ${owner}, модели ${name}. Остальные данные приложения туда не отправятся. Исходник сохранится вместе с документом, зашифрованным.`;

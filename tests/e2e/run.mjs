@@ -816,7 +816,19 @@ const CASES = {
       const sub = async () => { await p.click('nav [data-go=plan]'); await p.locator('main [data-act=subscription]').first().click(); await title('Новая подписка'); };
       // документ: ключ спрашивается по дороге, пустые поля заполняются, введённая сумма остаётся
       await sub(); await p.fill('#sheet [name=amount]', '10'); await p.click('#sheet [data-ask=doc]'); await title('Ключ агента'); await giveKey(p, 'claude', 'c-key'); await title('Из документа');
-      await p.setInputFiles('#sheet [name=file]', { name: 'terms.pdf', mimeType: 'application/pdf', buffer: Buffer.from('файл') }); await narrow(p, `70-plan-doc-${k}`);
+      await p.setInputFiles('#sheet [name=file]', { name: 'terms.pdf', mimeType: 'application/pdf', buffer: Buffer.from('файл') });
+      // снимок из буфера и брошенный файл попадают в то же поле; чужой вид файла отклонён, брошенный мимо листа ничего не открывает
+      const give = (type, files, text, on = '#sheet') => p.evaluate(([type, files, text, on]) => {
+        const data = new DataTransfer(); for (const [name, mime] of files) data.items.add(new File(['x'], name, { type: mime })); if (text) data.setData('text/plain', text);
+        return !document.querySelector(on).dispatchEvent(new (type === 'paste' ? ClipboardEvent : DragEvent)(type, { bubbles: true, cancelable: true, [type === 'paste' ? 'clipboardData' : 'dataTransfer']: data }));
+      }, [type, files, text, on]);
+      const picked = () => p.locator('#sheet [name=file]').evaluate((n) => [...n.files].map((f) => f.name));
+      const png = ['image.png', 'image/png'];
+      assert.equal(await give('paste', [png], 'из таблицы', '#sheet [name=text]'), false); assert.deepEqual(await picked(), ['terms.pdf']);
+      assert.equal(await give('paste', [png], '', '#sheet [name=text]'), true); assert.deepEqual(await picked(), ['Снимок экрана.png']);
+      await give('dragover', [png]); assert.equal(await p.locator('#sheet form.drop').count(), 1); await narrow(p, `70-plan-drop-${k}`);
+      assert.equal(await give('drop', [['a.xls', 'application/vnd.ms-excel']]), true); await p.locator('#sheet .err', { hasText: 'сюда не подходит' }).waitFor(); assert.equal(await p.locator('#sheet form.drop').count(), 0);
+      assert.equal(await give('drop', [['terms.pdf', 'application/pdf']]), true); assert.deepEqual(await picked(), ['terms.pdf']); assert.ok(await p.locator('#sheet .err').isHidden()); await narrow(p, `70-plan-doc-${k}`);
       claude.replies = [[[say({ name: 'Условия «Музыка»', date: '2026-01-01', terms: [term({ text: 'Обычное', page: 2, quote: 'plain' }), term({ warn: 'Продлевается само, отказаться нужно за 24 часа', page: 3, quote: 'Renews automatically' })], notes: [], plan })]]];
       await go(); await title('Новая подписка'); assert.equal(await val('name'), 'Музыка <b>'); assert.equal(await val('amount'), '10'); assert.equal(await val('start'), '2027-01-15'); assert.equal(await val('freq'), 'month12'); assert.equal(await val('url'), 'https://music.example');
       assert.match(await p.locator('#sheet [data-important]').innerText(), /Важно[\s\S]*за 24 часа/); await narrow(p, `71-plan-filled-${k}`);
