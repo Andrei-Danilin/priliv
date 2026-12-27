@@ -63,7 +63,7 @@ const noteForm = (app, note, view) => {
   sheet({
     title: note ? 'Запись' : 'Новая запись', focus: note ? null : '[name=name]',
     body: `${input('Заголовок', 'name', n.name, 'maxlength="100" autocomplete="off" placeholder="О чём запись"')}
-      ${area('Текст', 'text', n.text, 'rows="8" maxlength="${TYPES.note.fields.text.max}" placeholder="Своими словами или выжимка из документа"')}
+      ${area('Текст', 'text', n.text, `rows="8" maxlength="${TYPES.note.fields.text.max}" placeholder="Своими словами или выжимка из документа"`)}
       ${input('Тема', 'topic', n.topic, 'list="topics" maxlength="40" autocomplete="off" placeholder="Выбери или впиши свою"')}<datalist id="topics">${known.map((t) => `<option value="${esc(t)}"></option>`).join('')}</datalist>
       <div class="two even">${select('Страна', 'country', [['', 'Не указана'], ...countries()], n.country ?? '')}${select('Сервис или счёт', 'target', targets, start)}</div>
       ${input('Источник', 'source', n.source, 'maxlength="300" autocomplete="off" placeholder="Ссылка или описание"')}

@@ -51,7 +51,7 @@ export const agentSheet = (app) => {
   const s = sheet({
     title: 'Правки агента', save: 'Дальше',
     body: `${offers.length ? `<section><h3>Ждут решения</h3><ul class="rows">${offers.map(offerRow).join('')}</ul></section>` : ''}<section><h3>Данные для агента</h3><p class="note">Все записи с базой знаний, остатки и инструкция одним файлом. Он не зашифрован: давай его только агенту, которому доверяешь.</p>
-        ${check('Показать личное', 'priv', false, 'Гражданства, резидентства, декларации, где лежат документы.')}
+        ${check('Показать личное', 'priv', false, 'Гражданства, резидентства, декларации, где лежат документы. Записи базы знаний входят всегда.')}
         <button type="button" class="btn ghost" data-give="copy">Скопировать</button><button type="button" class="btn ghost" data-give="file">Сохранить файл</button></section>
       <section><h3>Ответ агента</h3><p class="note">Агент предлагает правки файлом или текстом. Сначала ты увидишь их список, без твоего подтверждения ничего не изменится.</p>
       ${input('Файл правок', 'file', '', 'type="file" accept=".json,.txt,application/json,text/plain"')}
