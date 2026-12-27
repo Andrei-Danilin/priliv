@@ -18,6 +18,15 @@ const giveKey = async (p, use, key) => { await p.locator('#sheet .seg span', { h
 // Google: вход и Drive. deny — пользователь нажал «Отмена», life — срок токена в секундах
 const gd = { files: new Map(), n: 0, deny: false, life: 3600, logins: [], tokens: 0 };
 const errors = [];
+/** Нужное может лежать на соседней вкладке или под «Показать ещё»: сценарий открывает их теми же кнопками, что и человек. */
+const reveal = (el) => {
+  for (let n = el; n; n = n.parentElement) {
+    if (n.hidden && n.dataset.panel) n.parentElement.querySelector(`:scope > .seg > [data-tab=${n.dataset.panel}]`).click();
+    if (n.hidden && 'rest' in n.dataset) n.parentElement.nextElementSibling.click();
+  }
+};
+/** Открыть вкладку экрана или листа. */
+const tab = (p, id) => p.click(`[data-tab=${id}]`);
 // Суммы и даты сценария посчитаны для этого дня. Часы страницы идут от него, иначе тест сломается в следующем месяце.
 const START = Date.parse('2026-12-26T15:00:00Z');
 const mk = async (o = {}) => {
@@ -79,6 +88,12 @@ const mk = async (o = {}) => {
   });
   await c.clock.install({ time: START + performance.now() });
   const p = await c.newPage();
+  const Locator = Object.getPrototypeOf(p.locator('html'));
+  if (!Locator.revealed) {
+    Locator.revealed = true;
+    for (const act of ['click', 'fill', 'selectOption', 'scrollIntoViewIfNeeded', 'waitFor']) { const own = Locator[act]; Locator[act] = async function (...args) { if (!args[0]?.state) await this.first().evaluate(reveal); return own.apply(this, args); }; }
+  }
+  for (const act of ['click', 'fill', 'selectOption']) p[act] = (sel, ...args) => p.locator(sel).first()[act](...args);
   p.on('pageerror', (e) => errors.push(e.message));
   p.on('console', (m) => { if (m.type() === 'error' && !/404|401|403|500|status of 400/.test(m.text())) errors.push(m.text()); });
   return p;
@@ -174,7 +189,7 @@ const restore = async (p, items) => {
   await p.click('.gear'); await p.click('[data-x=restore]'); await p.setInputFiles('#sheet [name=file]', file); await p.fill('#sheet [name=password]', PW); await save(p);
 };
 const savedItems = async (p) => { await p.click('.gear'); const [d] = await Promise.all([p.waitForEvent('download'), p.click('[data-x=backup]')]); await shutAll(p); const env = JSON.parse(fs.readFileSync(await d.path(), 'utf8')); return (await open(await deriveVault(PW, env.salt, env.iter), env)).items; };
-const narrow = async (d, n) => { await shot(d, n); await d.setViewportSize({ width: 320, height: 700 }); assert.ok(await d.evaluate(() => { const b = document.querySelector('#sheet .body'); return b.scrollWidth <= b.clientWidth; }), `${n}@320`); await d.setViewportSize({ width: 390, height: 844 }); };
+const narrow = async (d, n) => { await shot(d, n); await d.setViewportSize({ width: 320, height: 700 }); assert.ok(await d.evaluate(() => { const b = document.querySelector('#sheet .body'); return b.scrollWidth <= b.clientWidth && [...document.querySelectorAll('.seg button')].every((x) => x.scrollWidth <= x.clientWidth); }), `${n}@320`); await d.setViewportSize({ width: 390, height: 844 }); };
 const CASES = {
   'база знаний: запись, поиск, переход в другие разделы': async () => {
     const p = await fresh(); const found = () => p.locator('#sheet [data-found]').innerText();
@@ -296,7 +311,7 @@ const CASES = {
     await p.fill('#sheet [name=balance]', '100'); await save(p); await p.locator('main .alert', { hasText: 'Конверт: отложено больше, чем есть' }).click(); await sum('Конверт').fill('0'); await save(p); assert.match(await now(), /^400 USD/); assert.equal(await p.locator('main .alert').count(), 0);
     // примерная трата: без счёта, раз в год, в прогнозе со знаком ≈
     await p.click('nav [data-go=plan]'); await p.click('main [data-act=approx]'); assert.equal(await p.locator('#sheet h2').innerText(), 'Примерная трата'); assert.equal(await p.inputValue('#sheet [name=freq]'), 'month12'); await p.fill('#sheet [name=name]', 'Подарки'); await p.fill('#sheet [name=amount]', '200'); await p.fill('#sheet [name=start]', '2026-12-31'); await save(p);
-    assert.match(await p.locator('main section', { hasText: 'Примерные траты' }).innerText(), /Подарки[\s\S]*≈ 200 USD/);
+    assert.match(await p.locator('main [data-panel=approx]').textContent(), /Подарки[\s\S]*≈ 200 USD/);
     await p.click('nav [data-go=forecast]'); assert.match(await main(p), /примерные траты: ≈ [24]00 USD/);
     // две покупки по одной записи, потом закрыть
     const buy = async (n) => { await p.click('nav [data-go=home]'); await p.click('main .tick-btn'); assert.equal(await p.inputValue('#sheet [name=amount]'), ''); await p.fill('#sheet [name=amount]', n); await pick(p, 'accountId', 'Банк <b>'); await save(p); };
@@ -539,7 +554,7 @@ const CASES = {
   'обмен данными, анкета сервиса, лимиты и риски': async () => {
     const p = await fresh(); await acc(p, 'Один', '1000'); await acc(p, 'Два', '10');
     const body = () => S(p).innerText(); const watch = async () => { await p.click('main [data-act=watch]'); }; const submit = () => p.click('#sheet [type=submit]');
-    await watch(); assert.match(await body(), /Добавь налоговое резидентство/); assert.match(await body(), /Страна не указана, обмен неизвестен: Один, Два/);
+    await watch(); await tab(p, 'seen'); assert.match(await body(), /Добавь налоговое резидентство/); assert.match(await body(), /Страна не указана, обмен неизвестен: Один, Два/);
     await p.click('#sheet [data-status]'); await p.locator('#sheet h2').getByText('Обо мне', { exact: true }).waitFor(); await shutAll(p);
     // вносятся в настройках, у гражданства и резидентства свои кнопки
     await p.click('.gear'); const me = p.locator('#sheet [data-x=status]'); assert.equal(await me.innerText(), 'Гражданство и резидентство: 0'); await me.click();
@@ -551,14 +566,14 @@ const CASES = {
     await p.click('.gear'); await p.click('#sheet [data-x=services]'); await p.click('#sheet [data-new]'); await p.fill('#sheet [name=name]', 'Сервис <b>'); await p.selectOption('#sheet [name=country]', 'FR'); await p.fill('#sheet [name=docsUntil]', '2026-12-01'); await submit(); await p.locator('#sheet [data-id]').waitFor(); await shutAll(p);
     await p.locator('main [data-act=account]', { hasText: 'Один' }).click(); await p.selectOption('#sheet [name=serviceId]', { label: 'Сервис <b>' }); await save(p);
     assert.match(await p.locator('.alert.warn').innerText(), /Сервис <b>: документы истекли/);
-    await p.click('.alert.warn'); assert.match(await body(), /Неизвестно, правила нет/); assert.match(await body(), /анкета сервиса не внесена/); assert.match(await body(), /здесь 99% всех денег/);
+    await p.click('.alert.warn'); assert.match(await body(), /здесь 99% всех денег/); await tab(p, 'seen'); assert.match(await body(), /Неизвестно, правила нет/); assert.match(await body(), /анкета сервиса не внесена/);
     // правило прямо из строки: пара стран уже заполнена
     await p.click('#sheet [data-see]'); assert.equal(await p.inputValue('#sheet [name=country]'), 'FR'); assert.equal(await p.inputValue('#sheet [name=toCountry]'), 'BR'); await p.selectOption('#sheet [name=state]', 'active'); await submit();
     await p.locator('#sheet [data-see]', { hasText: 'Передаётся' }).waitFor(); assert.match(await body(), /не подтверждено/); await shutAll(p);
     await p.click('.gear'); await p.click('#sheet [data-x=services]'); await p.click('#sheet [data-id]'); await p.locator('#sheet .check', { hasText: 'Бразилия' }).click(); await p.fill('#sheet [name=docsUntil]', '2029-01-01'); await submit(); await p.locator('#sheet [data-new]').waitFor(); await shutAll(p);
     assert.equal(await p.locator('.alert.warn').count(), 0);
     // лимит на сервис превышен переводом
-    await watch(); assert.doesNotMatch(await body(), /анкета сервиса/); await p.click('#sheet [data-list=limit]'); await p.click('#sheet [data-new]'); await p.fill('#sheet [name=name]', 'Месячный'); await p.fill('#sheet [name=amount]', '100'); await submit(); assert.match(await p.locator('#sheet .err').innerText(), /укажи сервис/);
+    await watch(); await tab(p, 'seen'); assert.doesNotMatch(await body(), /анкета сервиса/); await p.click('#sheet [data-list=limit]'); await p.click('#sheet [data-new]'); await p.fill('#sheet [name=name]', 'Месячный'); await p.fill('#sheet [name=amount]', '100'); await submit(); assert.match(await p.locator('#sheet .err').innerText(), /укажи сервис/);
     await p.selectOption('#sheet [name=target]', { label: 'Сервис: Сервис <b>' }); await submit(); await p.locator('#sheet [data-id]', { hasText: '100 USD в месяц' }).waitFor(); await shutAll(p);
     await p.click('[data-act=add]'); await p.locator('#sheet .seg label', { hasText: 'Перевод' }).click(); await p.fill('#sheet [name=amount]', '150'); await pick(p, 'accountId', 'Один'); await pick(p, 'toAccountId', 'Два'); await save(p);
     assert.match(await p.locator('.alert.warn').innerText(), /Месячный: лимит превышен/);
@@ -569,7 +584,7 @@ const CASES = {
     const papers = async () => { await p.click('nav [data-go=home]'); await p.locator('main [data-act=account]', { hasText: 'Один' }).click(); await p.click('#sheet [data-papers]'); };
     const submit = async () => { await p.click('#sheet [type=submit]'); await p.locator('#sheet [data-new=term]').waitFor(); };
     await papers(); await p.click('#sheet [data-new=doc]'); await p.fill('#sheet [name=name]', 'Тарифы <b>'); await p.click('#sheet [type=submit]'); assert.match(await p.locator('#sheet .err').innerText(), /Дата документа/);
-    await p.fill('#sheet [name=date]', '2026-12-01'); await submit(); assert.match(await S(p).innerText(), /Тарифы <b>/);
+    await p.fill('#sheet [name=date]', '2026-12-01'); await submit(); await tab(p, 'docs'); assert.match(await S(p).innerText(), /Тарифы <b>/);
     await p.click('#sheet [data-new=term]'); await p.click('#sheet [type=submit]'); assert.match(await p.locator('#sheet .err').innerText(), /Значение: не заполнено/);
     assert.equal(await p.locator('#sheet [name=currency]').isVisible(), false);
     await p.fill('#sheet [name=value]', '1,125'); await p.fill('#sheet [name=min]', '10'); assert.equal(await p.locator('#sheet [name=currency]').isVisible(), true);
@@ -936,7 +951,7 @@ const CASES = {
     await two.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
     await two.waitForTimeout(4000); await two.locator('.sync.ok').waitFor();
     await one.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await one.waitForTimeout(1500);
-    for (const p of [one, two]) { await p.click('.gear'); assert.equal(await p.inputValue('#sheet [name=rate_ARS]'), '1500'); assert.match(await S(p).innerText(), /Задан вручную/); await shutAll(p); }
+    for (const p of [one, two]) { await p.click('.gear'); assert.equal(await p.inputValue('#sheet [name=rate_ARS]'), '1500'); await tab(p, 'money'); assert.match(await S(p).innerText(), /Задан вручную/); await shutAll(p); }
   },
   'разбор документа: инструкция, повторы и противоречия, сравнение по смыслу, текст через Gemini': async () => {
     for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
@@ -1075,7 +1090,7 @@ Object.assign(CASES, {
     await acc(two, 'Два', '5'); await two.waitForTimeout(3500); await two.locator('.sync.ok').waitFor(); assert.equal(gd.files.size, 2);
     // токен первого устройства истёк: правка остаётся на месте и уходит после входа в одно касание
     await one.clock.setSystemTime(START + 2 * 3600000); await acc(one, 'Три', '7'); await one.locator('.sync.login').waitFor({ timeout: 8000 }); await shot(one, '33-drive-login');
-    await one.click('.gear'); assert.match(await S(one).innerText(), /Вход в Google истёк/); await shot(one, '34-drive-login-settings'); await one.click('[data-close]');
+    await one.click('.gear'); await tab(one, 'data'); assert.match(await S(one).innerText(), /Вход в Google истёк/); await shot(one, '34-drive-login-settings'); await one.click('[data-close]');
     await one.reload(); await one.locator('.sync.login').waitFor(); assert.match(await main(one), /Три/);
     await one.click('#sync'); await one.locator('.sync.ok').waitFor(); assert.equal(gd.logins.at(-1).login_hint, 'me@example.com');
     assert.match(await main(one), /Два/); assert.equal(gd.files.size, 2);
@@ -1122,6 +1137,28 @@ Object.assign(CASES, {
     await one.setViewportSize({ width: 320, height: 700 }); assert.ok(await one.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   },
 });
+Object.assign(CASES, {
+  'длинные списки: вкладки, «Показать ещё», ничего важного не скрыто': async () => {
+    const p = await fresh(); await acc(p, 'Банк', '9000');
+    const rule = (i, name, o = {}) => ({ id: `r${i}`, type: 'rule', kind: 'expense', name, amount: 10 + i, currency: 'USD', freq: 'month', interval: 1, start: `2027-01-${String(i + 1).padStart(2, '0')}`, ...o });
+    await restore(p, [...Array.from({ length: 12 }, (_, i) => rule(i, `Сервис ${i + 1}`, { category: 'Подписки' })), ...Array.from({ length: 7 }, (_, i) => rule(i + 12, `Кружок ${i + 1}`)), rule(20, 'Без счёта', { category: 'Подписки', accountId: 'нет' })]);
+    await p.click('nav [data-go=plan]');
+    const seen = () => p.locator('main .panel:not([hidden]) li:visible').count(); const bar = p.locator('main .seg.many');
+    // сначала открыта первая непустая вкладка, семь строк показаны целиком
+    assert.equal(await p.locator('main [data-tab=expense]').getAttribute('aria-pressed'), 'true'); assert.equal(await seen(), 7); assert.equal(await p.locator('main [data-unfold]:visible').count(), 0);
+    assert.match(await bar.innerText(), /Доходы\s*0\s*Расходы\s*7\s*Подписки\s*без счёта: 1/);
+    await tab(p, 'subs'); assert.equal(await seen(), 6); assert.match(await main(p), /Без счёта/); // пять первых и выпавшая из прогноза
+    const more = p.locator('main [data-unfold]:visible'); assert.equal(await more.innerText(), 'Показать ещё 7');
+    for (const w of [320, 390]) { await p.setViewportSize({ width: w, height: 844 }); assert.ok(await p.evaluate(() => [...document.querySelectorAll('.seg button')].every((b) => b.scrollWidth <= b.clientWidth) && document.documentElement.scrollWidth <= innerWidth), `вкладки@${w}`); }
+    await more.click(); assert.equal(await seen(), 13); assert.equal(await more.innerText(), 'Свернуть');
+    // правка перерисовывает экран: вкладка и раскрытый список остаются
+    await p.locator('main [data-act=rule]:visible', { hasText: 'Сервис 9' }).click(); await p.fill('#sheet [name=amount]', '99'); await save(p); assert.equal(await seen(), 13);
+    await more.click(); assert.equal(await seen(), 6);
+    // настройки: введённое на скрытой вкладке сохраняется
+    await p.click('.gear'); await tab(p, 'lists'); await p.fill('#sheet [name=routes]', 'Курьер'); await p.locator('#sheet [data-tab=data]').click(); assert.ok(await p.locator('#sheet [name=routes]').isHidden()); await save(p);
+    await p.click('.gear'); assert.equal(await p.locator('#sheet [data-tab=data]').getAttribute('aria-pressed'), 'true'); assert.equal(await p.inputValue('#sheet [name=routes]'), 'Курьер'); await shutAll(p);
+  },
+});
 const failed = [];
 for (const [name, run] of Object.entries(CASES).filter(([n]) => !only || n.includes(only))) try { await run(); console.log('✓', name); } catch (e) { failed.push(name); console.log('✗', name, '\n ', e.message.split('\n').slice(0, 6).join('\n  ')); }
 assert.deepEqual(failed, []);
@@ -1134,7 +1171,7 @@ for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
   await d.click('nav [data-go=home]'); await d.locator('main [data-act=account]', { hasText: 'Аргентине' }).click(); await shot(d, `18-account-${k}`); await d.click('#sheet [data-papers]'); await shot(d, `19-papers-${k}`); await d.setViewportSize({ width: 320, height: 700 }); assert.ok(await d.evaluate(() => { const b = document.querySelector('#sheet .body'); return b.scrollWidth <= b.clientWidth; }), 'условия@320'); await d.setViewportSize({ width: 390, height: 844 }); await shutAll(d);
   await d.click('main [data-act=watch]'); await narrow(d, `45-watch-${k}`); await d.locator('#sheet [data-status]').scrollIntoViewIfNeeded(); await narrow(d, `46-watch-end-${k}`); await d.click('#sheet [data-see]'); await narrow(d, `47-exchange-${k}`); await shutAll(d);
   await d.click('main [data-act=watch]'); await d.click('#sheet [data-list=limit]'); await narrow(d, `48-limits-${k}`); await d.click('#sheet [data-id]'); await narrow(d, `49-limit-${k}`); await shutAll(d);
-  await d.click('.gear'); await shot(d, `57-settings-${k}`); await d.click('#sheet [data-x=status]'); await narrow(d, `58-status-${k}`); await d.click('#sheet [data-id]'); await narrow(d, `59-status-form-${k}`); await shutAll(d);
+  await d.click('.gear'); await narrow(d, `57-settings-${k}`); await d.click('#sheet [data-x=status]'); await narrow(d, `58-status-${k}`); await d.click('#sheet [data-id]'); await narrow(d, `59-status-form-${k}`); await shutAll(d);
   await d.click('.bell'); await shot(d, `53-reminders-${k}`, true); await d.click('main .btn[data-act=remind]'); await narrow(d, `54-reminder-${k}`); await shutAll(d);
   await d.click('main [data-act=filing]'); await narrow(d, `55-tax-${k}`); await shutAll(d); await d.click('main [data-act=calendar]'); await d.locator('#sheet [data-run]').waitFor(); await narrow(d, `56-calendar-${k}`); await shutAll(d);
   await d.click('nav [data-go=plan]'); await shot(d, `13-plan-${k}`, true);

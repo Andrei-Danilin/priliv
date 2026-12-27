@@ -4,6 +4,7 @@ import { TYPES, isObj } from './schema.js';
 import { FILE_LIMIT } from './files.js';
 import { readChanges, prepare, applyChanges, undoChanges, logs } from './changes.js';
 import { esc, dayYear, plural, termValue } from './format.js';
+import { tabs, rows as folded } from './lists.js';
 import { sheet, busy, fileInput, check, uid } from './forms.js';
 import { named, inspect, choices, decide, forCompare, withPairs } from './conflicts.js';
 import { askAi, serviceOf } from './ai.js';
@@ -74,7 +75,7 @@ export const agentSheet = (app) => {
   const row = (l) => `<li><button type="button" class="row ${l.undone ? 'off' : ''}" data-log="${esc(l.id)}"><span class="main">${esc(l.title)}<small>${dayYear(l.date)}, ${count(l.changes.length)}${l.by ? `, ${esc(l.by)}` : ''}</small>${l.undone ? '<em class="soft">отменено</em>' : ''}</span></button></li>`;
   const s = sheet({
     title: 'Правки агента', save: 'Дальше', back: () => agentSheet(app),
-    body: `${offers.length ? `<section><h3>Ждут решения</h3><ul class="rows">${offers.map(offerRow).join('')}</ul></section>` : ''}<section><h3>Данные для агента</h3><p class="note">Все записи с базой знаний, остатки и инструкция одним файлом. Он не зашифрован: давай его только агенту, которому доверяешь.</p>
+    body: `${offers.length ? `<section><h3>Ждут решения</h3><ul class="rows">${offers.map(offerRow).join('')}</ul></section>` : ''}${tabs('agent', 'Правки или журнал', [{ id: 'new', name: 'Новые правки', body: `<section><h3>Данные для агента</h3><p class="note">Все записи с базой знаний, остатки и инструкция одним файлом. Он не зашифрован: давай его только агенту, которому доверяешь.</p>
         ${check('Показать личное', 'priv', false, 'Гражданства, резидентства, декларации, где лежат документы. Записи базы знаний входят всегда.')}
         <button type="button" class="btn ghost" data-give="copy">Скопировать</button><button type="button" class="btn ghost" data-give="file">Сохранить файл</button></section>
       <section><h3>Разобрать документ</h3><p class="note">Договор, условия биржи или выжимка из беседы превратятся в записи с источником и цитатой. Скопируй инструкцию в Claude, Gemini или другой чат, приложи документ, а ответ загрузи ниже. Названия твоих сервисов и счетов уйдут в этот чат вместе с инструкцией. Остатков в ней нет.</p>
@@ -82,8 +83,7 @@ export const agentSheet = (app) => {
         ${app.demo ? '' : `<button type="button" class="btn ghost" data-read>Разобрать здесь через ${serviceOf(app.ai).name}</button>`}</section>
       <section><h3>Ответ агента</h3><p class="note">Агент предлагает правки файлом или текстом. Сначала ты увидишь их список, без твоего подтверждения ничего не изменится.</p>
       ${fileInput('Файл правок', 'file', 'accept=".json,.txt,application/json,text/plain"')}
-      <label class="f"><span>Или вставь текст</span><textarea name="text" rows="4" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea></label></section>
-      <section><h3>Журнал</h3>${list.length ? `<ul class="rows">${list.map(row).join('')}</ul>` : '<p class="note">Здесь появятся принятые правки. Их можно будет отменить.</p>'}</section>`,
+      <label class="f"><span>Или вставь текст</span><textarea name="text" rows="4" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea></label></section>` }, { id: 'log', name: 'Журнал', n: list.length, body: `<section>${list.length ? folded('log', list.map(row)) : '<p class="note">Здесь появятся принятые правки. Их можно будет отменить.</p>'}</section>` }])}`,
     onSave: async (v) => {
       if (v.file?.size > LIMIT) throw new Error('Файл больше 2 МБ. Раздели его на части');
       const text = v.file?.size ? await v.file.text() : v.text;
