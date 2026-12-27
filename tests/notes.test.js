@@ -68,6 +68,7 @@ const closed = (share) => make(bank, acc, note('n', { name: 'Перевод', te
 test('чат находит только отмеченное владельцем', () => {
   const ask = (st, args) => answer(st, today, 'knowledge', args);
   for (const args of [{}, { query: 'перевод' }, { query: 'годовая' }, { query: 'Португалия' }, { topic: 'Банк' }]) assert.doesNotMatch(JSON.stringify(ask(closed(), args)), /ТЕКСТ|ГОДОВАЯ|Португал|Перевод/, JSON.stringify(args));
+  assert.match(ask(closed(), { query: 'перевод' }).hint, /нет или она закрыта/);
   const st = closed(true); const [n] = ask(st, { query: 'переводы банк' }).records;
   assert.deepEqual([n.title, n.text, n.source, n.outdated], ['Перевод', 'ТЕКСТ', 'Сайт', 'срок верности прошёл']);
   assert.deepEqual(ask(st, { query: 'годовая' }).records[0].deadlines, [{ year: 2025, until: '2026-06-30', filedOn: '2026-05-01' }]);
