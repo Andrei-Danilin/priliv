@@ -26,7 +26,7 @@ export const openingSheet = (app, accountId, { docsOf, addDoc, fileButtons }) =>
       ${other.length ? `<details class="more" ${other.some((d) => picked.has(d.id)) ? 'open' : ''}><summary>Документы других счетов</summary>${other.map(row).join('')}</details>` : ''}`;
   };
   const s = sheet({
-    title: 'Легальность',
+    title: 'Остаток',
     back: () => { s.form.querySelector('[data-docs]').innerHTML = docs(); },
     body: `<p class="note">${esc(acc.name)}: начальный остаток ${money(acc.opening || 0, acc.currency)}, до первой внесённой операции.</p>
       ${check('Деньги получены законно', 'legal', acc.openingLegal, 'Заработаны или получены раньше, до начала учёта. Это твоя отметка, подтверждением считается только документ.')}
