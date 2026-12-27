@@ -1,6 +1,6 @@
-// Проверка самой проверки: ответы Gemini придуманы, ключ настоящим не бывает.
+// Проверка самой проверки: ответы сервиса придуманы, ключ настоящим не бывает.
 import test from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs'; import path from 'node:path';
-import { check, CASES, LONG } from './live/gemini.mjs';
+import { check, CASES, LONG } from './live/ai.mjs';
 const flows = path.resolve(import.meta.dirname, '../.github/workflows');
 
 const term = (o) => ({ kind: 'transfer', unit: 'pct', min: null, max: null, currency: 'USD', text: 'Условие', page: 1, quote: 'цитата', ...o });
@@ -25,7 +25,7 @@ const good = (body) => {
 const run = async (reply) => {
   const real = globalThis.fetch; const out = [];
   globalThis.fetch = async (url, init) => reply(JSON.parse(init.body));
-  try { return [await check({ key: 'СЕКРЕТ' }, (s) => out.push(s)), out.join('\n')]; } finally { globalThis.fetch = real; }
+  try { return [await check({ use: 'gemini', gemini: { key: 'СЕКРЕТ' } }, (s) => out.push(s)), out.join('\n')]; } finally { globalThis.fetch = real; }
 };
 const answer = (got) => new Response(JSON.stringify({ steps: [{ type: 'model_output', content: [{ type: 'text', text: JSON.stringify(got) }] }] }));
 
@@ -35,9 +35,9 @@ test('верные ответы проходят, неверные считаю�
   assert.ok(bad >= Object.keys(CASES).length); assert.ok(!/УТЕЧКА|СЕКРЕТ/.test(log), log);
   const [, denied] = await run(() => new Response('{"error":{"message":"СЕКРЕТ"}}', { status: 403 })); assert.match(denied, /У ключа нет доступа/); assert.ok(!denied.includes('СЕКРЕТ'));
 });
-test('ключ Gemini виден одному workflow, и тот запускается только вручную', () => {
+test('ключи видны одному workflow, и тот запускается только вручную', () => {
   const using = fs.readdirSync(flows).filter((f) => fs.readFileSync(path.join(flows, f), 'utf8').includes('secrets.'));
   assert.deepEqual(using, ['gemini.yml']);
   const yml = fs.readFileSync(path.join(flows, 'gemini.yml'), 'utf8');
-  assert.match(yml, /\non:\n  workflow_dispatch:\n\npermissions:\n  contents: read\n/); assert.match(yml, /environment: gemini-test/); assert.match(yml, /if: github\.ref == 'refs\/heads\/dev'/);
+  assert.doesNotMatch(yml, /pull_request:|pull_request_target:|push:|schedule:/); assert.match(yml, /\non:\n  workflow_dispatch:\n    inputs:[\s\S]*?\n\npermissions:\n  contents: read\n/); assert.match(yml, /environment: gemini-test/); assert.match(yml, /if: github\.ref == 'refs\/heads\/dev'/);
 });

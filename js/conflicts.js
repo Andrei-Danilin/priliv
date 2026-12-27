@@ -151,7 +151,7 @@ export const inspect = (state, rows, today) => {
 const COMPARED = ['term', 'route', 'law', 'note'];
 const HIDE = ['id', 'type', 'updatedAt', 'docId', 'page', 'quote', 'source', 'checkedOn', 'checkAgain', 'confirmed', 'share'];
 /**
- * Что уйдёт в Gemini для сравнения: { fresh, old }, записи с номерами n. Прежние берутся из снимка без личного
+ * Что уйдёт в ИИ для сравнения: { fresh, old }, записи с номерами n. Прежние берутся из снимка без личного
  * и только те, что касаются тех же сервисов и стран, что и новые.
  */
 export const forCompare = (state, rows, today) => {

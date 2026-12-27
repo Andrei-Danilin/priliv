@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { askGemini, termChanges, statementTable, tariffTask, tariffValues, pageUrl, TERMS } from '../js/gemini.js';
+import { askAi } from '../js/ai.js';
+import { termChanges, statementTable, tariffTask, tariffValues, pageUrl, TERMS } from '../js/tasks.js';
 import { prepare } from '../js/changes.js';
 import { lines } from '../js/statement.js';
 import * as D from '../js/domain.js';
@@ -17,13 +18,13 @@ const mock = async (status, body, run) => {
 const answer = (text) => ({ status: 'completed', steps: [{ type: 'thought' }, { type: 'model_output', content: [{ type: 'text', text }] }] });
 
 test('запрос: ключ в заголовке, файл внутри, хранение выключено', async () => {
-  const [got, [{ url, init }]] = await mock(200, answer('{"terms":[]}'), () => askGemini({ key: 'K' }, TERMS, file));
+  const [got, [{ url, init }]] = await mock(200, answer('{"terms":[]}'), () => askAi({ use: 'gemini', gemini: { key: 'K' } }, TERMS, file));
   const body = JSON.parse(init.body); assert.deepEqual(got, { terms: [] }); assert.ok(!url.includes('K=') && !url.includes('key')); assert.equal(init.headers['x-goog-api-key'], 'K');
   assert.equal(body.store, false); assert.deepEqual(body.input[0], { type: 'document', mime_type: 'application/pdf', data: 'AQI=' });
 });
 test('понятные ошибки, ключа в них нет', async () => {
   const bad = [[400, [{ error: { details: [{ reason: 'API_KEY_INVALID' }] } }], /не принял ключ/], [429, {}, /Лимит/], [404, {}, /модели/], [503, null, /не отвечает/], [200, { status: 'incomplete' }, /слишком длинный/], [200, answer('нет'), /не по форме/], [0, new TypeError('x'), /Нет связи/]];
-  for (const [status, body, re] of bad) await assert.rejects(mock(status, body, () => askGemini({ key: 'SECRET' }, TERMS, file)), (e) => re.test(e.message) && !e.message.includes('SECRET'));
+  for (const [status, body, re] of bad) await assert.rejects(mock(status, body, () => askAi({ use: 'gemini', gemini: { key: 'SECRET' } }, TERMS, file)), (e) => re.test(e.message) && !e.message.includes('SECRET'));
 });
 test('тарифы превращаются в правки, неполные помечаются ошибкой', () => {
   const f = termChanges({ name: 'Тарифы', date: '2026-01-01', terms: [term(), term({ value: 0, unit: 'sum', min: null }), term({ kind: 'restriction', value: null, unit: null, min: null, currency: null }), term({ quote: null }), term({ kind: 'transfer', value: null, unit: null })] }, { place: { accountId: 'a' }, today });
@@ -58,7 +59,7 @@ test('выписка: суммы не искажаются, остатки св�
 });
 test('тариф по ссылке: запрос без лишнего, значения проверяются', async () => {
   const task = tariffTask({ name: 'USDT', network: 'Solana', from: 'USDT', to: 'ARS' });
-  const [, [{ init }]] = await mock(200, answer('{"found":false}'), () => askGemini({ key: 'K' }, task, { url: 'https://example.com/fees' }));
+  const [, [{ init }]] = await mock(200, answer('{"found":false}'), () => askAi({ use: 'gemini', gemini: { key: 'K' } }, task, { url: 'https://example.com/fees' }));
   const body = JSON.parse(init.body); assert.deepEqual(body.tools, [{ type: 'url_context' }]); assert.match(body.input, /Solana[\s\S]*https:\/\/example\.com\/fees/);
   const ok = { found: true, feePct: 0, feeFixed: 0.5, feeCurrency: 'USDT', markupPct: null, min: -1, max: 'много', daysMin: null, daysMax: null, quote: 'Fee 0.5 USDT' };
   assert.deepEqual(tariffValues(ok, ['USDT']).values, { feePct: 0, feeFixed: 0.5, feeCurrency: 'USDT' });

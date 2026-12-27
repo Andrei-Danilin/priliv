@@ -22,7 +22,8 @@ import { agentSheet } from './review.js';
 import { forAgent } from './agent.js';
 import { modulesSheet, moduleSheet } from './modules.js';
 import { INBOX, settle, waiting } from './inbox.js';
-import { geminiForm, readerSheet } from './reader.js';
+import { readAi, serviceOf } from './ai.js';
+import { aiForm, readerSheet } from './reader.js';
 import { chatSheet } from './chat.js';
 import { demoState } from './demo.js';
 
@@ -48,7 +49,7 @@ const app = {
   /** Решение по предложению агента: отметка уходит на GitHub вместе с данными. */
   settle(id, result) { app.inbox = settle(app.inbox, id, result); render(); scheduleSync(); },
   saveAi: async (ai) => { app.ai = ai; await saveOwn('ai', ai); render(); },
-  gemini: (done) => geminiForm(app, done),
+  setAi: (done) => aiForm(app, done),
   read: () => over(() => readerSheet(app, undefined, shut)),
   papers: (id) => over(() => papersSheet(app, id)),
   /** Все данные и инструкция для внешнего агента. Не зашифровано, личное — только с priv. */
@@ -287,7 +288,7 @@ const settings = () => {
   const rate = (c) => input(`${esc(c)} за 1 USD`, `rate_${esc(c)}`, rateText(r.values[c]?.v), 'inputmode="decimal" autocomplete="off" placeholder="нет курса"', r.values[c]?.manual ? 'Задан вручную. Очисти поле, чтобы снова брать автоматически.' : '');
   // Подписи кнопок, которые меняются в листах, открытых из настроек
   const labels = () => ({ status: statusLabel(app.state), services: `Сервисы: ${D.list(app.state, 'service').length}`, tariffs: `Тарифы переводов: ${D.list(app.state, 'route').length}`,
-    laws: `Декларации: ${D.list(app.state, 'law').filter((l) => l.kind === 'declaration').length}`, gemini: app.ai ? 'Ключ Gemini' : 'Подключить Gemini' });
+    laws: `Декларации: ${D.list(app.state, 'law').filter((l) => l.kind === 'declaration').length}`, ai: app.ai ? `Агент: ${serviceOf(app.ai).name}` : 'Подключить Claude или Gemini' });
   const s = sheet({
     title: 'Настройки',
     back: () => {
@@ -319,7 +320,7 @@ const settings = () => {
         ${area('Категории', 'categories', D.categories(app.state).join('\n'))}</section>
       <section><h3>Данные</h3>${app.unsaved ? `<p class="err">${esc(app.unsaved)}</p>` : ''}<div class="stack">
         <button type="button" class="btn ghost" data-x="agent">Правки агента</button>
-        ${app.demo ? '' : `<button type="button" class="btn ghost" data-x="gemini">${labels().gemini}</button>`}
+        ${app.demo ? '' : `<button type="button" class="btn ghost" data-x="ai">${labels().ai}</button>`}
         ${app.demo ? '' : '<button type="button" class="btn ghost" data-x="chat">Спросить агента</button>'}
         <button type="button" class="btn ghost" data-x="modules">Отчёты и выгрузки</button>
         ${app.demo ? '<button type="button" class="btn" data-x="exit">Выйти из примера</button>' : `<button type="button" class="btn ghost" data-x="backup">Сохранить зашифрованную копию</button>
@@ -413,7 +414,7 @@ const settings = () => {
     if (x === 'now') { b.disabled = true; await runSync(); settings(); }
     if (x === 'rates') { b.disabled = true; await loadRates('button'); b.disabled = false; }
     if (x === 'agent') over(() => agentSheet(app));
-    if (x === 'gemini') over(() => geminiForm(app));
+    if (x === 'ai') over(() => aiForm(app));
     if (x === 'chat') over(() => chatSheet(app));
     if (x === 'modules') over(() => modulesSheet(app));
     if (x === 'backup') download(`priliv-${app.today}.enc.json`, 'application/json', JSON.stringify(await seal(app.vault, app.state)));
@@ -531,7 +532,7 @@ const load = async (vault, env) => {
   app.state = await open(vault, env);
   app.vault = vault;
   const own = async (name) => { const x = await store.read(name); return x ? open(vault, x).catch(() => null) : null; };
-  app.cfg = await own('cfg'); app.ai = await own('ai');
+  app.cfg = await own('cfg'); app.ai = readAi(await own('ai'));
 };
 const startDemo = () => { app.demo = true; app.state = demoState(app.today); enter(); };
 
