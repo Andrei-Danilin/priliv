@@ -74,11 +74,26 @@ const DIR = 'files';
 const pathOf = (id) => `${DIR}/${id}.enc.json`;
 const SAFE = /^[\w-]+$/; // id попадает в адрес запроса
 /** Какие файлы уже лежат в репозитории: id → sha. */
+const PAGE = 1000; // больше записей список папки не отдаёт
+const json = async (cfg, path, wait) => {
+  const res = await call(cfg, path, { wait });
+  if (!res.ok) throw fail(`GitHub ответил ${res.status}`, 'HTTP');
+  return res.json();
+};
+/** Вся папка через дерево git: его предел — 100 000 записей. */
+const whole = async (cfg) => {
+  const dir = (await json(cfg, '/contents')).find((f) => f.name === DIR && f.type === 'dir');
+  const tree = dir ? await json(cfg, `/git/trees/${dir.sha}`, LONG) : { tree: [] };
+  if (tree.truncated) throw fail('В папке files слишком много файлов, GitHub не отдаёт её список целиком', 'HTTP');
+  return tree.tree.map((f) => ({ name: f.path, sha: f.sha }));
+};
 const stored = async (cfg) => {
   const res = await call(cfg, `/contents/${DIR}`);
   if (res.status === 404) return new Map();
   if (!res.ok) throw fail(`GitHub ответил ${res.status}`, 'HTTP');
-  return new Map((await res.json()).filter((f) => f.name.endsWith('.enc.json')).map((f) => [f.name.slice(0, -9), f.sha]));
+  const short = await res.json();
+  const list = short.length < PAGE ? short : await whole(cfg);
+  return new Map(list.filter((f) => f.name.endsWith('.enc.json')).map((f) => [f.name.slice(0, -9), f.sha]));
 };
 /** Зашифрованный исходник или null, если его ещё не отправили. */
 export const pullFile = async (cfg, id) => (SAFE.test(id) ? (await pull(cfg, pathOf(id), LONG))?.env ?? null : null);
