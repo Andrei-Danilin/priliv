@@ -1159,6 +1159,18 @@ Object.assign(CASES, {
     await p.click('.gear'); assert.equal(await p.locator('#sheet [data-tab=data]').getAttribute('aria-pressed'), 'true'); assert.equal(await p.inputValue('#sheet [name=routes]'), 'Курьер'); await shutAll(p);
   },
 });
+Object.assign(CASES, {
+  'сбой расчёта: экран сообщает о нём, настройки и копия доступны': async () => {
+    const p = await fresh(); await acc(p, 'Банк', '9000');
+    // такой период приложение само не запишет, он возможен только в старой или чужой копии
+    await restore(p, [{ id: 'r1', type: 'rule', kind: 'expense', name: 'Сбой', amount: 10, currency: 'USD', freq: 'week', interval: 1e15, start: '2027-01-05' }]);
+    assert.match(await main(p), /Этот экран не удалось показать[\s\S]*Данные на месте/);
+    assert.ok((await savedItems(p)).r1, 'копия сохраняется');
+    await p.click('.gear'); await p.click('#sheet [data-x=agent]'); await S(p).locator('h2', { hasText: 'Правки агента' }).waitFor(); await shutAll(p);
+    await p.reload(); await p.locator('main h2', { hasText: 'не удалось показать' }).waitFor(); // после перезапуска приложение открывается, а не остаётся пустым
+    await p.click('nav [data-go=ops]'); await p.click('.gear'); await S(p).locator('[data-x=backup]').waitFor(); await shutAll(p);
+  },
+});
 const failed = [];
 for (const [name, run] of Object.entries(CASES).filter(([n]) => !only || n.includes(only))) try { await run(); console.log('✓', name); } catch (e) { failed.push(name); console.log('✗', name, '\n ', e.message.split('\n').slice(0, 6).join('\n  ')); }
 assert.deepEqual(failed, []);

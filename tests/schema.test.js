@@ -114,3 +114,15 @@ test('помощники форм: пустое не пишется, запис�
   const ok = { id: 'a', type: 'account', name: 'Счёт', currency: 'USD', opening: 0 };
   assert.equal(fresh(ok), ok); assert.throws(() => fresh({ ...ok, currency: '' }), /Валюта/);
 });
+test('числа, от которых зависят даты, ограничены: расчёт на крайних значениях не падает', () => {
+  const rule = { id: 'p', type: 'rule', kind: 'income', name: 'Контракт', amount: 10, currency: 'USD', accountId: 'us', freq: 'week', interval: 1, start: '2027-01-10' };
+  const note = { id: 'n', type: 'reminder', name: 'Продлить', start: '2027-01-20', freq: 'week' };
+  assert.deepEqual(bad({ ...rule, interval: 1200, delay: 366, index: { pct: 1000, every: 120, next: '2027-02-01' } }), []);
+  assert.deepEqual(bad({ ...rule, interval: 1.5 }), ['interval']); assert.deepEqual(bad({ ...rule, interval: 1e15 }), ['interval']);
+  assert.deepEqual(bad({ ...rule, delay: 1e15 }), ['delay']); assert.deepEqual(bad({ ...rule, delay: 1.5 }), ['delay']);
+  for (const index of [{ pct: 5, every: 1.5, next: '2027-02-01' }, { pct: 5, every: 1e15, next: '2027-02-01' }, { pct: 1e308, every: 1, next: '2027-02-01' }, { pct: -100, every: 1, next: '2027-02-01' }]) assert.deepEqual(bad({ ...rule, index }), ['index']);
+  assert.deepEqual(bad({ ...note, interval: 1e15 }), ['interval']);
+  const far = [{ ...rule, interval: 1200, delay: 366, index: { pct: 1000, every: 120, next: '2027-02-01' } }, { ...rule, id: 'q', start: '0001-01-01' }, { ...rule, id: 'r', freq: 'month', start: '9999-12-31' }, { ...note, interval: 1200, before: 366 }];
+  const s = far.reduce((x, i) => D.put(x, i), demoState('2026-12-26'));
+  assert.doesNotThrow(() => { D.forecast(s, '2026-12-26', 6); D.reminders(s, '2026-12-26'); D.orphanRules(s, '2026-12-26'); });
+});
