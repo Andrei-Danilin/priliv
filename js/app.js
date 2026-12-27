@@ -13,7 +13,7 @@ import { incomesSheet, lawsSheet, lawForm, filingSheet, moneySheet } from './inc
 import { reminderForm, doneReminder } from './reminders.js';
 import { watchSheet, statusSheet, statusLabel, FORMS } from './visibility.js';
 import { drawChart } from './chart.js';
-import { sheet, over, shut, input, select, check, txForm, accountForm, ruleForm, confirmDue, dueSheet } from './forms.js';
+import { sheet, over, shut, dismiss, input, select, check, txForm, accountForm, ruleForm, confirmDue, dueSheet } from './forms.js';
 import { bankForm } from './banks.js';
 import { papersSheet, paperForm } from './papers.js';
 import { servicesSheet, tariffsSheet, compareSheet, serviceForm, tariffForm } from './catalog.js';
@@ -573,7 +573,10 @@ document.addEventListener('click', (e) => {
   if (!b || b.closest('#sheet')) return;
   if (b.dataset.go) go(b.dataset.go); else ACTIONS[b.dataset.act](b.dataset);
 });
-$('#sheet').addEventListener('click', (e) => { if (e.target === e.currentTarget) shut(); });
+$('#sheet').addEventListener('click', (e) => { if (e.target === e.currentTarget) dismiss(); });
+$('#sheet').addEventListener('mousedown', (e) => { if (e.target === e.currentTarget) e.preventDefault(); }); // курсор остаётся в поле
+// Второй Escape подряд Chrome не даёт отменить в событии cancel и закрывает лист сам, поэтому клавишу ловим раньше
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.isComposing && $('#sheet').open) { e.preventDefault(); dismiss(); } });
 document.addEventListener('visibilitychange', () => {
   if (!app.vault || document.body.classList.contains('locked')) return;
   if (document.visibilityState === 'hidden') { if (dirty) runSync(); } else { if (app.today !== D.localToday()) render(); pickUp(); updateRates(); runSync(); }
