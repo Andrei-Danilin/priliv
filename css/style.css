@@ -148,6 +148,9 @@ dialog::backdrop { background: rgb(9 15 28 / .5); }
 dialog form { display: flex; flex-direction: column; max-height: 94dvh; }
 .desk { display: none; }
 @media (hover: hover) and (pointer: fine) { .desk { display: block; } }
+.busy { position: fixed; inset: 0; z-index: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px; text-align: center; background: var(--bg); }
+.busy .note { max-width: 320px; font-variant-numeric: tabular-nums; } .busy .btn { width: auto; min-width: 160px; }
+.spin { width: 44px; height: 44px; border: 4px solid var(--line); border-top-color: var(--main); border-radius: 50%; }
 dialog form.drop { outline: 3px dashed var(--main); outline-offset: -6px; }
 dialog header { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 4px 16px; border-bottom: 1px solid var(--line); flex: none; }
 dialog header h2 { font-size: 17px; margin: 0; text-align: center; max-width: 46vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -198,10 +201,16 @@ dialog header .link { white-space: nowrap; }
 #toast.on { opacity: 1; translate: -50% 0; }
 @media (prefers-reduced-motion: no-preference) {
   dialog[open] { animation: up .22s cubic-bezier(.2, .8, .3, 1); }
+  .spin { animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(1turn); } }
   @keyframes up { from { transform: translateY(40px); opacity: 0; } }
 }
 @media (max-width: 380px) { .now h1 { font-size: 38px; } .table { font-size: 15px; } .tr { padding: 12px 10px; } }
-.rival { display: block; margin-top: 8px; padding: 10px 0 2px 12px; border-left: 3px solid var(--bad); }
+.brief { display: grid; grid-template-columns: 1fr auto; }
+.brief > .link { min-width: 56px; padding: 0 14px 0 4px; align-self: start; }
+.brief .line { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.brief .full { grid-column: 1 / -1; padding: 0 14px 12px; overflow-wrap: anywhere; } .brief .full p { margin: 10px 0 0; }
+.rival { grid-column: 1 / -1; margin: 0 14px 10px; padding: 10px 0 2px 12px; border-left: 3px solid var(--bad); }
 .rival p { margin: 0 0 8px; }
 .rival .chips label { max-width: 100%; } .rival .chips label span { white-space: normal; font-size: 15px; }
 

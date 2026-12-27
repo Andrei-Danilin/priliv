@@ -58,8 +58,10 @@ const read = async (res, alive) => {
   return out;
 };
 
-const send = async ({ key, model }, request) => {
+const send = async ({ key, model }, request, signal) => {
   const control = new AbortController(); let timer;
+  if (signal?.aborted) control.abort();
+  signal?.addEventListener('abort', () => control.abort());
   let late = false;
   const wait = (ms) => { clearTimeout(timer); timer = setTimeout(() => { late = true; control.abort(); }, ms); };
   try {
@@ -98,10 +100,10 @@ const webTools = (site) => ['web_search', 'web_fetch'].map((name) => ({
   type: `${name}_20260318`, name, allowed_callers: ['direct'], ...(name === 'web_search' ? { max_uses: SEARCHES } : { max_uses: PAGES, max_content_tokens: PAGE }), ...(site && { allowed_domains: [site] }),
 }));
 /** Один запрос с ответом по схеме. После каждой страницы сервер отправляет модели всё накопленное заново, кэш делает это дешевле. Возвращает текст ответа и все блоки, в том числе страницы, которые открыл сервер. */
-const solve = async (own, content, schema, tools, long) => {
+const solve = async (own, content, schema, tools, long, signal) => {
   const messages = [{ role: 'user', content }]; const all = [];
   for (let i = 0; i < PAUSES; i++) {
-    const { blocks, stop, cut } = await send(own, { messages, ...(tools && { tools, cache_control: { type: 'ephemeral' } }), output_config: { format: { type: 'json_schema', schema: strict(schema) } } });
+    const { blocks, stop, cut } = await send(own, { messages, ...(tools && { tools, cache_control: { type: 'ephemeral' } }), output_config: { format: { type: 'json_schema', schema: strict(schema) } } }, signal);
     if (cut) throw fail(long);
     all.push(...blocks);
     if (stop !== 'pause_turn') return { text: stop === 'end_turn' ? textOf(blocks).at(-1) : '', blocks: all };
@@ -112,15 +114,15 @@ const solve = async (own, content, schema, tools, long) => {
 
 export const claude = {
   name: 'Claude', owner: 'Anthropic', model: 'claude-opus-5-6',
-  ask: async (own, { prompt, schema }, { bytes, mime, url, text }) => {
+  ask: async (own, { prompt, schema }, { bytes, mime, url, text }, signal) => {
     if (mime === 'image/heic') throw fail('Claude не читает HEIC. Сохрани фото как JPG');
     const content = url ? `${prompt}\n\nСсылка: ${url}` : text !== undefined ? `${prompt}\n\n${text}`
       : [{ type: mime === 'application/pdf' ? 'document' : 'image', source: { type: 'base64', media_type: mime, data: toB64(bytes) } }, { type: 'text', text: prompt }];
-    return (await solve(own, content, schema, url && [pageTool(url)], 'Документ слишком длинный, ответ оборвался. Раздели файл на части')).text;
+    return (await solve(own, content, schema, url && [pageTool(url)], 'Документ слишком длинный, ответ оборвался. Раздели файл на части', signal)).text;
   },
   /** Поиск в интернете: ответ, запросы, которые ушли в поиск, и открытые страницы { url, text } и refused — коды отказов по тем, что не открылись. У PDF текста нет. */
-  search: async (own, { prompt, schema }, site) => {
-    const { text, blocks } = await solve(own, prompt, schema, webTools(site), 'Условий слишком много, ответ оборвался. Уточни тариф');
+  search: async (own, { prompt, schema }, site, signal) => {
+    const { text, blocks } = await solve(own, prompt, schema, webTools(site), 'Условий слишком много, ответ оборвался. Уточни тариф', signal);
     const opened = blocks.filter((b) => b.type === 'web_fetch_tool_result').map((b) => b.content);
     return { text, queries: blocks.filter((b) => b.type === 'server_tool_use' && b.name === 'web_search').map((b) => b.input?.query).filter(Boolean),
       pages: opened.filter((c) => c?.type === 'web_fetch_result').map(({ url, content }) => ({ url, text: content?.source?.type === 'text' ? content.source.data : '' })),
@@ -130,8 +132,8 @@ export const claude = {
   isQuestion: (step) => step.role === 'user' && typeof step.content === 'string',
   /** Мысли модели годятся только для разговора, который не меняли. Старые вопросы из него выпадают, поэтому из прежних ответов мысли убираем. */
   past: (steps) => steps.map((s) => (s.role === 'assistant' ? { ...s, content: s.content.filter((b) => !b.type.endsWith('thinking')) } : s)),
-  turn: async (own, { rules, tools }, steps) => {
-    const { blocks, stop, cut } = await send(own, { system: rules, tools: tools.map(({ name, description, parameters }) => ({ name, description, input_schema: parameters })), messages: steps });
+  turn: async (own, { rules, tools }, steps, signal) => {
+    const { blocks, stop, cut } = await send(own, { system: rules, tools: tools.map(({ name, description, parameters }) => ({ name, description, input_schema: parameters })), messages: steps }, signal);
     return { added: [{ role: 'assistant', content: blocks }], cut, text: textOf(blocks).join('\n'), calls: stop === 'tool_use' ? blocks.filter((b) => b.type === 'tool_use').map((b) => ({ id: b.id, name: b.name, args: b.input })) : [] };
   },
   results: (list) => [{ role: 'user', content: list.map(({ id, data }) => ({ type: 'tool_result', tool_use_id: id, content: JSON.stringify(data) })) }],

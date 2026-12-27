@@ -20,6 +20,7 @@ const good = (body) => {
   if (text.includes('application/pdf') && text.length > 130000) return { name: 'Условия', date: '2026-10-01', terms: LONG.map(([page, value]) => term({ value, unit: 'sum', page })), notes: [] };
   if (text.includes('application/pdf')) return { name: 'Тарифы', date: '2026-03-01', terms: [term({ value: 1.5, min: 25, max: 180 }), term({ value: 4.5, unit: 'sum' }), term({ value: 2 })] };
   if (text.includes('Example Music')) return { terms: [term({ warn: 'Отказаться нужно за 24 часа' })], plan: { amount: 11.99, currency: 'USD', freq: 'month', interval: 1, start: '2027-01-05' } };
+  if (text.includes('image/png')) return { terms: [term({ text: 'Действует до 2027-04-04', warn: 'Продлится само 4 марта' })], notes: [], plan: { amount: 14.2, currency: 'USD', freq: 'month', interval: 12, start: '2027-03-04' } };
   if (text.includes('image/jpeg')) return { opening: 1000, closing: 1603.2, rows: [['2026-11-03', -42.3], ['2026-11-10', 1250], ['2026-11-12', -600], ['2026-11-28', -4.5]].map(([date, amount]) => ({ date, amount, text: 'x', currency: 'USD' })) };
   return text.includes('Solana') ? { found: true, feeFixed: 0.8, feeCurrency: 'USDT', min: 15, quote: '0,8 USDT' } : { found: false };
 };
