@@ -183,7 +183,7 @@ const CASES = {
     await p.fill('#sheet [name=name]', '<b>Комиссии</b> биржи'); assert.equal(await p.getAttribute('#sheet [name=text]', 'maxlength'), '4000'); await p.fill('#sheet [name=text]', 'Вывод стоит дороже ввода'); await p.fill('#sheet [name=topic]', 'Моя тема');
     await p.selectOption('#sheet [name=target]', { label: 'Счёт: Счёт А' }); await p.fill('#sheet [name=to]', '2026-12-01'); await p.fill('#sheet [name=source]', 'https://example.com/x');
     await p.click('#sheet summary'); await p.fill('#sheet [name=page]', '7'); await p.fill('#sheet [name=quote]', 'Комиссия за вывод'); await p.click('#sheet [type=submit]');
-    await p.locator('#sheet h2', { hasText: 'База знаний' }).waitFor(); assert.match(await found(), /<b>Комиссии<\/b> биржи[^]*Счёт А[^]*было верно до/);
+    await p.locator('#sheet h2', { hasText: 'База знаний' }).waitFor(); assert.match(await found(), /Счёт А[^]*<b>Комиссии<\/b> биржи[^]*было верно до/);
     // поиск переживает правку записи
     await p.fill('#sheet [name=q]', 'комиссия вывод'); assert.match(await found(), /биржи/); await p.click('#sheet [data-id]'); assert.equal(await p.getAttribute('#sheet a.btn', 'href'), 'https://example.com/x');
     await p.fill('#sheet [name=to]', ''); await p.click('#sheet [type=submit]'); await p.locator('#sheet [name=q]').waitFor(); assert.equal(await p.inputValue('#sheet [name=q]'), 'комиссия вывод'); assert.doesNotMatch(await found(), /было верно/);
@@ -209,8 +209,11 @@ const CASES = {
     for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
       const d = await mk(o); await d.goto(U); await d.click('[data-g=demo]'); await d.click('.book'); await narrow(d, `50-knowledge-${k}`);
       for (const [id, title] of [['r1', 'Тариф перевода'], ['s1', 'Сервис'], ['c1', 'Условие'], ['d1', 'Документ'], ['p1', 'Резидентство'], ['l1', 'Декларация'], ['l2', 'Правило обмена'], ['l3', 'Лимит'], ['k1', 'Запись']]) {
+        // запись внутри свёрнутой группы: раскрыть, потом группа остаётся раскрытой и после возврата
+        const shutGroup = d.locator('#sheet details.group:not([open])').filter({ has: d.locator(`[data-id=${id}]`) }); if (await shutGroup.count()) await shutGroup.locator('summary').click();
         await d.click(`#sheet [data-id=${id}]`); await d.locator('#sheet h2').getByText(title, { exact: true }).waitFor(); if (id === 'k1') { await narrow(d, `51-note-${k}`); await d.click('#sheet summary'); await d.locator('#sheet [data-del]').scrollIntoViewIfNeeded(); await narrow(d, `51-note-end-${k}`); } await d.click('#sheet [data-close]'); await d.locator('#sheet h2').getByText('База знаний', { exact: true }).waitFor();
       }
+      assert.ok(await d.locator('#sheet details.group[open]').count() > 1); await narrow(d, `50-knowledge-open-${k}`);
       await d.locator('#sheet [name=topic] + span', { hasText: 'Налоги' }).click(); assert.doesNotMatch(await d.locator('#sheet [data-found]').innerText(), /SWIFT/); await shot(d, `52-knowledge-topic-${k}`);
       // поиск и тема целы после формы другого раздела
       await d.fill('#sheet [name=q]', 'деклар'); const before = await d.locator('#sheet [data-found]').innerText(); await d.locator('#sheet [data-id]').last().click(); await d.locator('#sheet [name=q]').waitFor({ state: 'detached' }); await d.click('#sheet [data-close]'); await d.locator('#sheet [name=q]').waitFor();
@@ -748,7 +751,10 @@ const CASES = {
       await p.click('#sheet [type=submit]'); assert.match(await p.locator('#sheet .err').innerText(), /Напиши вопрос/);
       await shutAll(p); await p.click('main [data-act=chat]'); assert.equal(await p.locator('#sheet .talk').count(), 0);
       const before = gemini.asked.length; let go; gemini.wait = new Promise((r) => { go = r; }); gemini.steps = [[{ type: 'function_call', id: 'c', name: 'accounts', arguments: {} }]];
-      await p.fill('#sheet [name=question]', 'Сколько?'); await p.click('#sheet [type=submit]'); await p.locator('#sheet [data-wait]', { hasText: 'думает' }).waitFor(); await shutAll(p); go(); gemini.wait = null; // закрыли посреди ответа: остатки не уходят
+      await p.fill('#sheet [name=question]', 'Сколько?'); await p.click('#sheet [type=submit]'); await p.locator('#sheet .busy', { hasText: 'Gemini думает' }).waitFor();
+      // пока агент думает, экран закрыт; «Отменить» возвращает к вопросу, и остатки не уходят
+      assert.ok(await p.locator('#sheet header').evaluate((n) => n.inert)); await p.keyboard.press('Escape'); assert.ok(await p.locator('#sheet .busy').isVisible()); await narrow(p, `54-busy-${k}`);
+      await p.click('#sheet [data-stop]'); await p.locator('#sheet .busy').waitFor({ state: 'detached' }); assert.equal(await p.inputValue('#sheet [name=question]'), 'Сколько?'); assert.ok(await p.locator('#sheet .err').isHidden()); assert.ok(!(await p.locator('#sheet header').evaluate((n) => n.inert))); go(); gemini.wait = null;
       await p.getByText('В Google уже ушло: вопрос').waitFor(); assert.equal(gemini.asked.length, before + 1);
     }
   },
@@ -816,15 +822,34 @@ const CASES = {
       const sub = async () => { await p.click('nav [data-go=plan]'); await p.locator('main [data-act=subscription]').first().click(); await title('Новая подписка'); };
       // документ: ключ спрашивается по дороге, пустые поля заполняются, введённая сумма остаётся
       await sub(); await p.fill('#sheet [name=amount]', '10'); await p.click('#sheet [data-ask=doc]'); await title('Ключ агента'); await giveKey(p, 'claude', 'c-key'); await title('Из документа');
-      await p.setInputFiles('#sheet [name=file]', { name: 'terms.pdf', mimeType: 'application/pdf', buffer: Buffer.from('файл') }); await narrow(p, `70-plan-doc-${k}`);
+      await p.setInputFiles('#sheet [name=file]', { name: 'terms.pdf', mimeType: 'application/pdf', buffer: Buffer.from('файл') });
+      // снимок из буфера и брошенный файл попадают в то же поле; чужой вид файла отклонён, брошенный мимо листа ничего не открывает
+      const give = (type, files, text, on = '#sheet') => p.evaluate(([type, files, text, on]) => {
+        const data = new DataTransfer(); for (const [name, mime] of files) data.items.add(new File(['x'], name, { type: mime })); if (text) data.setData('text/plain', text);
+        return !document.querySelector(on).dispatchEvent(new (type === 'paste' ? ClipboardEvent : DragEvent)(type, { bubbles: true, cancelable: true, [type === 'paste' ? 'clipboardData' : 'dataTransfer']: data }));
+      }, [type, files, text, on]);
+      const picked = () => p.locator('#sheet [name=file]').evaluate((n) => [...n.files].map((f) => f.name));
+      const png = ['image.png', 'image/png'];
+      assert.equal(await give('paste', [png], 'из таблицы', '#sheet [name=text]'), false); assert.deepEqual(await picked(), ['terms.pdf']);
+      assert.equal(await give('paste', [png], '', '#sheet [name=text]'), true); assert.deepEqual(await picked(), ['Снимок экрана.png']);
+      await give('dragover', [png]); assert.equal(await p.locator('#sheet form.drop').count(), 1); await narrow(p, `70-plan-drop-${k}`);
+      assert.equal(await give('drop', [['a.xls', 'application/vnd.ms-excel']]), true); await p.locator('#sheet .err', { hasText: 'сюда не подходит' }).waitFor(); assert.equal(await p.locator('#sheet form.drop').count(), 0);
+      assert.equal(await give('drop', [['terms.pdf', 'application/pdf']]), true); assert.deepEqual(await picked(), ['terms.pdf']); assert.ok(await p.locator('#sheet .err').isHidden()); await narrow(p, `70-plan-doc-${k}`);
       claude.replies = [[[say({ name: 'Условия «Музыка»', date: '2026-01-01', terms: [term({ text: 'Обычное', page: 2, quote: 'plain' }), term({ warn: 'Продлевается само, отказаться нужно за 24 часа', page: 3, quote: 'Renews automatically' })], notes: [], plan })]]];
       await go(); await title('Новая подписка'); assert.equal(await val('name'), 'Музыка <b>'); assert.equal(await val('amount'), '10'); assert.equal(await val('start'), '2027-01-15'); assert.equal(await val('freq'), 'month12'); assert.equal(await val('url'), 'https://music.example');
       assert.match(await p.locator('#sheet [data-important]').innerText(), /Важно[\s\S]*за 24 часа/); await narrow(p, `71-plan-filled-${k}`);
       await p.click('#sheet [data-take]'); assert.equal(await val('amount'), '11,99'); assert.equal(await p.locator('#sheet [data-take]').count(), 0);
       assert.ok(!JSON.stringify(claude.asked).includes('Личный'));
       // сохранение: подписка записана, условия на листе правок, важное первым, исходник при документе
-      await go(); await title('Проверь правки'); assert.match(await p.locator('[data-sum]').innerText(), /Отмечено 3 из 3\. Важных: 1/); assert.match(await p.locator('#sheet .rows li').first().innerText(), /Важно\. Продлевается само/); await narrow(p, `72-plan-review-${k}`); await go(); await S(p).waitFor({ state: 'hidden' });
+      await go(); await title('Проверь правки'); assert.match(await p.locator('[data-sum]').innerText(), /Отмечено 3 из 3\. Важных: 1/); assert.match(await p.locator('#sheet .rows li').first().innerText(), /Важно\. Продлевается само/); await narrow(p, `72-plan-review-${k}`);
+      const first = p.locator('#sheet .rows li').first(); assert.doesNotMatch(await S(p).innerText(), /Renews automatically|Страница/); await first.locator('[data-more]').click(); assert.match(await first.innerText(), /Страница: 3[\s\S]*Цитата: Renews automatically/); assert.ok(await first.locator('input').isChecked()); await narrow(p, `72-plan-more-${k}`); await go(); await S(p).waitFor({ state: 'hidden' });
       const items = Object.values(await savedItems(p)); const rule = items.find((i) => i.type === 'rule'); assert.equal(rule.amount, 11.99); assert.equal(items.filter((i) => i.ruleId === rule.id).length, 3); assert.equal(items.filter((i) => i.type === 'file').length, 1);
+      // в базе знаний всё это под названием подписки, после переименования — под новым
+      const heading = async () => { await p.click('.book'); const t = await p.locator('#sheet [data-group] .main').first().innerText(); assert.equal(await p.locator('#sheet details.group').first().locator('[data-id]').count(), 3); if (k === 'light') await narrow(p, '77-knowledge-sub'); await shutAll(p); return t; };
+      const rename = async (from, to) => { await p.locator('main [data-act=rule]', { hasText: from }).click(); await p.fill('#sheet [name=name]', to); await go(); await S(p).waitFor({ state: 'hidden' }); };
+      // общий разбор документа тоже умеет отнести его к записи плана
+      await p.click('.book'); await p.click('#sheet [data-agent]'); await p.click('#sheet [data-read]'); await title('Документ'); assert.ok((await p.locator('#sheet [name=place] option').allInnerTexts()).includes('Расход: Музыка <b>')); await shutAll(p);
+      assert.match(await heading(), /^Музыка <b>\n/); await rename('Музыка', 'Песни'); assert.match(await heading(), /^Песни\n/); await rename('Песни', 'Музыка <b>');
       // проверка в интернете той же подписки: уходит только лист, непроверенный источник отброшен, повтор найден
       claude.asked = []; const url = 'https://music.example/terms';
       claude.replies = [[[{ type: 'server_tool_use', id: 's', name: 'web_search', input: { query: 'Музыка условия' } }, { type: 'web_fetch_tool_result', tool_use_id: 'f', content: { type: 'web_fetch_result', url, content: { type: 'document', source: { type: 'text', data: 'Costs USD 14 per year. No refunds after trial.' } } } },

@@ -2,6 +2,7 @@ import * as D from './domain.js';
 import { TYPES, carry, webUrl } from './schema.js';
 import { esc, field, tidy, num, pct, fine, about, money, day, dayYear, plural } from './format.js';
 import { assist } from './assist.js';
+import { chosen } from './files.js';
 import { frequent, lastLike, lastWay, transferHints, remindDate, remindTexts } from './hints.js';
 
 const dlg = () => document.getElementById('sheet');
@@ -9,7 +10,7 @@ export const uid = () => crypto.randomUUID?.() ?? Array.from(crypto.getRandomVal
 
 // ---------- стопка листов ----------
 // Виден только верхний лист. Нижние вынуты из страницы вместе с введённым: после возврата в них всё как было.
-const levels = []; // { form, close, back, hold, scroll }
+const levels = []; // { form, close, back, hold, scroll, complain, calm }
 let above = false;
 /** Открыть лист поверх текущего: после «Отмена», «Сохранить» и «Удалить» покажется прежний. Без over новый лист заменяет текущий. */
 export const over = (open) => { above = true; try { return open(); } finally { above = false; } };
@@ -17,6 +18,37 @@ export const over = (open) => { above = true; try { return open(); } finally { a
 export const shut = () => { const top = levels.at(-1); if (top) top.close(); else if (dlg().open) dlg().close(); };
 /** Escape и нажатие мимо листа. Лист с кнопкой сохранения закрывают только его кнопки: случайное нажатие не должно стирать введённое. */
 export const dismiss = () => { if (!levels.at(-1)?.hold) shut(); };
+
+/**
+ * Вставка файла из буфера и перетаскивание в окно: файл попадает в поле выбора на верхнем листе, дальше всё как при обычном выборе.
+ * Брошенный мимо файл гасим всегда: иначе браузер открыл бы его вместо приложения и введённое пропало бы.
+ */
+export const watchFiles = (page) => {
+  const field = () => { const form = levels.at(-1)?.form; return form?.querySelector('[type=submit]:disabled, .busy') ? null : form?.querySelector('input[type=file]'); };
+  const lit = (on) => field()?.form.classList.toggle('drop', on);
+  const put = (box, files) => {
+    const { complain, calm } = levels.at(-1);
+    calm();
+    try {
+      const all = new DataTransfer();
+      for (const f of chosen(files, { accept: box.accept, multiple: box.multiple, had: [...box.files] })) all.items.add(f);
+      box.files = all.files;
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+      box.scrollIntoView({ block: 'nearest' });
+    } catch (e) { complain(e); }
+  };
+  page.addEventListener('paste', (e) => {
+    const box = field(); const files = [...(e.clipboardData?.files ?? [])];
+    // Из таблиц и писем текст копируется вместе с картинкой: в поле для текста нужен он
+    if (!box || !files.length || (e.target.matches?.('input, textarea') && e.clipboardData.getData('text/plain'))) return;
+    e.preventDefault();
+    put(box, files.map((f) => (f.name === 'image.png' ? new File([f], 'Снимок экрана.png', { type: f.type }) : f)));
+  });
+  const drag = (run) => (e) => { if (e.dataTransfer?.types.includes('Files')) { e.preventDefault(); run(e); } };
+  page.addEventListener('dragover', drag((e) => { e.dataTransfer.dropEffect = field() ? 'copy' : 'none'; lit(true); }));
+  page.addEventListener('dragleave', (e) => { if (!e.relatedTarget) lit(false); }); // ушли из окна, а не на соседний элемент
+  page.addEventListener('drop', drag((e) => { lit(false); const box = field(); if (box && e.dataTransfer.files.length) put(box, [...e.dataTransfer.files]); }));
+};
 
 /**
  * Нижний лист с формой. onSave(values) бросает Error с текстом — он показывается в форме. false из onSave и onDelete оставляет лист открытым.
@@ -42,19 +74,20 @@ export const sheet = ({ title, body, save = 'Сохранить', onSave, onDele
     pane(levels.at(-1).form).scrollTop = prev.scroll;
   };
   const top = levels.at(-1);
-  const level = { form, close, back, hold: !!onSave };
+  const complain = (e) => { err.textContent = e.message; err.hidden = false; err.scrollIntoView({ block: 'nearest' }); };
+  const calm = () => { err.hidden = true; };
+  const level = { form, close, back, hold: !!onSave, complain, calm };
   if (top && above) { top.scroll = pane(top.form).scrollTop; top.form.remove(); levels.push(level); } else { top?.form.remove(); levels.splice(-1, 1, level); }
   above = false;
   d.append(form);
   d.oncancel = (e) => { e.preventDefault(); dismiss(); };
   const values = () => Object.fromEntries(new FormData(form));
-  const complain = (e) => { err.textContent = e.message; err.hidden = false; err.scrollIntoView({ block: 'nearest' }); };
   form.querySelector('[data-close]').onclick = close;
   form.onsubmit = async (e) => {
     e.preventDefault();
     const btn = form.querySelector('[type=submit]');
     if (!onSave || btn.disabled) return;
-    btn.disabled = true; err.hidden = true;
+    btn.disabled = true; calm();
     try { if ((await onSave(values(), form)) !== false) close(); } catch (x) { complain(x); } finally { btn.disabled = false; }
   };
   const del = form.querySelector('[data-del]');
@@ -71,8 +104,32 @@ export const sheet = ({ title, body, save = 'Сохранить', onSave, onDele
   return { form, close, complain };
 };
 
+/**
+ * Ожидание агента: экран закрыт, видно, что работа идёт и сколько уже прошло. run(signal) — сама работа.
+ * Возвращает её результат или null, если нажали «Отменить»: запрос тогда обрывается, ответ уже не нужен.
+ */
+export const busy = async (form, what, run) => {
+  const control = new AbortController();
+  const under = [...form.children]; const last = document.activeElement;
+  const cover = Object.assign(document.createElement('div'), { className: 'busy' });
+  cover.innerHTML = `<i class="spin" aria-hidden="true"></i><p role="status"><b>${esc(what)}</b></p><p class="note">Прошло <span data-past>0:00</span>. Длинный документ может занять несколько минут. Не закрывай приложение.</p><button type="button" class="btn ghost" data-stop>Отменить</button>`;
+  const stop = cover.querySelector('[data-stop]');
+  const stopped = new Promise((done) => { stop.onclick = () => { control.abort(); done(null); }; });
+  const start = performance.now();
+  const timer = setInterval(() => { const s = Math.floor((performance.now() - start) / 1000); cover.querySelector('[data-past]').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; }, 1000);
+  for (const n of under) n.inert = true;
+  form.append(cover); stop.focus();
+  try { return await Promise.race([run(control.signal), stopped]); } finally {
+    clearInterval(timer); cover.remove();
+    for (const n of under) n.inert = false;
+    last?.focus?.();
+  }
+};
+
 // ---------- элементы ----------
 export const input = (label, name, value = '', attrs = '', hint = '') => `<label class="f"><span>${label}</span><input name="${name}" value="${esc(value)}" ${attrs}>${hint ? `<small>${hint}</small>` : ''}</label>`;
+/** Поле выбора файла. Подсказка о вставке видна только там, где есть мышь. */
+export const fileInput = (label, name, attrs, hint = '') => input(label, name, '', `type="file" ${attrs}`, `${hint}<span class="desk">Можно перетащить файл в окно или вставить из буфера.</span>`);
 export const select = (label, name, opts, value) => `<label class="f"><span>${label}</span><select name="${name}">${opts.map(([v, t]) => `<option value="${esc(v)}" ${String(v) === String(value) ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`;
 export const chips = (label, name, opts, value, cls = '') => `<fieldset class="f"><legend>${label}</legend><div class="chips ${cls}">${opts.map(([v, t]) => `<label><input type="radio" name="${name}" value="${esc(v)}" ${v === value ? 'checked' : ''}><span>${esc(t)}</span></label>`).join('')}</div></fieldset>`;
 export const area = (label, name, value = '', attrs = '') => `<label class="f"><span>${label}</span><textarea name="${name}" ${attrs}>${esc(value)}</textarea></label>`;

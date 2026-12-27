@@ -2,10 +2,10 @@
 import * as D from './domain.js';
 import { askAi, canSearch, searchAi, serviceOf, SERVICES, withKey, withoutKey } from './ai.js';
 import { TERMS, STATEMENT, fromPages, planTask, statementTable, webTask } from './tasks.js';
-import { webUrl } from './schema.js';
+import { TYPES, webUrl } from './schema.js';
 import { toReview, trail } from './assist.js';
 import { esc, num } from './format.js';
-import { sheet, input, seg, select, showIf } from './forms.js';
+import { sheet, busy, input, fileInput, seg, select, showIf } from './forms.js';
 import { reviewSheet } from './review.js';
 import { reviewStatement } from './import.js';
 import { readSource } from './files.js';
@@ -53,9 +53,8 @@ export const aiForm = (app, done) => {
   return s;
 };
 
-const FILE = input('Файл', 'file', '', 'type="file" accept="application/pdf,image/jpeg,image/png,image/webp,.pdf,.jpg,.jpeg,.png"');
+const FILE = fileInput('Файл', 'file', 'accept="application/pdf,image/jpeg,image/png,image/webp,.pdf,.jpg,.jpeg,.png,.webp"');
 const TEXT = '<label class="f" data-text><span>Или вставь текст</span><textarea name="text" rows="5" placeholder="Условия, письмо поддержки, выжимка из беседы"></textarea></label>';
-const WAIT = '<p class="note" data-wait role="status"></p>';
 const leaves = ({ name, owner }) => `Файл или текст целиком уйдёт в ${owner}, модели ${name}. Остальные данные приложения туда не отправятся. Исходник сохранится вместе с документом, зашифрованным.`;
 /** Файл или вставленный текст из полей листа → { source, pasted, ask }: исходник для хранения и то, что уйдёт модели. */
 const pickSource = async (v, fileOnly) => {
@@ -69,23 +68,16 @@ const pickSource = async (v, fileOnly) => {
   const source = { ...await readSource(v.file), mime };
   return { pasted, source, ask: { bytes: source.bytes, mime } };
 };
-/** Ждать ответа модели, показывая это на листе. null — лист за это время закрыли. */
-const waiting = async (form, say, run) => {
-  const wait = form.querySelector('[data-wait]');
-  wait.textContent = `${say}. Это может занять несколько минут, не закрывай приложение.`;
-  try { const got = await run(); return form.isConnected && form.closest('dialog').open ? got : null; } finally { wait.textContent = ''; }
-};
-
 /** Документ о подписке, расходе или доходе прямо из формы плана. take получает прочитанное, форма решает, что с ним делать. */
 export const planSheet = (app, o) => {
   if (!app.ai) return aiForm(app, () => planSheet(app, o));
   const ai = serviceOf(app.ai);
   const { form } = sheet({
     title: 'Из документа', save: 'Прочитать',
-    body: `${FILE}${TEXT}<p class="note">Договор, счёт, письмо или страница с тарифом. ${leaves(ai)}</p>${WAIT}`,
+    body: `${FILE}${TEXT}<p class="note">Договор, счёт, письмо или страница с тарифом. ${leaves(ai)}</p>`,
     onSave: async (v) => {
       const { ask, ...rest } = await pickSource(v);
-      const got = await waiting(form, `${ai.name} читает`, () => askAi(app.ai, planTask(o.kind), ask));
+      const got = await busy(form, `${ai.name} читает документ`, (signal) => askAi(app.ai, planTask(o.kind), ask, signal));
       if (!got) return false;
       o.take({ got, by: ai.name, ...rest });
       return true;
@@ -109,12 +101,12 @@ export const webSheet = (app, o) => {
     body: `${input('Сервис', 'name', o.name, 'maxlength="60" autocomplete="off" placeholder="Название, как на сайте"')}
       ${input('Тариф, страна или вид счёта', 'detail', '', 'maxlength="120" autocomplete="off" placeholder="Необязательно"', 'Цены часто зависят от страны и тарифа.')}
       ${input('Сайт', 'site', host(o.site), 'inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" maxlength="200" placeholder="example.com"', 'Если указан, агент смотрит только его. Иначе ищет сам.')}
-      <p class="note">${ai.name} поищет условия и откроет страницы сервиса. В ${ai.owner} и его поиск уйдёт только то, что написано выше: ни сумм, ни счетов, ни заметок. Проверка платная, по оценке обычно меньше доллара с твоего счёта ${ai.name}.</p>${WAIT}`,
+      <p class="note">${ai.name} поищет условия и откроет страницы сервиса. В ${ai.owner} и его поиск уйдёт только то, что написано выше: ни сумм, ни счетов, ни заметок. Проверка платная, по оценке обычно меньше доллара с твоего счёта ${ai.name}.</p>`,
     onSave: async (v) => {
       const [name, detail, site] = [v.name.trim(), v.detail.trim(), host(v.site)];
       if (!name) throw new Error('Напиши, какой сервис проверить');
       if (v.site.trim() && !site) throw new Error('Сайт: нужен адрес, например example.com');
-      const res = await waiting(form, `${ai.name} ищет и читает страницы`, () => searchAi(app.ai, webTask({ name, detail, site }, o.kind), site));
+      const res = await busy(form, `${ai.name} ищет и читает страницы`, (signal) => searchAi(app.ai, webTask({ name, detail, site }, o.kind), site, signal));
       if (!res) return false;
       const { queries, pages, refused } = res;
       const { lost, ...got } = fromPages(res.got, pages, refused);
@@ -142,19 +134,18 @@ export const readerSheet = (app, id, done) => {
   const ai = serviceOf(app.ai); const reader = ai.name;
   const home = id && D.get(app.state, id);
   const acc = home?.type === 'account' ? home : null;
-  const places = [...D.list(app.state, 'service').map((s) => [`serviceId:${s.id}`, s.name]), ...D.list(app.state, 'account').map((a) => [`accountId:${a.id}`, `Счёт: ${a.name}`])];
+  const places = [...D.list(app.state, 'service').map((s) => [`serviceId:${s.id}`, s.name]), ...D.list(app.state, 'account').map((a) => [`accountId:${a.id}`, `Счёт: ${a.name}`]), ...D.list(app.state, 'rule').map((r) => [`ruleId:${r.id}`, `${TYPES.rule.fields.kind.options[r.kind]}: ${r.name}`])];
   if (!home && !places.length) { app.toast('Сначала добавь сервис или счёт'); return null; }
   const { form } = sheet({
     title: home ? 'PDF или фото' : 'Документ', save: 'Прочитать',
-    body: `${acc ? seg('kind', [['terms', 'Тарифы, договор'], ['statement', 'Выписка']], 'terms') : home ? '' : select('О каком сервисе или счёте', 'place', places)}
+    body: `${acc ? seg('kind', [['terms', 'Тарифы, договор'], ['statement', 'Выписка']], 'terms') : home ? '' : select('К чему относится', 'place', places)}
       ${FILE}${TEXT}
-      <p class="note">${home ? `${acc ? 'Счёт' : 'Запись плана'}: ${esc(home.name)}, ${esc(home.currency)}. ` : ''}${leaves(ai)} Длинный документ лучше разделить на части по 20–30 страниц: так меньше риск, что что-то пропущено.</p>
-      ${WAIT}`,
+      <p class="note">${home ? `${acc ? 'Счёт' : 'Запись плана'}: ${esc(home.name)}, ${esc(home.currency)}. ` : ''}${leaves(ai)} Длинный документ лучше разделить на части по 20–30 страниц: так меньше риск, что что-то пропущено.</p>`,
     onInput: (v, f) => showIf(f, '[data-text]', v.kind !== 'statement'),
     onSave: async (v) => {
       const { ask, ...rest } = await pickSource(v, v.kind === 'statement');
-      const got = await waiting(form, `${reader} читает`, () => askAi(app.ai, v.kind === 'statement' ? STATEMENT : TERMS, ask));
-      if (!got) return false; // лист закрыли, пока ждали ответ
+      const got = await busy(form, `${reader} читает документ`, (signal) => askAi(app.ai, v.kind === 'statement' ? STATEMENT : TERMS, ask, signal));
+      if (!got) return false; // отменили
       if (v.kind !== 'statement') {
         const [field, to] = home ? [acc ? 'accountId' : 'ruleId', home.id] : v.place.split(/:(.*)/s);
         const { file, more } = toReview({ got, by: reader, ...rest }, { [field]: to }, app.today);

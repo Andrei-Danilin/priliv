@@ -15,16 +15,20 @@ const explain = (status, body) => {
   return status >= 500 ? 'Gemini сейчас не отвечает. Попробуй позже' : `Gemini не принял запрос (${status})`;
 };
 
-const send = async ({ key, model }, request, slow) => {
-  let res; let body;
+const send = async ({ key, model }, request, slow, signal) => {
+  let res; let body; let late = false;
+  const control = new AbortController();
+  const timer = setTimeout(() => { late = true; control.abort(); }, 180000);
+  if (signal?.aborted) control.abort();
+  signal?.addEventListener('abort', () => control.abort());
   try {
     res = await fetch(API, {
-      method: 'POST', cache: 'no-store', referrerPolicy: 'strict-origin', signal: AbortSignal.timeout(180000),
+      method: 'POST', cache: 'no-store', referrerPolicy: 'strict-origin', signal: control.signal,
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
       body: JSON.stringify({ model: model || gemini.model, store: false, ...request }), // store: false — Google не хранит запрос для продолжения разговора
     });
     body = await res.json().catch(() => null);
-  } catch (e) { throw fail(e.name === 'TimeoutError' ? `Gemini не ответил за 3 минуты. ${slow}` : 'Нет связи с Gemini'); }
+  } catch { throw fail(late ? `Gemini не ответил за 3 минуты. ${slow}` : 'Нет связи с Gemini'); } finally { clearTimeout(timer); }
   if (!res.ok) throw fail(explain(res.status, body));
   return body;
 };
@@ -32,20 +36,20 @@ const said = (body) => (body?.steps ?? []).filter((s) => s.type === 'model_outpu
 
 export const gemini = {
   name: 'Gemini', owner: 'Google', model: 'gemini-3.8-flash',
-  ask: async (own, { prompt, schema }, { bytes, mime, url, text }) => {
+  ask: async (own, { prompt, schema }, { bytes, mime, url, text }, signal) => {
     const body = await send(own, {
       ...(url ? { input: `${prompt}\n\nСсылка: ${url}`, tools: [{ type: 'url_context' }] }
         : text !== undefined ? { input: `${prompt}\n\n${text}` } : { input: [{ type: mime === 'application/pdf' ? 'document' : 'image', mime_type: mime, data: toB64(bytes) }, { type: 'text', text: prompt }] }),
       response_format: { type: 'text', mime_type: 'application/json', schema },
-    }, 'Попробуй позже или возьми файл поменьше');
+    }, 'Попробуй позже или возьми файл поменьше', signal);
     if (body?.status === 'incomplete') throw fail('Документ слишком длинный, ответ оборвался. Раздели файл на части');
     return said(body);
   },
   question: (text) => ({ type: 'user_input', content: [{ type: 'text', text }] }),
   isQuestion: (step) => step.type === 'user_input',
   past: (steps) => steps,
-  turn: async (own, { rules, tools }, steps) => {
-    const body = await send(own, { system_instruction: rules, tools, input: steps }, 'Попробуй позже');
+  turn: async (own, { rules, tools }, steps, signal) => {
+    const body = await send(own, { system_instruction: rules, tools, input: steps }, 'Попробуй позже', signal);
     const added = (body?.steps ?? []).filter((s) => s.type !== 'user_input'); // вместе с мыслями модели: без них она не продолжит
     return { added, cut: body?.status === 'incomplete', text: said(body), calls: added.filter((s) => s.type === 'function_call').map((c) => ({ id: c.id, name: c.name, args: c.arguments })) };
   },

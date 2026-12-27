@@ -19,17 +19,17 @@ export const withoutKey = (ai, use) => {
 };
 
 const parse = (service, text) => { try { return JSON.parse(text); } catch { throw fail(`${service.name} ответил не по форме. Попробуй ещё раз`); } };
-/** Один запрос с файлом { bytes, mime }, страницей { url } или текстом { text }. Возвращает разобранный JSON по схеме задачи. */
-export const askAi = async (ai, task, source) => {
+/** signal обрывает запрос: владелец передумал ждать. Один запрос с файлом { bytes, mime }, страницей { url } или текстом { text }. Возвращает разобранный JSON по схеме задачи. */
+export const askAi = async (ai, task, source, signal) => {
   const service = serviceOf(ai);
-  return parse(service, await service.ask(ai[ai.use], task, source));
+  return parse(service, await service.ask(ai[ai.use], task, source, signal));
 };
 /** Умеет ли выбранный сервис искать условия. Gemini — нет: правила Google не разрешают сохранять найденное его поиском. */
 export const canSearch = (ai) => !!serviceOf(ai).search;
 /** Поиск в интернете. site — искать только на нём. Возвращает { got, queries, pages, refused }. */
-export const searchAi = async (ai, task, site) => {
+export const searchAi = async (ai, task, site, signal) => {
   const service = serviceOf(ai);
-  const { text, ...rest } = await service.search(ai[ai.use], task, site);
+  const { text, ...rest } = await service.search(ai[ai.use], task, site, signal);
   return { got: parse(service, text), ...rest };
 };
 
@@ -38,16 +38,16 @@ const ENOUGH = { error: 'Запросов на этот вопрос больш�
 export const TURNS = 5; // вопросов в памяти чата: вместе с ними заново уходят и прежние ответы приложения
 /**
  * Вопрос в чате. history — шаги прежнего разговора, run(name, args) — ответ приложения на запрос агента.
- * Между запросами проверяется alive(): чат закрыли — данные больше не уходят. Возвращает { text, history } или null.
+ * signal: ждать перестали — запрос обрывается, данные больше не уходят. Возвращает { text, history } или null.
  */
-export const chatAi = async (ai, { rules, tools, run, alive = () => true }, history, question) => {
+export const chatAi = async (ai, { rules, tools, run, signal }, history, question) => {
   const service = serviceOf(ai);
   const all = [...service.past(history), service.question(question)];
   // Последние вопросы целиком: запрос агента нельзя оторвать от ответа на него
   const steps = all.slice(all.flatMap((s, i) => (service.isQuestion(s) ? [i] : [])).slice(-TURNS)[0]);
   for (let i = 0; i < ROUNDS + 2; i++) { // сверх запросов: отказ в лишнем и ответ после него
-    const got = await service.turn(ai[ai.use], { rules, tools }, steps);
-    if (!alive()) return null;
+    const got = await service.turn(ai[ai.use], { rules, tools }, steps, signal);
+    if (signal?.aborted) return null;
     if (got.cut) throw fail('Ответ оборвался. Спроси короче');
     steps.push(...got.added);
     if (!got.calls.length) {

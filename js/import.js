@@ -4,7 +4,7 @@ import { decode, parseCsv, detect, lines, match } from './statement.js';
 import { FILE_LIMIT, readSource, sha } from './files.js';
 import { problems } from './schema.js';
 import { esc, money, num, dayYear, plural } from './format.js';
-import { sheet, input, select, check, showIf, uid } from './forms.js';
+import { sheet, input, fileInput, select, check, showIf, uid } from './forms.js';
 
 const LIMIT = 5e6;
 
@@ -13,7 +13,7 @@ export const importSheet = (app, accountId, done) => {
   sheet({
     title: 'Выписка из банка', save: 'Дальше',
     body: `<p class="note">Счёт: ${esc(acc.name)}, ${esc(acc.currency)}. Файл разбирается на этом устройстве. Исходник сохранится вместе с документом, зашифрованным.</p>
-      ${input('Файл CSV', 'file', '', 'type="file" accept=".csv,.txt,.tsv,text/csv,text/plain"', 'Если банк отдаёт Excel, сохрани файл как CSV.')}`,
+      ${fileInput('Файл CSV', 'file', 'accept=".csv,.txt,.tsv,text/csv,text/plain"', 'Если банк отдаёт Excel, сохрани файл как CSV.')}`,
     onSave: async (v) => {
       if (!v.file?.size) throw new Error('Выбери файл выписки');
       if (v.file.size > LIMIT) throw new Error('Файл больше 5 МБ. Выгрузи выписку за меньший срок');

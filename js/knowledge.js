@@ -1,32 +1,43 @@
-// База знаний: один список записей и сведений из других разделов с поиском, форма своей записи.
+// База знаний: записи и сведения из других разделов, собранные по тому, к чему относятся, поиск и форма своей записи.
 import * as D from './domain.js';
 import { TYPES, carry, fresh, filled, webUrl } from './schema.js';
 import { esc, dayYear, countries } from './format.js';
-import { TOPICS, entries, isNote, noteState, search, topics } from './notes.js';
+import { TOPICS, entries, grouped, isNote, search, topics } from './notes.js';
 import { sheet, over, input, select, check, chips, area, uid } from './forms.js';
 
-const FORM = 'type kind name text topic country serviceId accountId source checkedOn checkAgain to docId page quote share'.split(' ');
+const FORM = 'type kind name text topic country source checkedOn checkAgain to docId page quote share'.split(' ');
+const TARGETS = ['ruleId', 'accountId', 'serviceId'];
 const CUT = 90;
 const OLD = { expired: (i) => `<em>было верно до ${dayYear(i.to)}</em>`, stale: () => '<em>пора проверить снова</em>' };
 
 const cut = (text) => (text.length > CUT ? `${text.slice(0, CUT).trimEnd()}…` : text);
-const row = (app, e) => {
-  const small = [...e.small, e.own && cut(e.item.text)].filter(Boolean);
-  const state = e.own ? OLD[noteState(app.state, e.item, app.today)]?.(e.item) ?? '' : e.old ? `<em class="soft">действовало до ${dayYear(e.item.to)}</em>` : '';
-  return `<li><button type="button" class="row ${e.old ? 'off' : ''}" data-id="${esc(e.item.id)}"><span class="main">${esc(e.title)}${small.map((t) => `<small>${esc(t)}</small>`).join('')}${state}</span><span class="amt soft">${esc(e.own ? e.topic : e.value)}</span></button></li>`;
+/** group — раскрытая группа, внутри неё название и тема группы не повторяются. */
+const row = (e, group) => {
+  const links = e.links.filter((n) => n !== group?.name);
+  const small = [links.join(', '), ...e.facts, e.own && cut(e.item.text)].filter(Boolean);
+  const state = OLD[e.state]?.(e.item) ?? (e.old ? `<em class="soft">действовало до ${dayYear(e.item.to)}</em>` : '');
+  const side = !e.own ? e.value : [group?.name, group?.section].includes(e.topic) ? '' : e.topic;
+  return `<button type="button" class="row ${e.old ? 'off' : ''}" data-id="${esc(e.item.id)}"><span class="main">${esc(e.title)}${small.map((t) => `<small>${esc(t)}</small>`).join('')}${state}</span><span class="amt soft">${esc(side)}</span></button>`;
 };
-const rows = (app, list) => `<ul class="rows">${list.map((e) => row(app, e)).join('')}</ul>`;
+/** Записи сворачиваются под названием подписки, дохода, расхода, счёта или темы. */
+const block = (g, open) => (g.plain ? row(g.list[0]) : `<details class="group" ${open ? 'open' : ''}><summary class="row" data-group="${esc(g.key)}"><span class="main">${esc(g.name)}${g.important ? `<em class="warn">важное: ${g.important}</em>` : ''}${g.check ? `<em>пора проверить: ${g.check}</em>` : ''}</span><span class="amt soft">${g.list.length}</span></summary>${g.list.map((e) => row(e, g)).join('')}</details>`);
+const sections = (list, isOpen) => list.map((s) => `<section><h3>${s.name}</h3><ul class="rows">${s.groups.map((g) => `<li>${block(g, isOpen(g))}</li>`).join('')}</ul></section>`).join('');
 
 const EMPTY = 'Запиши сюда то, что иначе приходится искать заново: как перевести деньги, какие документы просит банк, что и когда сдаёт ИП.';
 const topicChips = (names, topic) => (names.length ? chips('Тема', 'topic', [['', 'Все'], ...names.map((t) => [t, t])], topic, 'scroll') : '');
 
 export const knowledgeSheet = (app) => {
   let all = entries(app.state, app.today);
+  const opened = new Set(); // раскрытые группы: переживают поиск и возврат из записи
+  let forced = false; // нашлось поиском или группа одна: показано раскрытым, выбор владельца не меняется
   const show = (form) => {
     const v = new FormData(form);
     const found = search(all, { q: v.get('q'), topic: v.get('topic') ?? '' });
-    const [own, rest] = [found.filter((e) => e.own), found.filter((e) => !e.own)];
-    form.querySelector('[data-found]').innerHTML = `${own.length ? `<section><h3>Мои записи</h3>${rows(app, own)}</section>` : ''}${rest.length ? `<section><h3>Из других разделов</h3>${rows(app, rest)}</section>` : ''}${found.length ? '' : `<p class="note">${all.length ? 'Ничего не нашлось. Попробуй другое слово или тему.' : EMPTY}</p>`}`;
+    const ranked = !!v.get('q')?.trim();
+    const list = grouped(found, { ranked });
+    forced = ranked || list.flatMap((x) => x.groups).length === 1;
+    form.querySelector('[data-found]').innerHTML = found.length ? sections(list, (g) => forced || opened.has(g.key))
+      : `<p class="note">${all.length ? 'Ничего не нашлось. Попробуй другое слово или тему.' : EMPTY}</p>`;
   };
   const s = sheet({
     title: 'База знаний',
@@ -47,6 +58,8 @@ export const knowledgeSheet = (app) => {
     },
   });
   s.form.addEventListener('click', (e) => {
+    const group = e.target.closest('[data-group]');
+    if (group) { if (!forced) opened[group.parentElement.open ? 'delete' : 'add'](group.dataset.group); return; }
     const b = e.target.closest('[data-id],[data-new],[data-export],[data-agent]');
     if (!b) return;
     if ('export' in b.dataset) { app.exportAll(); return; }
@@ -59,9 +72,10 @@ export const knowledgeSheet = (app) => {
 const noteForm = (app, note, topic) => {
   const { state } = app;
   const n = note ?? { topic, checkedOn: app.today };
-  const by = (type, key, word) => D.list(state, type).sort((a, b) => a.name.localeCompare(b.name)).map((x) => [`${key}:${x.id}`, `${word}: ${x.name}`]);
-  const start = n.accountId ? `accountId:${n.accountId}` : n.serviceId ? `serviceId:${n.serviceId}` : '';
-  const targets = [['', 'Не указан'], ...by('service', 'serviceId', 'Сервис'), ...by('account', 'accountId', 'Счёт')];
+  const by = (type, key, word, fits = () => true) => D.list(state, type).filter(fits).sort((a, b) => a.name.localeCompare(b.name)).map((x) => [`${key}:${x.id}`, `${word}: ${x.name}`]);
+  const at = TARGETS.find((k) => n[k]);
+  const start = at ? `${at}:${n[at]}` : '';
+  const targets = [['', 'Не указан'], ...by('service', 'serviceId', 'Сервис'), ...by('account', 'accountId', 'Счёт'), ...['expense', 'income', 'transfer'].flatMap((k) => by('rule', 'ruleId', TYPES.rule.fields.kind.options[k], (x) => x.kind === k))];
   if (!targets.some(([k]) => k === start)) targets.push([start, 'Удалённая запись']);
   const known = [...new Set([...TOPICS, ...topics(entries(state, app.today))])];
   const docs = D.list(state, 'doc').sort((a, b) => a.name.localeCompare(b.name)).map((d) => [d.id, d.name]);
@@ -72,7 +86,7 @@ const noteForm = (app, note, topic) => {
     body: `${input('Заголовок', 'name', n.name, 'maxlength="100" autocomplete="off" placeholder="О чём запись"')}
       ${area('Текст', 'text', n.text, `rows="8" maxlength="${TYPES.note.fields.text.max}" placeholder="Своими словами или выжимка из документа"`)}
       ${input('Тема', 'topic', n.topic, 'list="topics" maxlength="40" autocomplete="off" placeholder="Выбери или впиши свою"')}<datalist id="topics">${known.map((t) => `<option value="${esc(t)}"></option>`).join('')}</datalist>
-      <div class="two even">${select('Страна', 'country', [['', 'Не указана'], ...countries()], n.country ?? '')}${select('Сервис или счёт', 'target', targets, start)}</div>
+      <div class="two even">${select('Страна', 'country', [['', 'Не указана'], ...countries()], n.country ?? '')}${select('К чему относится', 'target', targets, start)}</div>
       ${input('Источник', 'source', n.source, 'maxlength="300" autocomplete="off" placeholder="Ссылка или описание"')}
       ${link ? `<a class="btn ghost" href="${esc(link)}" target="_blank" rel="noopener noreferrer">Открыть источник</a>` : ''}
       <div class="two even">${input('Проверено', 'checkedOn', n.checkedOn ?? '', 'type="date"')}${input('Верно до', 'to', n.to ?? '', 'type="date"')}</div>
@@ -87,8 +101,10 @@ const noteForm = (app, note, topic) => {
       const [key, id] = v.target.split(':');
       const page = v.page.trim() ? Number(v.page) : undefined;
       if (page !== undefined && !(Number.isInteger(page) && page > 0)) throw new Error('Страница: введи целое число');
-      const next = { ...carry(note, FORM), id: note?.id ?? uid(), type: 'note',
-        ...filled({ name: v.name.trim(), text: v.text.trim(), topic: v.topic.trim(), country: v.country, source: v.source.trim(), checkedOn: v.checkedOn, checkAgain: v.checkAgain, to: v.to, docId: v.docId, page, quote: v.quote.trim(), share: v.share && true, ...(key && { [key]: id }) }) };
+      // Выбор не менялся — остаются все прежние ссылки, их у записи бывает несколько
+      const same = v.target === start;
+      const next = { ...carry(note, same ? FORM : [...FORM, ...TARGETS]), id: note?.id ?? uid(), type: 'note',
+        ...filled({ name: v.name.trim(), text: v.text.trim(), topic: v.topic.trim(), country: v.country, source: v.source.trim(), checkedOn: v.checkedOn, checkAgain: v.checkAgain, to: v.to, docId: v.docId, page, quote: v.quote.trim(), share: v.share && true, ...(!same && key && { [key]: id }) }) };
       app.commit((s) => D.put(s, fresh(next)), 'Запись сохранена');
     },
     onDelete: note && (() => app.commit((s) => D.remove(s, note.id), 'Запись удалена')),

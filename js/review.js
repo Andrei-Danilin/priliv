@@ -3,8 +3,8 @@ import * as D from './domain.js';
 import { TYPES, isObj } from './schema.js';
 import { FILE_LIMIT } from './files.js';
 import { readChanges, prepare, applyChanges, undoChanges, logs } from './changes.js';
-import { esc, dayYear, plural } from './format.js';
-import { sheet, input, check, uid } from './forms.js';
+import { esc, dayYear, plural, termValue } from './format.js';
+import { sheet, busy, fileInput, check, uid } from './forms.js';
 import { named, inspect, choices, decide, forCompare, withPairs } from './conflicts.js';
 import { askAi, serviceOf } from './ai.js';
 import { compareTask, comparePairs } from './tasks.js';
@@ -31,10 +31,10 @@ const nameOf = (item) => {
   const x = item?.name || item?.note || item?.text || item?.quote;
   return typeof x === 'string' ? x : '';
 };
-const detail = ({ op, before, after, set }, find) => {
+const detail = ({ op, before, after, set }, find, shown = []) => {
   const now = after ?? (op === 'remove' ? before : isObj(set) ? set : {});
   const fields = TYPES[(after ?? before)?.type]?.fields ?? {};
-  const keys = [...new Set([...Object.keys(fields), ...Object.keys(now)])].filter((k) => !['id', 'type', 'updatedAt'].includes(k));
+  const keys = [...new Set([...Object.keys(fields), ...Object.keys(now)])].filter((k) => !['id', 'type', 'updatedAt', ...shown].includes(k));
   const changed = op === 'edit' ? keys.filter((k) => JSON.stringify(before?.[k]) !== JSON.stringify(now[k])) : keys.filter((k) => now[k] != null && now[k] !== '');
   return changed.map((k) => {
     const label = fields[k]?.label ?? k; const v = show(now[k], fields[k], find);
@@ -47,6 +47,24 @@ const head = (words, r) => {
   const name = nameOf(r.before) || nameOf(r.after);
   return `${words[r.op]}: ${esc([label, name && `«${name}»`].filter(Boolean).join(' ') || 'неизвестная запись')}`;
 };
+// Новые документ, условие и заметка — одной строкой: их бывает много, а денег они не двигают. Остальное и любые изменения видны целиком
+const BRIEF = { doc: (x) => `Документ: ${esc(x.name)}`, note: (x) => `Заметка: ${esc(nameOf(x))}`, term: (x) => `${termValue(x) ? `<b>${esc(termValue(x))}</b> ` : ''}${esc(x.text || TYPES.term.fields.kind.options[x.kind])}` };
+/** Строка списка правок. tag, cls, control — чем её отмечают; marks — то, что нельзя прятать: ошибки и сомнения; rival — похожая запись { box, item }. */
+const entry = (words, r, find, { tag = 'div', cls = 'row', control = '', marks = '', rival } = {}) => {
+  const short = r.op === 'add' && BRIEF[r.after?.type];
+  const open = `<${tag} class="${cls}">${control}<span class="main">`; const close = `${marks}</span></${tag}>`;
+  if (!short) return `${open}${head(words, r)}${detail(r, find)}${close}${rival ? `${rival.box}${rival.exact ? '' : `<div class="full">${prior(rival, find)}</div>`}` : ''}`;
+  return `${open}<span class="line">${short(r.after)}</span>${r.after.warn ? `<em class="warn">Важно. ${esc(r.after.warn)}</em>` : ''}${close}<button type="button" class="link" data-more aria-expanded="false" aria-label="Подробнее: ${esc(nameOf(r.after))}">Ещё</button>
+    <div class="full" hidden>${detail(r, find, ['warn'])}${rival ? prior(rival, find) : ''}</div>${rival?.box ?? ''}`;
+};
+const prior = ({ item }, find) => `<p><b>Прежняя: ${esc(nameOf(item))}</b>${detail({ op: 'add', after: item }, find)}</p>`;
+/** «Ещё» у строки: поля, цитата и источник. */
+const unfold = (form) => form.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-more]');
+  if (!b) return;
+  const full = b.nextElementSibling; full.hidden = !full.hidden;
+  b.textContent = full.hidden ? 'Ещё' : 'Скрыть'; b.setAttribute('aria-expanded', String(!full.hidden));
+});
 
 /** Раздел «Правки агента»: загрузка и журнал. */
 export const agentSheet = (app) => {
@@ -63,7 +81,7 @@ export const agentSheet = (app) => {
         <button type="button" class="btn ghost" data-guide="copy">Скопировать инструкцию</button><button type="button" class="btn ghost" data-guide="file">Сохранить инструкцию файлом</button>
         ${app.demo ? '' : `<button type="button" class="btn ghost" data-read>Разобрать здесь через ${serviceOf(app.ai).name}</button>`}</section>
       <section><h3>Ответ агента</h3><p class="note">Агент предлагает правки файлом или текстом. Сначала ты увидишь их список, без твоего подтверждения ничего не изменится.</p>
-      ${input('Файл правок', 'file', '', 'type="file" accept=".json,.txt,application/json,text/plain"')}
+      ${fileInput('Файл правок', 'file', 'accept=".json,.txt,application/json,text/plain"')}
       <label class="f"><span>Или вставь текст</span><textarea name="text" rows="4" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea></label></section>
       <section><h3>Журнал</h3>${list.length ? `<ul class="rows">${list.map(row).join('')}</ul>` : '<p class="note">Здесь появятся принятые правки. Их можно будет отменить.</p>'}</section>`,
     onSave: async (v) => {
@@ -107,7 +125,7 @@ const rivalBox = (r, i, rival, find, picked) => {
   const say = (k) => { const f = TYPES[r.type].fields[k]; return `${f.label}: ${show(rival.item[k], f, find)} → ${show(r.after[k], f, find)}`; };
   const why = rival.why ?? (rival.exact ? 'Такая запись уже есть' : rival.fields.length ? `Расходится. ${rival.fields.map(say).join('. ')}` : 'Похоже на уже внесённое');
   const label = (c) => (rival.row !== undefined && c !== 'both' ? { old: 'Оставить первую', new: 'Оставить эту' }[c] : c === 'close' ? `Прежняя до ${dayYear(D.addDays(r.after.from, -1))}, дальше новая` : PICKS[c]);
-  return `<div class="rival"><p><em>${esc(why)}</em></p><p><b>${rival.row === undefined ? 'Прежняя запись' : 'В этом же файле'}</b> ${esc(nameOf(rival.item))}${rival.exact ? '' : detail({ op: 'add', after: rival.item }, find)}${rival.more ? `<small>Похожих записей ещё: ${rival.more}</small>` : ''}</p>
+  return `<div class="rival"><p><em>${esc(why)}</em></p><p><b>${rival.row === undefined ? 'Прежняя запись' : 'В этом же файле'}</b> ${esc(nameOf(rival.item))}${rival.more ? `<small>Похожих записей ещё: ${rival.more}</small>` : ''}</p>
     <div class="chips">${choices(r.after, rival).map((c) => `<label><input type="radio" name="pick-${i}" value="${c}" ${(picked ?? (rival.exact ? 'old' : '')) === c ? 'checked' : ''}><span>${esc(label(c))}</span></label>`).join('')}</div></div>`;
 };
 
@@ -125,10 +143,13 @@ export const reviewSheet = (app, source, done = () => agentSheet(app), offerId, 
   const rivals = rows.flatMap((_, i) => (checks[i].rival ? [i] : []));
   const mind = again.picks ?? [];
   const ai = serviceOf(app.ai);
-  const text = (r, i) => `<span class="main">${head(OPS, r)}${detail({ ...r, set: file.changes[i]?.set }, find)}${r.errors.map((e) => `<em>${esc(e)}</em>`).join('')}${[...wrong(i), ...checks[i].doubts].map((e) => `<em>Сверь с источником. ${esc(e)}</em>`).join('')}`;
-  const line = (r, i) => (checks[i].rival
-    ? `<li><div class="row pick" data-rival="${i}">${text(r, i)}${rivalBox(r, i, checks[i].rival, find, mind[i])}</span></div></li>`
-    : `<li><label class="row pick"><input type="checkbox" name="row" value="${i}" ${r.errors.length ? 'disabled' : mind[i] === false ? '' : 'checked'}>${text(r, i)}</span></label></li>`);
+  const marks = (r, i) => `${r.errors.map((e) => `<em>${esc(e)}</em>`).join('')}${[...wrong(i), ...checks[i].doubts].map((e) => `<em>Сверь с источником. ${esc(e)}</em>`).join('')}`;
+  const line = (r, i) => {
+    const { rival } = checks[i];
+    const how = rival ? { rival: { ...rival, box: rivalBox(r, i, rival, find, mind[i]) } }
+      : { tag: 'label', cls: 'row pick', control: `<input type="checkbox" name="row" value="${i}" ${r.errors.length ? 'disabled' : mind[i] === false ? '' : 'checked'}>` };
+    return `<li class="brief" ${rival ? `data-rival="${i}"` : ''}>${entry(OPS, { ...r, set: file.changes[i]?.set }, find, { ...how, marks: marks(r, i) })}</li>`;
+  };
   const picks = (form) => rows.map((r, i) => (checks[i].rival ? form.querySelector(`[name="pick-${i}"]:checked`)?.value : form.querySelector(`[name=row][value="${i}"]`).checked));
   // Важное первым: в длинном списке его легко пропустить
   const order = rows.map((_, i) => i).sort((a, b) => !!rows[b].after?.warn - !!rows[a].after?.warn);
@@ -137,10 +158,10 @@ export const reviewSheet = (app, source, done = () => agentSheet(app), offerId, 
   const { form, complain } = sheet({
     title: 'Проверь правки', save: 'Принять',
     body: `${typeof file.title === 'string' ? `<h3>${esc(file.title.slice(0, 120))}</h3>` : ''}<p class="note" data-sum role="status"></p>
-      ${added && !app.demo ? `<section data-compare>${again.sent ? `<p class="note">${esc(again.result)}</p><details class="more"><summary>Ушло в ${esc(again.owner)}</summary><pre>${esc(JSON.stringify(again.sent, null, 1))}</pre></details>`
-    : `<button type="button" class="btn ghost" data-ai>Найти противоречия по смыслу</button><p class="note" data-ask>Повторы и разные числа приложение уже поискало само. По смыслу сравнит ${ai.name}: в ${ai.owner} уйдут новые записи и прежние о тех же сервисах и странах. Личное не уходит. Прежние записи базы знаний, декларации и правила обмена уходят, только если ты разрешил агенту их читать.</p>`}</section>` : ''}
+      ${again.sent ? `<p class="note">${esc(again.result)}</p><details class="more"><summary>Ушло в ${esc(again.owner)}</summary><pre>${esc(JSON.stringify(again.sent, null, 1))}</pre></details>` : ''}
       ${missed.length ? `<details class="more"><summary>В тексте есть числа, которых нет в записях: ${missed.length}</summary>${missed.map((x) => `<p class="note">${esc(x.text)}</p>`).join('')}</details>` : ''}
-      ${again.trail ?? ''}<ul class="rows">${order.map((i) => line(rows[i], i)).join('')}</ul>${offerId ? DECLINE : ''}`,
+      ${again.trail ?? ''}<ul class="rows">${order.map((i) => line(rows[i], i)).join('')}</ul>
+      ${added && !app.demo && !again.sent ? `<section><button type="button" class="btn ghost" data-ai>Найти противоречия по смыслу</button><p class="note" data-ask>Повторы и разные числа приложение уже поискало само. По смыслу сравнит ${ai.name}: в ${ai.owner} уйдут новые записи и прежние о тех же сервисах и странах. Личное не уходит. Прежние записи базы знаний, декларации и правила обмена уходят, только если ты разрешил агенту их читать.</p></section>` : ''}${offerId ? DECLINE : ''}`,
     onInput: (v, f) => {
       const p = picks(f); const open = rivals.filter((i) => !p[i]).length;
       f.querySelector('[data-sum]').textContent = `Отмечено ${p.filter((x) => x && x !== 'old').length} из ${rows.length}.${alerts ? ` Важных: ${alerts}, они первые.` : ''}${bad ? ` С ошибками: ${bad}, их принять нельзя.` : ''}${rivals.length ? ` Спорных: ${rivals.length}${open ? `, без решения: ${open}` : ', все решены'}.` : ''}`;
@@ -171,6 +192,7 @@ export const reviewSheet = (app, source, done = () => agentSheet(app), offerId, 
       return false;
     },
   });
+  unfold(form);
   if (again.skip) Object.assign(form.querySelector('[data-close]'), { textContent: 'Пропустить', onclick: again.skip });
   if (offerId) onDecline(app, form, offerId);
   const b = form.querySelector('[data-ai]');
@@ -179,14 +201,14 @@ export const reviewSheet = (app, source, done = () => agentSheet(app), offerId, 
     if (!app.ai) { app.setAi(() => back()); return; }
     const { fresh, old, ids } = forCompare(app.state, rows, app.today);
     if (!fresh.length) { complain(new Error('Сравнивать по смыслу нечего: новых условий, тарифов и правил в файле нет')); return; }
-    const note = form.querySelector('[data-ask]');
-    b.disabled = true; note.textContent = `${ai.name} сравнивает: новых ${fresh.length}, прежних ${old.length}. Это может занять минуту.`;
+    const sent = () => { form.querySelector('[data-ask]').textContent = `Новые записи могли уйти в ${ai.owner}.`; };
     try {
-      const pairs = comparePairs(await askAi(app.ai, compareTask(fresh, old), { text: '' }), fresh, old);
-      if (!form.isConnected || !form.closest('dialog').open) return;
+      const got = await busy(form, `${ai.name} сравнивает: новых ${fresh.length}, прежних ${old.length}`, (signal) => askAi(app.ai, compareTask(fresh, old), { text: '' }, signal));
+      if (!got) { sent(); return; }
+      const pairs = comparePairs(got, fresh, old);
       const news = pairs.filter((x) => !checks[x.new].rival).length;
       back({ pairs, ids, owner: ai.owner, sent: { new: fresh, old }, result: `${ai.name} сравнил новых ${fresh.length} и прежних ${old.length}. ${news ? `Нашёл спорных: ${news}, они отмечены ниже.` : 'Новых противоречий не нашёл.'} Он может ошибиться.` });
-    } catch (e) { b.disabled = false; note.textContent = `Новые записи могли уйти в ${ai.owner}.`; complain(e); }
+    } catch (e) { sent(); complain(e); }
   };
 };
 
@@ -194,7 +216,7 @@ const logSheet = (app, id, offerId) => {
   const log = D.get(app.state, id);
   if (!log) return agentSheet(app);
   const find = (x) => D.get(app.state, x) ?? log.changes.find((c) => c.id === x)?.after;
-  const line = (c) => { const r = { ...c, op: !c.before ? 'add' : c.after ? 'edit' : 'remove', type: (c.before ?? c.after)?.type }; return `<li><div class="row"><span class="main">${head(DONE, r)}${detail(r, find)}</span></div></li>`; };
+  const line = (c) => { const r = { ...c, op: !c.before ? 'add' : c.after ? 'edit' : 'remove', type: (c.before ?? c.after)?.type }; return `<li class="brief">${entry(DONE, r, find)}</li>`; };
   const { skipped } = undoChanges(app.state, id);
   const s = sheet({
     title: log.title,
@@ -202,6 +224,7 @@ const logSheet = (app, id, offerId) => {
       ${log.undone ? '' : `${skipped.length ? `<p class="note">${count(skipped.length)} отменить нельзя: записи с тех пор изменились или на них ссылаются другие.</p>` : ''}
       ${skipped.length < log.changes.length ? '<button type="button" class="btn danger" data-undo>Отменить правки</button>' : ''}`}${offerId ? DECLINE : ''}`,
   });
+  unfold(s.form);
   if (offerId) onDecline(app, s.form, offerId);
   const b = s.form.querySelector('[data-undo]');
   if (b) b.onclick = () => {

@@ -2,7 +2,7 @@
 import * as D from './domain.js';
 import { TYPES, carry, fresh, filled } from './schema.js';
 import { esc, num, pct, about, dayYear, plural, countries, countryName, raw, tariffText } from './format.js';
-import { sheet, over, input, select, check, showIf, uid } from './forms.js';
+import { sheet, over, busy, input, select, check, showIf, uid } from './forms.js';
 import { askAi, serviceOf } from './ai.js';
 import { pageUrl, tariffTask, tariffValues } from './tasks.js';
 
@@ -110,18 +110,17 @@ export const tariffForm = (app, route) => {
   if (fill) fill.onclick = async () => {
     const hint = form.querySelector('[data-hint]');
     const v = Object.fromEntries(new FormData(form));
-    form.querySelector('.err').hidden = true; fill.disabled = true;
+    form.querySelector('.err').hidden = true; hint.textContent = '';
     try {
       const url = pageUrl(v.source);
-      hint.textContent = `${serviceOf(app.ai).name} читает страницу. Это может занять минуту.`;
-      const got = await askAi(app.ai, tariffTask({ name: v.name.trim(), network: v.network.trim(), from: v.fromCurrency, to: v.toCurrency }), { url });
+      const got = await busy(form, `${serviceOf(app.ai).name} читает страницу`, (signal) => askAi(app.ai, tariffTask({ name: v.name.trim(), network: v.network.trim(), from: v.fromCurrency, to: v.toCurrency }), { url }, signal));
+      if (!got) return;
       const { values, quote } = tariffValues(got, curs.map(([c]) => c));
-      if (!form.isConnected) return;
       for (const [k, x] of Object.entries(values)) form.elements[k].value = k === 'feeCurrency' ? x : raw(x);
       form.elements.checkedOn.value = app.today;
       if (['min', 'max', 'daysMin', 'daysMax'].some((k) => k in values)) form.querySelector('details').open = true;
       hint.textContent = `Заполнено: ${Object.keys(values).filter((k) => NUMS[k]).map((k) => NUMS[k].toLowerCase()).join(', ')}. На странице: «${quote}». Сверь числа и сохрани.`;
-    } catch (e) { hint.textContent = ''; if (form.isConnected) complain(e); } finally { fill.disabled = false; }
+    } catch (e) { complain(e); }
   };
 };
 

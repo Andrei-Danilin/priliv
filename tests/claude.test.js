@@ -98,7 +98,7 @@ test('разговор: лишние запросы, закрытый чат, о
   let runs = 0; const run = () => { runs += 1; return {}; };
   const [got, calls] = await talk([...Array(7).fill(0).map(() => stream([use()], 'tool_use')), stream([text('Записи нет')])], { run });
   assert.equal(got.text, 'Записи нет'); assert.equal(runs, 6); assert.match(calls.at(-1).body.messages.at(-1).content[0].content, /больше нет/);
-  runs = 0; const [shut] = await talk([stream([use()], 'tool_use')], { alive: () => false, run }); assert.equal(shut, null); assert.equal(runs, 0);
+  runs = 0; const [shut] = await talk([stream([use()], 'tool_use')], { signal: AbortSignal.abort(), run }); assert.equal(shut, null); assert.equal(runs, 0);
   await assert.rejects(talk([stream([use()], 'max_tokens')], { run }), /оборвался/); assert.equal(runs, 0); await assert.rejects(talk([stream([text(' ')])]), /ничего не ответил/);
 });
 test('ключи: прежний ключ Gemini остаётся, Claude добавляется рядом, после удаления отвечает другой', () => {
@@ -106,4 +106,13 @@ test('ключи: прежний ключ Gemini остаётся, Claude доб
   const old = readAi({ key: 'g', model: 'm' }); assert.deepEqual(old, { use: 'gemini', gemini: { key: 'g', model: 'm' } }); assert.equal(serviceOf(old).name, 'Gemini'); assert.deepEqual(readAi(old), old);
   const both = withKey(old, 'claude', { key: 'c' }); assert.equal(serviceOf(both).name, 'Claude'); assert.equal(both.gemini.key, 'g'); assert.deepEqual(withKey(null, 'claude', { key: 'c' }), { use: 'claude', claude: { key: 'c' } });
   assert.deepEqual(withoutKey(both, 'claude'), old); assert.equal(withoutKey(both, 'gemini').use, 'claude'); assert.equal(withoutKey(old, 'gemini'), null);
+});
+
+test('отмена обрывает запрос, и новый не начинается', async () => {
+  for (const service of ['claude', 'gemini']) {
+    const real = globalThis.fetch; const control = new AbortController(); let asked = 0; let cut = false;
+    globalThis.fetch = (url, { signal }) => { asked += 1; return new Promise((_, no) => { const end = () => { cut = true; no(new DOMException('', 'AbortError')); }; if (signal.aborted) end(); signal.addEventListener('abort', end); }); };
+    try { const wait = askAi({ use: service, [service]: { key: 'K' } }, TERMS, file, control.signal); control.abort(); await assert.rejects(wait, /Нет связи/); } finally { globalThis.fetch = real; }
+    assert.ok(cut); assert.equal(asked, 1);
+  }
 });
