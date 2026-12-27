@@ -573,6 +573,11 @@ export const ruleForm = (app, { rule, kind = 'expense', preset } = {}) => {
       }
       if (v.end) { if (v.end < v.start) throw new Error('Последняя дата раньше первой'); next.end = v.end; }
       if (v.paused) next.paused = true;
+      // Второй бюджет на ту же категорию не заводим. Пару, которая уже есть, править можно: иначе её не разобрать
+      const rules = D.list(state, 'rule');
+      const known = new Set(rule ? D.budgetClash(rules, rule).map((x) => x.id) : []);
+      const twin = D.budgetClash(rules, next).find((x) => !known.has(x.id));
+      if (twin) throw new Error(`На категорию «${next.category}» уже есть бюджет «${twin.name}». Измени его или выбери другую категорию`);
       app.commit((s) => D.put(s, D.reschedule(rule, next, app.today)), 'План обновлён');
     },
     onDelete: rule && (() => app.commit((s) => D.remove(s, rule.id), 'Удалено из плана')),

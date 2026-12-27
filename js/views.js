@@ -17,6 +17,9 @@ const orphanNote = (state, today) => {
   return `<button class="alert warn" data-go="plan"><b>${rs.length} ${plural(rs.length, 'запись', 'записи', 'записей')} плана без счёта</b><span>Счёт удалён, эти суммы не вошли в прогноз. Открой план и выбери другой счёт.</span></button>`;
 };
 
+/** Два бюджета на одну категорию остались с прошлых версий: показываем, а не убираем сами. */
+const twinNote = (state, today) => D.budgetTwins(state, today).map(({ category, rules: [first, ...rest] }) => `<button class="alert warn" data-act="rule" data-id="${esc(rest[0].id)}"><b>Несколько бюджетов на категорию «${esc(category)}»</b><span>Траты вычитаются сначала из «${esc(first.name)}», остаток из «${esc(rest[0].name)}». Оставь один: второй удали или закончи.</span></button>`).join('');
+
 export const empty = (title, text, btn = '') => `<div class="empty"><p><b>${title}</b></p><p>${text}</p>${btn}</div>`;
 
 const ACCESS = { limited: '<em class="soft">доступ ограничен</em>', blocked: '<em>заблокирован</em>' };
@@ -72,7 +75,7 @@ export const home = ({ state, today, months, offers, ai }) => {
       <p>на всех счетах${locked ? `, свободно доступно ${about(f.startFree, f.base)}` : ''}</p>
       ${ai ? '<button class="btn ghost" data-act="chat">Спросить агента</button>' : ''}
     </section>
-    ${offersNote(offers())}${missingNote(f.missing)}${orphanNote(state, today)}${topupAlerts(state, f, D.addDays(today, 31))}${lackNote(f)}${dueAlerts(state, today)}${riskAlert(state, today)}
+    ${offersNote(offers())}${missingNote(f.missing)}${orphanNote(state, today)}${twinNote(state, today)}${topupAlerts(state, f, D.addDays(today, 31))}${lackNote(f)}${dueAlerts(state, today)}${riskAlert(state, today)}
     <section>
       <h2>Ближайшие 30 дней</h2>
       ${next.length ? `<ul class="rows">${next.map((p) => row(state, p, today)).join('')}</ul>` : empty('Ничего не ожидается', 'Добавь в план зарплату, аренду и другие регулярные суммы.', '<button class="btn ghost" data-go="plan">Открыть план</button>')}
@@ -111,7 +114,7 @@ export const forecastView = ({ state, today, months, focus }) => {
   return `
     <h1 class="title">Прогноз</h1>
     <div class="seg" role="group" aria-label="Срок прогноза, месяцев">${[2, 3, 4, 5, 6].map((n) => `<button data-act="months" data-n="${n}" aria-pressed="${n === months}">${n} мес</button>`).join('')}</div>
-    ${missingNote(f.missing)}${orphanNote(state, today)}${lackNote(f)}
+    ${missingNote(f.missing)}${orphanNote(state, today)}${twinNote(state, today)}${lackNote(f)}
     <p class="lead">Через ${months} ${plural(months, 'месяц', 'месяца', 'месяцев')} будет ${about(f.total.at(-1), f.base)}, это на ${about(Math.abs(net), f.base)} ${net < 0 ? 'меньше' : 'больше'}, чем сейчас.</p>
     <div class="chips scroll" role="group" aria-label="Что показать на графике"><button data-act="focus" data-id="" aria-pressed="${!acc}">Все счета</button>${D.accountGroups(state).flatMap((g) => g.accounts).map((a) => `<button data-act="focus" data-id="${esc(a.id)}" aria-pressed="${acc?.id === a.id}">${esc(a.name)}</button>`).join('')}</div>
     <div id="chart" class="chart"></div>
@@ -170,6 +173,7 @@ export const plan = ({ state, today }) => {
   if (!D.list(state, 'account').length) return `<h1 class="title">План</h1>${empty('Сначала нужны счета', 'Доходы и расходы привязаны к счёту, на который они приходят.', '<button class="btn" data-act="account">Добавить счёт</button>')}`;
   const { month: i, base, missing: noRate } = total('income'); const { month: e, missing: noRate2 } = total('expense');
   return `<h1 class="title">План</h1>
+    ${twinNote(state, today)}
     <p class="lead">В среднем за месяц приходит ${about(i, base)}, уходит ${about(e, base)}. ${i >= e ? 'Остаётся' : 'Не хватает'} ${about(Math.abs(i - e), base)}.</p>
     ${missingNote([...new Set([...noRate, ...noRate2])])}
     ${group('income', 'Доходы', 'Зарплаты, контракты, проценты: всё, что приходит на счета.')}
