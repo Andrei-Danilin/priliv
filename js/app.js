@@ -11,6 +11,7 @@ import { fetchRates, complete, ARS_SOURCES } from './rates.js';
 import { esc, field, day } from './format.js';
 import { home, plan, forecastView, remindersView, chartData, operations } from './views.js';
 import { incomesSheet, lawsSheet, lawForm, filingSheet, moneySheet } from './incomes.js';
+import { goalForm } from './goals.js';
 import { reminderForm, doneReminder } from './reminders.js';
 import { watchSheet, statusSheet, statusLabel, FORMS } from './visibility.js';
 import { drawChart } from './chart.js';
@@ -622,6 +623,8 @@ const ACTIONS = {
   add: () => txForm(app),
   compare: () => compareSheet(app),
   subscription: () => ruleForm(app, { preset: { category: D.SUBSCRIPTIONS } }),
+  approx: () => ruleForm(app, { preset: { approx: true, interval: 12 } }),
+  goal: (d) => goalForm(app, D.get(app.state, d.id)),
   knowledge: () => knowledgeSheet(app),
   watch: () => watchSheet(app),
   incomes: () => incomesSheet(app),

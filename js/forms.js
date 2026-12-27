@@ -1,6 +1,6 @@
 import * as D from './domain.js';
 import { TYPES, carry, webUrl } from './schema.js';
-import { esc, field, tidy, num, pct, fine, about, day, dayYear, plural } from './format.js';
+import { esc, field, tidy, num, pct, fine, about, money, day, dayYear, plural } from './format.js';
 import { frequent, lastLike, lastWay, transferHints, remindDate, remindTexts } from './hints.js';
 
 const dlg = () => document.getElementById('sheet');
@@ -87,7 +87,7 @@ const withGone = (state, id) => (id && !D.get(state, id) ? [[id, 'Удалённ
 const needAccount = (id) => { if (!id) throw new Error('Выбери счёт'); };
 // Поля, которыми управляет форма. Остальные поля записи правка не трогает.
 const TX_FORM = 'kind date accountId amount note category toAccountId toAmount route routeId loss fee feeCurrency feeAccountId exchangeId origin proof declarationIds withheld taxRates ruleId ruleDate'.split(' ');
-const RULE_FORM = 'kind name amount currency accountId toAccountId freq interval start end from paused category delay loss index url note'.split(' ');
+const RULE_FORM = 'kind name amount currency accountId toAccountId freq interval start end from paused category delay loss index url note approx'.split(' ');
 export const showIf = (form, sel, on) => form.querySelectorAll(sel).forEach((n) => { n.hidden = !on; });
 
 // ---------- повтор ----------
@@ -500,9 +500,10 @@ export const accountForm = (app, acc) => {
   const now = D.balances(app.state, app.today)[acc.id];
   const orphans = (s) => D.orphanRules(s, app.today).length;
   const papers = D.papersOf(app.state, acc.id).length;
+  const kept = D.reservedOn(app.state)[acc.id];
   const lost = orphans(D.remove(app.state, acc.id)) - orphans(app.state);
   const after = [lost && `Из прогноза ${plural(lost, 'выпадет', 'выпадут', 'выпадут')} ${lost} ${plural(lost, 'запись', 'записи', 'записей')} плана`,
-    papers && `${lost ? 'удалятся' : 'Удалятся'} условия и документы: ${papers}`].filter(Boolean).join(', ');
+    papers && `${lost ? 'удалятся' : 'Удалятся'} условия и документы: ${papers}`, kept && `${lost || papers ? 'цели' : 'Цели'} потеряют отложенное здесь`].filter(Boolean).join(', ');
   const opening = () => `Начальный остаток: ${OPENING[D.openingState(app.state, D.get(app.state, acc.id) ?? acc)]}`;
   const s = sheet({
     title: 'Счёт', back: () => { s.form.querySelector('[data-opening]').textContent = opening(); },
@@ -510,6 +511,7 @@ export const accountForm = (app, acc) => {
       <p class="note">Валюта счёта: ${esc(acc.currency)}</p>
       <button type="button" class="btn ghost" data-bank>${D.get(app.state, acc.serviceId) ? 'Добавить другую валюту' : 'Наличные, банк, другая валюта'}</button>${D.cashTargets(app.state, acc).length ? '<button type="button" class="btn ghost" data-move>Переложить в другое место</button>' : ''}
       ${input('Сейчас на счёте', 'balance', field(now), 'inputmode="text" autocomplete="off" data-num placeholder="0"', 'Если сумма разошлась с банком, просто впиши верную.')}
+      ${kept ? `<p class="note">Из них отложено на цели ${money(kept, acc.currency)}. Изменить можно в «Плане», в разделе «Цели».</p>` : ''}
       ${check('Деньги трудно вывести', 'locked', acc.locked, 'Счёт войдёт в общую сумму, но не в «доступно».')}
       ${services.length ? select('Сервис', 'serviceId', [['', 'Не указан'], ...services.map((x) => [x.id, x.name])], D.get(app.state, acc.serviceId)?.id ?? '') : '<p class="note">Банки, биржи и кошельки можно описать в настройках, в разделе «Справочники».</p>'}
       ${select('Доступ', 'access', Object.entries(TYPES.account.fields.access.options), acc.access ?? 'ok')}
@@ -544,11 +546,12 @@ export const ruleForm = (app, { rule, kind = 'expense', preset } = {}) => {
   if (!accounts.length) return accountForm(app);
   const r = rule ?? { kind, freq: 'month', interval: 1, start: app.today, ...preset };
   if (!rule && r.kind === 'transfer' && accounts.length < 2) return app.toast('Для перевода нужны два счёта');
-  const accountId = rule && D.paidLater(rule) ? '' : r.accountId ?? accounts.find((a) => a.id !== r.toAccountId).id;
+  const accountId = (rule && D.paidLater(rule)) || (!rule && r.approx) ? '' : r.accountId ?? accounts.find((a) => a.id !== r.toAccountId).id;
   const toId = r.toAccountId ?? accounts.find((a) => a.id !== accountId)?.id;
   const currency = r.currency ?? D.get(state, accountId)?.currency ?? 'USD';
   const names = { income: 'Доход', expense: 'Расход', transfer: 'Перевод' };
   const sub = D.isSubscription(r);
+  const rough = D.isApprox(r);
   const cats = [...new Set([...D.categories(state), ...(r.category ? [r.category] : [])])];
   let curTouched = !!r.currency;
   let catTouched = !!r.category;
@@ -559,10 +562,11 @@ export const ruleForm = (app, { rule, kind = 'expense', preset } = {}) => {
   });
   const s = sheet({
     back: () => remind.draw(),
-    title: sub ? (rule ? 'Подписка' : 'Новая подписка') : rule ? names[r.kind] : `${names[r.kind]} в план`,
+    title: sub ? (rule ? 'Подписка' : 'Новая подписка') : rough ? 'Примерная трата' : rule ? names[r.kind] : `${names[r.kind]} в план`,
     focus: rule || r.name ? null : '[name=name]',
-    body: `${input('Название', 'name', r.name, `required maxlength="60" autocomplete="off" placeholder="${{ income: 'Зарплата, контракт', expense: sub ? 'Музыка, облако, связь' : 'Аренда, школа, еда', transfer: 'Пополнение счёта' }[r.kind]}"`)}
+    body: `${input('Название', 'name', r.name, `required maxlength="60" autocomplete="off" placeholder="${{ income: 'Зарплата, контракт', expense: sub ? 'Музыка, облако, связь' : rough ? 'Подарки, день рождения, отпуск' : 'Аренда, школа, еда', transfer: 'Пополнение счёта' }[r.kind]}"`)}
       <div class="two">${input('Сумма', 'amount', field(r.amount), `${NUM} placeholder="0"`)}${select('Валюта', 'currency', D.currencies(state).map((c) => [c, c]), currency)}</div>
+      ${r.kind === 'expense' ? `<div data-approx>${check('Сумма примерная', 'approx', r.approx, 'Войдёт в прогноз с пометкой ≈. Трат по ней можно записать несколько, пока не закроешь.')}</div>` : ''}
       ${chips(r.kind === 'income' ? 'На счёт' : 'Со счёта', 'accountId', [...accOpts(state), ...(r.kind === 'expense' ? [['', 'Решу при оплате']] : [])], accountId)}
       <p class="note" data-later>В прогнозе сумма уменьшит общий остаток. Счёт выберешь, когда отметишь оплату.</p>
       ${r.kind === 'transfer' ? chips('На счёт', 'toAccountId', accOpts(state), toId) : ''}
@@ -593,6 +597,7 @@ export const ruleForm = (app, { rule, kind = 'expense', preset } = {}) => {
         const hit = cats.find((c) => v.name.toLowerCase().includes(c.toLowerCase()));
         if (hit) form.elements.category.value = hit;
       }
+      showIf(form, '[data-approx]', D.canApprox({ ...rule, kind: r.kind, freq: ['once', 'budget'].includes(v.freq) ? v.freq : 'month', category: v.category }));
       if (r.kind === 'expense') showIf(form, '[data-url]', !!r.url || form.elements.category.value === D.SUBSCRIPTIONS);
       if (target?.name === 'accountId' && v.accountId && !curTouched) form.elements.currency.value = D.get(state, v.accountId).currency;
     },
@@ -605,6 +610,7 @@ export const ruleForm = (app, { rule, kind = 'expense', preset } = {}) => {
       const amount = positive(v.amount);
       const next = { ...carry(rule, RULE_FORM), id: rule?.id ?? uid(), type: 'rule', kind: r.kind, name, amount, currency: v.currency, ...(v.accountId && { accountId: v.accountId }), ...readRepeat(v), start: v.start };
       if (r.kind === 'expense') next.category = v.category;
+      if (v.approx && D.canApprox(next)) next.approx = true;
       if (v.url?.trim()) {
         next.url = webUrl(v.url);
         if (!next.url) throw new Error('Адрес сервиса: нужен сайт, например example.com');
@@ -653,9 +659,9 @@ const lastPayment = (state, rule) => {
 export const duePreset = (state, rule, date, today) => {
   const { before, sample } = lastPayment(state, rule);
   const accountId = sample ? before.accountId : rule.accountId ?? before?.accountId; // у расхода без счёта — как в прошлый раз
-  const amount = D.amountAt(rule, date);
+  const amount = D.isApprox(rule) ? NaN : D.amountAt(rule, date); // сколько ушло на самом деле, знает только владелец
   const rates = D.ratesOf(state);
-  const sum = (id) => { const x = D.convert(amount, rule.currency, id ? D.get(state, id)?.currency : rule.currency, rates); return x === null ? undefined : x; };
+  const sum = (id) => { const x = D.convert(amount, rule.currency, id ? D.get(state, id)?.currency : rule.currency, rates); return x === null || Number.isNaN(x) ? undefined : x; };
   const preset = { kind: rule.kind, date: today, accountId, amount: sum(accountId), note: rule.name, category: rule.category, ruleId: rule.id, ruleDate: date };
   if (preset.amount !== undefined) preset.amount = tidy(preset.amount);
   // Происхождение и декларации — как в прошлый раз, документ у каждого поступления свой
@@ -671,15 +677,16 @@ export const duePreset = (state, rule, date, today) => {
 /** Подтвердить ожидаемое событие: та же форма операции, уже заполненная. */
 export const confirmDue = (app, rule, date) => txForm(app, {
   kind: rule.kind, preset: duePreset(app.state, rule, date, app.today), sample: lastPayment(app.state, rule).sample,
-  due: rule.kind === 'transfer' ? undefined : { amount: D.amountAt(rule, date), currency: rule.currency },
+  due: rule.kind === 'transfer' || D.isApprox(rule) ? undefined : { amount: D.amountAt(rule, date), currency: rule.currency },
 });
 export const dueSheet = (app, rule, date) => {
-  const verb = { income: 'Пришло', expense: 'Оплачено', transfer: 'Переведено' }[rule.kind];
-  const s = sheet({ title: `${rule.name}, ${day(date)}`, body: `<div class="stack"><button type="button" class="btn" data-x="ok">${verb}</button><button type="button" class="btn ghost" data-x="skip">Пропустить этот раз</button><button type="button" class="btn ghost" data-x="edit">Изменить в плане</button>${webUrl(rule.url) ? `<a class="btn ghost" href="${esc(webUrl(rule.url))}" target="_blank" rel="noopener noreferrer">Открыть сайт сервиса</a>` : ''}</div>` });
+  const part = D.isApprox(rule) && D.pending(app.state, app.today, date).find((p) => p.rule.id === rule.id && p.date === date);
+  const verb = part ? 'Записать трату' : { income: 'Пришло', expense: 'Оплачено', transfer: 'Переведено' }[rule.kind];
+  const s = sheet({ title: `${rule.name}, ${day(date)}`, body: `${part ? `<p class="note">${part.spent ? `Потрачено ${about(part.spent, rule.currency)}, осталось` : 'Запланировано'} ≈ ${about(part.amount, rule.currency)}. Трат может быть несколько.</p>` : ''}<div class="stack"><button type="button" class="btn" data-x="ok">${verb}</button><button type="button" class="btn ghost" data-x="skip">${part?.spent ? 'Больше трат не будет' : 'Пропустить этот раз'}</button><button type="button" class="btn ghost" data-x="edit">Изменить в плане</button>${webUrl(rule.url) ? `<a class="btn ghost" href="${esc(webUrl(rule.url))}" target="_blank" rel="noopener noreferrer">Открыть сайт сервиса</a>` : ''}</div>` });
   s.form.onclick = (e) => {
     const x = e.target.dataset?.x;
     if (x === 'ok') confirmDue(app, rule, date);
     if (x === 'edit') ruleForm(app, { rule });
-    if (x === 'skip') { app.commit((st) => D.put(st, { ...rule, skips: [...(rule.skips ?? []), date] }), 'Пропущено'); s.close(); }
+    if (x === 'skip') { app.commit((st) => D.put(st, { ...rule, skips: [...(rule.skips ?? []), date] }), part?.spent ? 'Закрыто' : 'Пропущено'); s.close(); }
   };
 };

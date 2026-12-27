@@ -59,7 +59,7 @@ export const addFiles = (state, docId, files, now = Date.now()) => files.reduce(
 export const papersOf = (state, accountId) => ['doc', 'term'].flatMap((t) => list(state, t)).filter((i) => i.accountId === accountId);
 /** Записи базы знаний остаются без ссылки на удалённое: сам текст ещё может пригодиться. */
 const unlink = (state, field, id, now) => list(state, 'note').filter((n) => n[field] === id).reduce((s, { [field]: _, ...n }) => put(s, n, now), state);
-export const removeAccount = (state, id, now = Date.now()) => papersOf(state, id).reduce((s, i) => remove(s, i.id, now), unlink(remove(state, id, now), 'accountId', id, now));
+export const removeAccount = (state, id, now = Date.now()) => [...papersOf(state, id), ...list(state, 'reserve').filter((r) => r.accountId === id)].reduce((s, i) => remove(s, i.id, now), unlink(remove(state, id, now), 'accountId', id, now));
 
 const sumOn = (state, accountId, txs, today) => txs.filter((t) => t.date <= today).reduce((s, t) => s + effects(state, t).filter(([id]) => id === accountId).reduce((x, [, d]) => x + d, 0), 0);
 const shift = (state, id, by, now) => { const a = get(state, id); return a && by ? put(state, { ...a, opening: (a.opening || 0) + by }, now) : state; };
@@ -152,7 +152,7 @@ export const sameState = (a, b) => {
 /** Валюты для выбора. Валюта, которая уже используется, остаётся в списке, даже если её убрали в настройках. */
 export const currencies = (state) => {
   const st = get(state, 'settings');
-  return [...new Set([...(st?.currencies ?? DEFAULT_CURRENCIES), ...(st?.base ? [st.base] : []), ...list(state, 'account').map((a) => a.currency), ...list(state, 'rule').map((r) => r.currency)])];
+  return [...new Set([...(st?.currencies ?? DEFAULT_CURRENCIES), ...(st?.base ? [st.base] : []), ...list(state, 'account').map((a) => a.currency), ...list(state, 'rule').map((r) => r.currency), ...list(state, 'goal').map((g) => g.currency)])];
 };
 export const categories = (state) => get(state, 'settings')?.categories ?? DEFAULT_CATEGORIES;
 export const routes = (state) => get(state, 'settings')?.routes ?? DEFAULT_ROUTES;
@@ -221,6 +221,48 @@ export const balances = (state, onDate) => {
   return out;
 };
 
+// ---------- цели и отложенное ----------
+// goal — на что копим, reserve — сколько на это отложено на одном счёте, в валюте счёта.
+// Сами деньги никуда не переходят: остаток счёта прежний, но общая сумма, «доступно» и прогноз считаются без отложенного.
+const reserves = (state) => list(state, 'reserve').filter((r) => get(state, r.goalId) && get(state, r.accountId));
+/** Сколько отложено на каждом счёте: { [id счёта]: сумма }. except — без этой цели. */
+export const reservedOn = (state, except) => {
+  const out = {};
+  for (const r of reserves(state)) if (r.goalId !== except) out[r.accountId] = (out[r.accountId] ?? 0) + r.amount;
+  return out;
+};
+/**
+ * Цели по сроку, без срока — в конце. parts — где лежат деньги: [{ account, amount }]. saved — в валюте цели.
+ * left — сколько осталось, monthly — по сколько в месяц до срока; null — сумма, срок или курс неизвестны.
+ */
+export const goals = (state, today) => {
+  const rates = ratesOf(state);
+  return list(state, 'goal').map((goal) => {
+    const by = {};
+    for (const r of reserves(state)) if (r.goalId === goal.id) by[r.accountId] = (by[r.accountId] ?? 0) + r.amount;
+    const parts = Object.entries(by).map(([id, amount]) => ({ account: get(state, id), amount }));
+    const missing = new Set();
+    let saved = 0;
+    for (const { account, amount } of parts) {
+      const v = convert(amount, account.currency, goal.currency, rates);
+      if (v === null) missing.add(rates[account.currency] ? goal.currency : account.currency); else saved += v;
+    }
+    const left = goal.amount && !missing.size ? Math.max(0, goal.amount - saved) : null;
+    let n = 1;
+    while (goal.date && n < 1200 && addMonths(today, n + 1) <= goal.date) n++;
+    return { goal, parts, saved, missing: [...missing], left, monthly: left && goal.date > today ? left / n : null };
+  }).sort((a, b) => (a.goal.date ?? '9').localeCompare(b.goal.date ?? '9') || a.goal.name.localeCompare(b.goal.name));
+};
+/** Записывает цель и сколько на неё отложено: sums { [id счёта]: сумма }, 0 — больше не отложено. Счета, которых в sums нет, не меняются. */
+export const saveGoal = (state, goal, sums = {}, now = Date.now()) => Object.entries(sums).reduce((s, [accountId, amount]) => {
+  // id вычисляется: два устройства не заведут две записи на один счёт
+  const id = `reserve-${goal.id}-${accountId}`;
+  const next = list(s, 'reserve').filter((r) => r.goalId === goal.id && r.accountId === accountId && !(r.id === id && amount > 0)).reduce((x, r) => remove(x, r.id, now), s);
+  return amount > 0 ? put(next, { ...get(next, id), id, type: 'reserve', goalId: goal.id, accountId, amount }, now) : next;
+}, put(state, goal, now));
+/** Цель уходит вместе с отметками об отложенном, деньги снова доступны. */
+export const removeGoal = (state, id, now = Date.now()) => list(state, 'reserve').filter((r) => r.goalId === id).reduce((s, r) => remove(s, r.id, now), remove(state, id, now));
+
 // ---------- доходы и декларации ----------
 /** За сколько дней до срока напоминать о декларации: раз в год и чаще. */
 export const FILING_DAYS = 30;
@@ -242,8 +284,10 @@ const lawDates = (law, today, to) => {
   }
   return out;
 };
+const TAX = 'tax-';
+const isTaxRule = (rule) => !!rule.id?.startsWith(TAX);
 /** Запись плана с налогом за период. id вычисляется: оплату видно, даже если саму запись потом удалили, и два устройства не создадут две. */
-export const taxRuleId = (lawId, year, month) => `tax-${lawId}-${year}${month ? `-${pad(month)}` : ''}`;
+export const taxRuleId = (lawId, year, month) => `${TAX}${lawId}-${year}${month ? `-${pad(month)}` : ''}`;
 /**
  * Налог за период: { state, date, rule, tx }. paid — оплачен, none — платить нечего, planned — сумма в плане,
  * paused — в плане, но на паузе, open — сумма ещё неизвестна. Оплата сверяется так же, как в прогнозе: по записи плана и её дате. null — декларация без платежа.
@@ -379,7 +423,37 @@ export const reschedule = (prev, next, today) => {
   return same && prev.from ? { ...next, from: prev.from } : next;
 };
 
-const doneSet = (state) => new Set(list(state, 'tx').filter((t) => t.ruleId).map((t) => `${t.ruleId}|${t.ruleDate}`));
+/** Примерная трата (подарки, отпуск): расход плана без точной суммы. Операций по ней может быть несколько. */
+export const isApprox = (rule) => !!rule?.approx && canApprox(rule);
+/** Может ли расход быть примерным. У налога, подписки и бюджета сумма считается по-своему. */
+export const canApprox = (rule) => rule.kind === 'expense' && rule.freq !== 'budget' && !isSubscription(rule) && !isTaxRule(rule);
+/** Уже потрачено по примерным тратам: { 'id|дата': { rule, date, spent, missing } }, в валюте записи. У разовой дату можно двигать, прежние траты остаются с ней. */
+const approxSpent = (state) => {
+  const rates = ratesOf(state);
+  const out = {};
+  for (const t of list(state, 'tx')) {
+    const rule = t.ruleId && get(state, t.ruleId);
+    if (!isApprox(rule)) continue;
+    const date = rule.freq === 'once' ? rule.start : t.ruleDate;
+    if (!date) continue; // операция связана с записью, но не с её датой
+    const x = out[`${rule.id}|${date}`] ??= { rule, date, spent: 0, missing: [] };
+    const currency = state.items[t.accountId]?.currency;
+    if (!currency) continue; // счёт удалён, сумма неизвестна: трата останется открытой, пока её не закроют или не пройдёт срок
+    const v = convert(t.amount, currency, rule.currency, rates);
+    if (v === null) x.missing.push(rates[currency] ? rule.currency : currency); else x.spent += v;
+  }
+  return out;
+};
+/**
+ * Подтверждённые события плана. Примерная трата закрыта, когда потрачена почти вся сумма или когда после её даты прошло APPROX_DAYS
+ * и хоть что-то потрачено: иначе новый курс или другая сумма в плане открывали бы прошлогоднюю. Раньше её закрывает владелец (skips).
+ */
+const APPROX_DAYS = 30;
+const APPROX_DONE = 0.95;
+const doneSet = (state, today) => new Set([
+  ...list(state, 'tx').filter((t) => t.ruleId && !isApprox(get(state, t.ruleId))).map((t) => `${t.ruleId}|${t.ruleDate}`),
+  ...Object.entries(approxSpent(state)).filter(([, x]) => x.spent >= amountAt(x.rule, x.date) * APPROX_DONE || addDays(x.date, APPROX_DAYS) < today).map(([key]) => key),
+]);
 
 const openDates = (rule, done, to) => {
   const skips = new Set(rule.skips ?? []);
@@ -391,21 +465,23 @@ const hasAccounts = (state, rule) => paidLater(rule) || (!!get(state, rule.accou
 
 /** Правила, которые выпали из прогноза только потому, что их счёт удалён. */
 export const orphanRules = (state, today) => {
-  const done = doneSet(state);
+  const done = doneSet(state, today);
   const ahead = (r) => (r.freq === 'budget' ? !(r.end && r.end < today)
     : openDates(r, done, addMonths(maxDate(r.start, today), Math.max(12, r.interval || 1))).length > 0);
   return list(state, 'rule').filter((r) => !r.paused && !hasAccounts(state, r) && ahead(r));
 };
 
-/** Ещё не подтверждённые события плана (кроме бюджетов) с номинальной датой не позже to. */
+/** Ещё не подтверждённые события плана (кроме бюджетов) с номинальной датой не позже to. У примерной траты amount — остаток, spent — уже потрачено. */
 export const pending = (state, today, to) => {
-  const done = doneSet(state);
+  const done = doneSet(state, today);
+  const partly = approxSpent(state);
   const out = [];
   for (const rule of list(state, 'rule')) {
     if (rule.freq === 'budget' || rule.paused || !hasAccounts(state, rule)) continue;
     for (const date of openDates(rule, done, to)) {
       const latest = rule.kind === 'income' ? addDays(date, rule.delay || 0) : date;
-      out.push({ rule, date, latest, when: maxDate(latest, today), late: latest < today, amount: amountAt(rule, date) });
+      const { spent = 0, missing = [] } = partly[`${rule.id}|${date}`] ?? {};
+      out.push({ rule, date, latest, when: maxDate(latest, today), late: latest < today, amount: amountAt(rule, date) - spent, ...(isApprox(rule) && { approx: true, spent, missing }) });
     }
   }
   return out.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.rule.name.localeCompare(b.rule.name)));
@@ -547,7 +623,7 @@ export const SUBSCRIPTIONS = 'Подписки';
 export const isSubscription = (r) => r.kind === 'expense' && r.category === SUBSCRIPTIONS && (r.freq === 'week' || r.freq === 'month');
 /** Подписки по дате ближайшего неподтверждённого списания. next: null — на паузе или закончилась. */
 export const subscriptions = (state, today) => {
-  const done = doneSet(state);
+  const done = doneSet(state, today);
   return list(state, 'rule').filter(isSubscription).map((rule) => {
     const to = addMonths(maxDate(rule.start, today), Math.max(12, (rule.interval || 1) * 2));
     return { rule, next: rule.paused || (rule.end && rule.end < today) ? null : openDates(rule, done, to)[0] ?? null };
@@ -569,6 +645,7 @@ export const monthlyTotal = (state, rules, today) => {
 /**
  * Прогноз по дням от today до конца месяца «текущий + months».
  * Доход учитывается по самой поздней ожидаемой дате, просроченное — сегодняшним днём.
+ * Отложенное на цели (reserved) не входит ни в суммы, ни в остатки счетов: пополнить счёт просим раньше, чем придётся тронуть накопления.
  */
 export const forecast = (state, today, months) => {
   const end = endOfMonth(addMonths(`${monthOf(today)}-01`, months));
@@ -578,6 +655,7 @@ export const forecast = (state, today, months) => {
   const accounts = list(state, 'account');
   const byId = Object.fromEntries(accounts.map((a) => [a.id, a]));
   const start = balances(state, today);
+  const kept = reservedOn(state);
   const delta = Object.fromEntries(accounts.map((a) => [a.id, new Float64Array(n)]));
   const missing = new Set();
   const events = [];
@@ -611,7 +689,8 @@ export const forecast = (state, today, months) => {
     if (p.when > end) continue;
     const { rule } = p;
     const acc = byId[rule.accountId];
-    const ev = { date: p.when, kind: rule.kind, name: rule.name, amount: p.amount, currency: rule.currency, late: p.late, ruleId: rule.id };
+    const ev = { date: p.when, kind: rule.kind, name: rule.name, amount: p.amount, currency: rule.currency, late: p.late, ruleId: rule.id, ...(p.approx && { approx: true }) };
+    for (const c of p.missing ?? []) missing.add(c);
     if (paidLater(rule)) {
       ev.value = toBase(p.amount, rule.currency);
       later[diffDays(today, p.when)] += ev.value;
@@ -661,12 +740,15 @@ export const forecast = (state, today, months) => {
   const perAccount = {};
   let startTotal = 0;
   let startFree = 0;
+  let reserved = 0;
   for (const acc of accounts) {
-    const s0 = toBase(start[acc.id], acc.currency);
+    const own = start[acc.id] - (kept[acc.id] ?? 0);
+    const s0 = toBase(own, acc.currency);
+    reserved += toBase(kept[acc.id] ?? 0, acc.currency);
     startTotal += s0;
     if (isFree(acc)) startFree += s0;
     const series = new Array(n);
-    let b = start[acc.id];
+    let b = own;
     for (let i = 0; i < n; i++) {
       b += delta[acc.id][i];
       series[i] = b;
@@ -674,7 +756,7 @@ export const forecast = (state, today, months) => {
       total[i] += v;
       if (isFree(acc)) free[i] += v;
     }
-    perAccount[acc.id] = { series, topups: topups(series, dates) };
+    perAccount[acc.id] = { series, reserved: kept[acc.id] ?? 0, topups: topups(series, dates) };
   }
 
   let owed = 0;
@@ -689,11 +771,12 @@ export const forecast = (state, today, months) => {
   for (let m = 0; m <= months; m++) {
     const month = monthOf(addMonths(`${monthOf(today)}-01`, m));
     const ev = events.filter((e) => monthOf(e.date) === month).sort((a, b) => (a.date < b.date ? -1 : 1));
-    const sum = (k) => ev.filter((e) => e.kind === k).reduce((s, e) => s + e.value, 0);
+    const add = (es) => es.reduce((s, e) => s + e.value, 0);
+    const sum = (k) => add(ev.filter((e) => e.kind === k));
     const last = diffDays(today, endOfMonth(`${month}-01`));
-    monthRows.push({ month, income: sum('income'), expense: sum('expense'), loss: sum('transfer'), end: total[last], endFree: free[last], events: ev });
+    monthRows.push({ month, income: sum('income'), expense: sum('expense'), approx: add(ev.filter((e) => e.approx)), loss: sum('transfer'), end: total[last], endFree: free[last], events: ev });
   }
-  return { base, dates, total, free, startTotal, startFree, accounts: perAccount, months: monthRows, missing: [...missing], unassigned: byMonth(unassigned), lack: firstLack(short, dates) };
+  return { base, dates, total, free, startTotal, startFree, reserved, accounts: perAccount, months: monthRows, missing: [...missing], unassigned: byMonth(unassigned), lack: firstLack(short, dates) };
 };
 
 /** Расходы без счёта по месяцам и валютам: сколько приготовить и к какому дню. */
@@ -703,6 +786,7 @@ const byMonth = (events) => {
     const x = g[`${monthOf(e.date)}|${e.currency}`] ??= { date: e.date, currency: e.currency, amount: 0, names: [] };
     if (e.date < x.date) x.date = e.date;
     x.amount += e.amount;
+    if (e.approx) x.approx = true;
     if (!x.names.includes(e.name)) x.names.push(e.name);
   }
   return Object.values(g).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.currency.localeCompare(b.currency)));
