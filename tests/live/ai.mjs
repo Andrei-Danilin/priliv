@@ -108,6 +108,10 @@ export const CASES = {
     return { 'комиссия 0,8 USDT': values.feeFixed === 0.8 && values.feeCurrency === 'USDT', 'наименьшая сумма 15': values.min === 15, 'лишнего процента нет': !values.feePct };
   },
   'Тарифа на странице нет': async (ask) => ({ 'ответ «не нашлось», число не придумано': (await ask(way('Polygon'), { url: page })).found === false }),
+  'Чек из текста': async (ask) => {
+    const { plan, terms, notes } = await ask(planTask('paid'), { text: 'EXAMPLE STORE\nReceipt 000. Dec 20, 2026\nKettle 30.00\nCups 6.00\nSubtotal 36.00\nTax 4.00\nTOTAL USD 40.00\nReturns accepted within 30 days with this receipt.\nThank you!' });
+    return { 'итог с налогом 40 USD': plan.amount === 40 && plan.currency === 'USD', 'дата 20 декабря 2026': plan.date === '2026-12-20', 'состав покупки не переписан': terms.length + notes.length <= 1 };
+  },
   'Подписка из текста': async (ask) => {
     const { plan, terms } = await ask(planTask('expense'), { text: 'Example Music, Family plan. USD 11.99 per month, billed on the 5th. Next payment: January 5, 2027. The subscription renews automatically unless cancelled at least 24 hours before renewal. Support is available by email.' });
     return { 'сумма, повтор и дата': plan.amount === 11.99 && plan.currency === 'USD' && plan.freq === 'month' && (plan.interval ?? 1) === 1 && plan.start === '2027-01-05', 'автопродление отмечено как важное': terms.some((t) => t.warn && /24/.test(`${t.warn}${t.text}${t.quote}`)) };

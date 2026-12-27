@@ -42,12 +42,15 @@ export const put = (state, item, now = Date.now()) => {
   const updatedAt = Math.max(now, prev ? prev.updatedAt + 1 : 0);
   return { ...state, items: { ...state.items, [item.id]: { ...item, updatedAt } } };
 };
+/** Поле, которым документы, условия и записи базы знаний ссылаются на запись плана или операцию. */
+const LINK = { rule: 'ruleId', tx: 'txId' };
 export const remove = (state, id, now = Date.now()) => {
   const prev = state.items[id];
   if (!prev) return state;
-  // Исходники уходят вместе с документом, условия и документы — вместе с записью плана
-  const own = prev.type === 'doc' ? filesOf(state, id) : prev.type === 'rule' ? papersOf(state, id) : [];
-  const rest = own.reduce((s, i) => remove(s, i.id, now), prev.type === 'rule' ? unlink(state, 'ruleId', id, now) : state);
+  // Исходники уходят вместе с документом, условия и документы — вместе с записью плана или операцией
+  const link = LINK[prev.type];
+  const own = prev.type === 'doc' ? filesOf(state, id) : link ? papersOf(state, id) : [];
+  const rest = own.reduce((s, i) => remove(s, i.id, now), link ? unlink(state, link, id, now) : state);
   return put(rest, { id, type: prev.type, deleted: true }, now);
 };
 /** Исходники документа: описания, само содержимое лежит отдельно. */
@@ -57,8 +60,8 @@ export const fileGone = (state, f) => !!f && !!(f.deleted || state.items[f.docId
 /** Прикладывает файлы к документу. Тот же файл второй раз не добавляется. */
 export const addFiles = (state, docId, files, now = Date.now()) => files.reduce((s, f) => (filesOf(s, docId).some((x) => x.hash === f.hash) ? s : put(s, { ...f, docId }, now)), state);
 
-/** Документы и условия счёта или записи плана. Удаляются вместе с ними. */
-export const papersOf = (state, id) => ['doc', 'term'].flatMap((t) => list(state, t)).filter((i) => i.accountId === id || i.ruleId === id);
+/** Документы и условия счёта, записи плана или операции. Удаляются вместе с ними. */
+export const papersOf = (state, id) => ['doc', 'term'].flatMap((t) => list(state, t)).filter((i) => i.accountId === id || i.ruleId === id || i.txId === id);
 /** Важное в действующих условиях: чем они могут удивить. */
 export const warnings = (terms, today) => terms.filter((t) => t.type === 'term' && t.warn && !(t.to < today));
 /** Записи базы знаний остаются без ссылки на удалённое: сам текст ещё может пригодиться. */
