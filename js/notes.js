@@ -2,7 +2,7 @@
 // Без DOM и сети, записи не меняет. Сведения с отдельными полями здесь не копируются, а только показываются.
 import * as D from './domain.js';
 import { TYPES } from './schema.js';
-import { countryName, dayYear, tariffText, termValue } from './format.js';
+import { countryName, dayYear, periodName, tariffText, termValue } from './format.js';
 
 /** Начальные темы. Своя тема — любой другой текст в поле topic. */
 export const TOPICS = ['Переводы', 'Комиссии', 'Банк', 'Налоги', 'ИП', 'Гражданство'];
@@ -17,12 +17,13 @@ export const noteState = (state, item, today) => (isOld(item, today) ? 'expired'
 
 const LAWS = {
   declaration: (state, l) => {
-    const filed = D.list(state, 'filing').filter((f) => f.lawId === l.id).map((f) => f.year);
-    return { topic: TAXES, value: 'Декларация', small: [countryName(l.country), filed.length && `подано за ${[...new Set(filed)].sort().join(', ')}`] };
+    const filed = D.list(state, 'filing').filter((f) => f.lawId === l.id).sort((a, b) => a.year - b.year || (a.month ?? 0) - (b.month ?? 0));
+    return { topic: TAXES, value: 'Декларация', small: [countryName(l.country), l.every && label('law', 'every', l.every).toLowerCase(), filed.length && `подано за ${filed.slice(-FILED).map((f) => periodName({ law: l, year: f.year, month: f.month })).join(', ')}`] };
   },
   exchange: (state, l) => ({ topic: TAXES, value: 'Обмен данными', title: `${countryName(l.country)} → ${countryName(l.toCountry)}`, small: [`${label('law', 'system', l.system)}: ${label('law', 'state', l.state).toLowerCase()}`] }),
   limit: (state, l) => ({ topic: MOVES, value: 'Лимит', small: [`${termValue({ value: l.amount, unit: 'sum', currency: l.currency })}, ${label('law', 'period', l.period).toLowerCase()}`, l.country && countryName(l.country)] }),
 };
+const FILED = 3; // последних подач в строке декларации
 const TERM_FEES = ['transfer', 'conversion', 'upkeep', 'withdrawal'];
 // Что показать о записи каждого раздела. Порядок здесь — порядок в списке
 const VIEWS = {

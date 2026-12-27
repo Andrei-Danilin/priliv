@@ -7,6 +7,7 @@ import { entries, isNote, noteState, search, topics } from './notes.js';
 import { tidy } from './format.js';
 
 const READS = ['account', 'service', 'tx', 'rule', 'route', 'law', 'term', 'note', 'status', 'filing'];
+const PERIODS = 12; // последних сроков одной декларации
 const NOTES = 8; // записей базы знаний с текстом в одном ответе
 const ROWS = 50; // операций в одном ответе
 const DATE = /^\d{4}-\d\d-\d\d$/;
@@ -103,7 +104,7 @@ const knowledge = (state, { query, topic }, today) => {
   const found = search(all, { q: query, topic, any: true });
   const dates = D.declarations(state, today);
   return { total: found.length, records: found.slice(0, NOTES).map(({ item: i, title, topic: t, value, small }) => {
-    const due = i.kind === 'declaration' ? dates.filter((d) => d.law.id === i.id).map((d) => filled({ year: d.year, until: d.date, filedOn: d.filing?.date })) : null;
+    const due = i.kind === 'declaration' ? dates.filter((d) => d.law.id === i.id).slice(-PERIODS).map((d) => filled({ year: d.year, month: d.month, until: d.date, filedOn: d.filing?.date })) : null;
     return filled({ title, topic: t, value, about: small.join(', '), text: i.text, deadlines: due, source: i.source, page: i.page, quote: i.quote, checkedOn: i.checkedOn, from: i.from, to: i.to,
       outdated: OLD[isNote(i) || i.source || i.checkedOn ? noteState(state, i, today) : i.to < today ? 'expired' : ''], notConfirmed: i.type === 'term' && !i.confirmed ? true : null });
   }) };

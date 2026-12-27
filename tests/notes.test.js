@@ -32,7 +32,7 @@ test('записи других разделов попадают в общий 
   const all = entries(st, today);
   assert.deepEqual(ids(all).sort(), ['d', 'l', 'n', 'p', 'r', 's', 't']);
   const by = Object.fromEntries(all.map((e) => [e.item.id, e]));
-  assert.equal(by.r.value, '1,2%'); assert.equal(by.t.value, '5 EUR'); assert.ok(by.l.small.includes('подано за 2025'));
+  assert.equal(by.r.value, '1,2%'); assert.equal(by.t.value, '5 EUR'); assert.ok(by.l.small.includes('подано за 2025 год'));
   assert.deepEqual(topics(all), [...TOPICS.filter((t) => t !== 'ИП'), 'Моя тема']);
   assert.deepEqual(ids(search(all, { topic: 'Комиссии' })), ['t']);
 });

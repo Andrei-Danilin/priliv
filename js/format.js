@@ -31,6 +31,8 @@ export const day = (s) => dm.format(utc(s)).replace('.', '');
 /** С годом: для документов и сроков, которые бывают давними. */
 export const dayYear = (s) => `${day(s)} ${s.slice(0, 4)}`;
 export const monthName = (m) => { const s = mon.format(utc(`${m}-01`)); return s[0].toUpperCase() + s.slice(1); };
+/** Отчётный период декларации после слова «за»: «2026 год», «ноябрь 2026», «4 квартал 2026». */
+export const periodName = ({ law, year, month }) => (!month ? `${year} год` : law.every === 'quarter' ? `${Math.ceil(month / 3)} квартал ${year}` : `${mon.format(utc(`${year}-${String(month).padStart(2, '0')}-01`))} ${year}`);
 export const monthShort = (m) => monS.format(utc(`${m}-01`)).replace('.', '').slice(0, 3);
 export const dayHuman = (s) => {
   const d = diffDays(localToday(), s);
@@ -44,6 +46,16 @@ export const raw = (v) => (v == null ? '' : String(v).replace('.', ','));
 export const plural = (n, one, few, many) => {
   const a = n % 10; const b = n % 100;
   return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many;
+};
+/** Как часто повторяется запись плана. */
+export const freqText = (r) => {
+  if (r.freq === 'once') return `один раз, ${day(r.start)}`;
+  if (r.freq === 'budget') return 'понемногу весь месяц';
+  const n = r.interval || 1;
+  if (r.freq === 'week') return n === 1 ? 'каждую неделю' : `раз в ${n} ${plural(n, 'неделю', 'недели', 'недель')}`;
+  if (n % 12 === 0) return `${n === 12 ? 'раз в год' : `раз в ${n / 12} ${plural(n / 12, 'год', 'года', 'лет')}`}, ${day(r.start)}`;
+  const d = Number(r.start.slice(8));
+  return `${d} числа${n === 1 ? '' : `, раз в ${n} ${plural(n, 'месяц', 'месяца', 'месяцев')}`}`;
 };
 
 // ---------- цены ----------
