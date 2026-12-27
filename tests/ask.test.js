@@ -56,6 +56,10 @@ test('разговор: запрос к приложению, ответ, про
   let { history } = got; for (let i = 0; i < 8; i++) history = (await talk([call, said('Да')], {}, history)).got.history;
   assert.equal(history.filter((x) => x.type === 'user_input').length, 5); assert.equal(history[0].type, 'user_input'); assert.equal(history.filter((x) => x.type === 'function_call').length, history.filter((x) => x.type === 'function_result').length);
 });
+test('разговор: после шести запросов данные больше не уходят, но ответ будет', async () => {
+  let runs = 0; const { asked, got } = await talk([...Array(7).fill(call), said('Записи нет')], { run: () => { runs += 1; return {}; } });
+  assert.equal(got.text, 'Записи нет'); assert.equal(runs, 6); assert.match(asked.at(-1).input.at(-1).result[0].text, /больше нет/);
+});
 test('разговор: чат закрыли, пустой ответ, бесконечные запросы', async () => {
   let runs = 0; const shut = await talk([call], { alive: () => false, run: () => { runs += 1; } }); assert.equal(shut.got, null); assert.equal(shut.asked.length, 1); assert.equal(runs, 0);
   await assert.rejects(talk([said(' ')]), /ничего не ответил/); await assert.rejects(talk([call]), /слишком сложным/); await assert.rejects(talk([{ status: 'incomplete' }]), /оборвался/);
