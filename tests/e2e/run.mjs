@@ -47,6 +47,8 @@ const mk = async (o = {}) => {
 };
 const shot = async (p, n, full = false) => { await p.waitForTimeout(300); return p.screenshot({ path: path.join(out, `${n}.png`), fullPage: full }); };
 const S = (p) => p.locator('#sheet');
+/** Закрыть все листы: «Отмена» возвращает на предыдущий лист, пока они есть. */
+const shutAll = async (p) => { while (await S(p).isVisible()) await p.click('#sheet [data-close]'); };
 const save = async (p) => { await S(p).locator('[type=submit]').click(); await S(p).waitFor({ state: 'hidden' }); };
 const PW = 'длинный пароль 123';
 
@@ -70,7 +72,7 @@ assert.equal(await a.inputValue('#sheet [name=currency]'), 'ARS');
 await a.fill('#sheet [name=start]', '2027-01-10'); await shot(a, '02-rule'); await save(a);
 await a.click('nav [data-go=home]');
 assert.match(await a.locator('.alert.bad').innerText(), /Pesobank: не хватит 500\s000 ARS/);
-await a.click('.alert.bad'); assert.match(await a.inputValue('#sheet [name=amount]'), /500 000/); await a.click('[data-close]');
+await a.click('.alert.bad'); assert.match(await a.inputValue('#sheet [name=amount]'), /500 000/); await shutAll(a);
 // перевод
 await a.click('[data-act=add]');
 await a.locator('#sheet .seg span', { hasText: 'Перевод' }).click();
@@ -105,16 +107,16 @@ const c = await mk(); await c.goto(U); await c.fill('[name=password]', 'совс
 await c.click('.gear'); await c.click('[data-x=github]'); await c.fill('#sheet [name=owner]', 'me'); await c.fill('#sheet [name=token]', 't0k'); await c.click('#sheet [type=submit]');
 await c.locator('#sheet h2', { hasText: 'Пароль от данных' }).waitFor(); await c.fill('#sheet [name=password]', PW); await c.click('#sheet [type=submit]'); await c.locator('main >> text=Dollaria').waitFor();
 // копия и восстановление на чистом устройстве
-await a.click('.gear'); const [dl] = await Promise.all([a.waitForEvent('download'), a.click('[data-x=backup]')]); const bak = path.join(out, 'backup.json'); await dl.saveAs(bak); await a.click('[data-close]');
+await a.click('.gear'); const [dl] = await Promise.all([a.waitForEvent('download'), a.click('[data-x=backup]')]); const bak = path.join(out, 'backup.json'); await dl.saveAs(bak); await shutAll(a);
 assert.ok(!fs.readFileSync(bak, 'utf8').includes('Dollaria'));
 // модуль «Операции в CSV»: список, лист модуля, файл
 await a.click('.gear'); await a.click('[data-x=modules]'); await a.click('#sheet [data-module=ops-csv]');
 { const [csv] = await Promise.all([a.waitForEvent('download'), a.click('#sheet [data-run]')]); assert.equal(csv.suggestedFilename(), 'priliv-2026-12-26.csv'); assert.match(fs.readFileSync(await csv.path(), 'utf8'), /^\ufeffdate,kind,account/); }
-await a.click('[data-close]');
+await shutAll(a);
 // модуль «Файл для анализа»: предупреждение рядом с кнопкой, файл
 await a.click('.gear'); await a.click('[data-x=modules]'); await a.click('#sheet [data-module=analysis]'); await a.locator('#sheet [data-run]').waitFor(); assert.match(await a.locator('#sheet [data-notes]').innerText(), /не зашифрован/);
 { const [txt] = await Promise.all([a.waitForEvent('download'), a.click('#sheet [data-run]')]); assert.equal(txt.suggestedFilename(), 'priliv-analysis-2026-12-26.txt'); assert.match(fs.readFileSync(await txt.path(), 'utf8'), /^# Личные финансы: данные на 2026-12-26[^]*Dollaria/); }
-await a.click('[data-close]');
+await shutAll(a);
 const r2 = await mk(); await r2.goto(U); await r2.fill('[name=password]', 'пароль нового телефона'); await r2.fill('[name=again]', 'пароль нового телефона'); await r2.click('#gate [type=submit]'); await r2.locator('text=Начни со счетов').waitFor();
 await r2.click('.gear'); await r2.click('[data-x=restore]'); await r2.setInputFiles('#sheet [name=file]', bak); await r2.fill('#sheet [name=password]', 'мимо'); await r2.click('#sheet [type=submit]'); await r2.locator('#sheet .err:not([hidden])').waitFor();
 await r2.fill('#sheet [name=password]', PW); await save(r2); await r2.locator('main >> text=Dollaria').waitFor();
@@ -133,7 +135,7 @@ const restore = async (p, items) => {
   const file = path.join(out, 'agent.json'); fs.writeFileSync(file, JSON.stringify(await seal(await deriveVault(PW), items.reduce((s, i) => put(s, i, 1), emptyState()))));
   await p.click('.gear'); await p.click('[data-x=restore]'); await p.setInputFiles('#sheet [name=file]', file); await p.fill('#sheet [name=password]', PW); await save(p);
 };
-const savedItems = async (p) => { await p.click('.gear'); const [d] = await Promise.all([p.waitForEvent('download'), p.click('[data-x=backup]')]); await p.click('[data-close]'); const env = JSON.parse(fs.readFileSync(await d.path(), 'utf8')); return (await open(await deriveVault(PW, env.salt, env.iter), env)).items; };
+const savedItems = async (p) => { await p.click('.gear'); const [d] = await Promise.all([p.waitForEvent('download'), p.click('[data-x=backup]')]); await shutAll(p); const env = JSON.parse(fs.readFileSync(await d.path(), 'utf8')); return (await open(await deriveVault(PW, env.salt, env.iter), env)).items; };
 const narrow = async (d, n) => { await shot(d, n); await d.setViewportSize({ width: 320, height: 700 }); assert.ok(await d.evaluate(() => { const b = document.querySelector('#sheet .body'); return b.scrollWidth <= b.clientWidth; }), `${n}@320`); await d.setViewportSize({ width: 390, height: 844 }); };
 const CASES = {
   'курс песо в настройках: источник виден сразу, ручной курс и другие правки целы': async () => {
@@ -144,7 +146,7 @@ const CASES = {
       // выбор сразу меняет поле, «Отмена» ничего не сохраняет
       await p.selectOption('#sheet [name=arsSource]', 'blue'); await says('source', 'Курс загружен'); assert.equal(await ars(), '1685');
       await p.locator('#sheet [name=arsSource]').scrollIntoViewIfNeeded(); await shot(p, `32-ars-source-${k}`);
-      await p.click('[data-close]'); await open(); assert.equal(await ars(), '1744'); assert.equal(await p.inputValue('#sheet [name=arsSource]'), 'cripto');
+      await shutAll(p); await open(); assert.equal(await ars(), '1744'); assert.equal(await p.inputValue('#sheet [name=arsSource]'), 'cripto');
       // источник не ответил: прежние выбор и курс, сообщение в форме
       await p.selectOption('#sheet [name=arsSource]', 'bolsa'); await says('source', 'MEP: источник не ответил'); assert.doesNotMatch(await p.locator('#sheet [data-from=source]').innerText(), /Курс загружен/); assert.equal(await p.inputValue('#sheet [name=arsSource]'), 'cripto'); assert.equal(await ars(), '1744');
       await shot(p, `33-ars-failed-${k}`);
@@ -156,10 +158,10 @@ const CASES = {
       // ручной курс при смене источника остаётся, очищенный снова автоматический
       await p.fill('#sheet [name=rate_ARS]', '1500'); await save(p); await open(); assert.equal(await hint('ARS'), 1);
       await p.selectOption('#sheet [name=arsSource]', 'cripto'); await says('source', 'не изменено: ARS'); assert.equal(await ars(), '1500');
-      await p.fill('#sheet [name=rate_ARS]', ''); await p.click('#sheet [data-x=rates]'); await says('button', 'Курс загружен'); assert.equal(await ars(), '1744'); await save(p); await open(); assert.equal(await ars(), '1744'); assert.equal(await hint('ARS'), 0); await p.click('[data-close]');
+      await p.fill('#sheet [name=rate_ARS]', ''); await p.click('#sheet [data-x=rates]'); await says('button', 'Курс загружен'); assert.equal(await ars(), '1744'); await save(p); await open(); assert.equal(await ars(), '1744'); assert.equal(await hint('ARS'), 0); await shutAll(p);
       // сохранили, не дождавшись ответа
       let go; const wait = new Promise((r) => { go = r; }); await p.route('https://dolarapi.com/**', async (r) => { await wait; await r.fallback(); });
-      await open(); await p.selectOption('#sheet [name=arsSource]', 'blue'); await save(p); go(); await p.waitForTimeout(500); await open(); assert.equal(await ars(), '1685'); await p.click('[data-close]');
+      await open(); await p.selectOption('#sheet [name=arsSource]', 'blue'); await save(p); go(); await p.waitForTimeout(500); await open(); assert.equal(await ars(), '1685'); await shutAll(p);
       await p.context().close();
     }
   },
@@ -167,7 +169,7 @@ const CASES = {
     const p = await fresh();
     await p.click('.gear'); await p.fill('#sheet [name=currencies]', 'USD\nреал'); await p.click('#sheet [type=submit]'); assert.match(await p.locator('#sheet .err').first().innerText(), /РЕАЛ/);
     await p.fill('#sheet [name=currencies]', 'USD\nbrl'); await p.fill('#sheet [name=routes]', 'Мой способ\nSWIFT'); await p.locator('#sheet [name=routes]').scrollIntoViewIfNeeded(); await shot(p, '26-lists'); await save(p);
-    await p.waitForTimeout(500); await p.click('.gear'); assert.equal(await p.inputValue('#sheet [name=rate_BRL]'), '5,4'); assert.equal(await p.locator('#sheet [name=arsSource]').count(), 0); await p.click('[data-close]');
+    await p.waitForTimeout(500); await p.click('.gear'); assert.equal(await p.inputValue('#sheet [name=rate_BRL]'), '5,4'); assert.equal(await p.locator('#sheet [name=arsSource]').count(), 0); await shutAll(p);
     // запись с полями, которых нет в форме: их внёс агент или новая версия
     const items = [{ id: 'a1', type: 'account', name: 'Реальный', currency: 'BRL', opening: 1000, serviceId: 's1' }, { id: 'a2', type: 'account', name: 'Песо', currency: 'ARS', opening: 0 },
       { id: 't1', type: 'tx', kind: 'transfer', date: '2026-12-20', accountId: 'a1', toAccountId: 'a2', amount: 100, toAmount: 30000, route: 'SWIFT', routeId: 'r1', loss: 1, fee: 2, feeCurrency: 'SOL', future: 'x' },
@@ -185,12 +187,16 @@ const CASES = {
     const list = async (x) => { await p.click('.gear'); await p.click(`#sheet [data-x=${x}]`); };
     const submit = async () => { await p.click('#sheet [type=submit]'); await p.locator('#sheet [data-new]').waitFor(); };
     await list('services'); await p.click('#sheet [data-new]'); await p.fill('#sheet [name=name]', 'Сервис <b>'); await p.click('#sheet [type=submit]'); assert.match(await p.locator('#sheet .err').innerText(), /Страна/);
-    await p.selectOption('#sheet [name=country]', 'BR'); await submit(); assert.match(await S(p).innerText(), /Сервис <b>[\s\S]*Бразилия[\s\S]*0 счетов/); await p.click('[data-close]');
+    await p.selectOption('#sheet [name=country]', 'BR'); await submit(); assert.match(await S(p).innerText(), /Сервис <b>[\s\S]*Бразилия[\s\S]*0 счетов/); await shutAll(p);
     await p.locator('main [data-act=account]', { hasText: 'Один' }).click(); await p.selectOption('#sheet [name=serviceId]', { label: 'Сервис <b>' }); await save(p);
-    // тариф: 1 % + 5 USD, источника нет
+    // лист, открытый из другого листа, возвращает в него: «Отмена» в тарифе ведёт к списку, в списке — к настройкам, и введённое там цело
+    await p.click('.gear'); await p.fill('#sheet [name=categories]', 'Еда\nСвоя'); await p.click('#sheet [data-x=tariffs]'); await p.click('#sheet [data-new]'); await p.fill('#sheet [name=name]', 'Черновик');
+    await p.click('#sheet [data-close]'); assert.equal(await p.locator('#sheet h2').innerText(), 'Тарифы переводов'); assert.equal(await p.locator('#sheet [data-id]').count(), 0);
+    await p.click('#sheet [data-close]'); assert.equal(await p.locator('#sheet h2').innerText(), 'Настройки'); assert.equal(await p.inputValue('#sheet [name=categories]'), 'Еда\nСвоя'); assert.equal(await p.locator('#sheet [data-x=services]').innerText(), 'Сервисы: 1');
+    await p.keyboard.press('Escape'); await S(p).waitFor({ state: 'hidden' });
     await list('tariffs'); await p.click('#sheet [data-new]'); await p.fill('#sheet [name=name]', 'SWIFT'); await p.selectOption('#sheet [name=toCurrency]', 'USD'); await p.selectOption('#sheet [name=fromServiceId]', { label: 'Сервис <b>' });
     await p.fill('#sheet [name=feePct]', 'x'); await p.click('#sheet [type=submit]'); assert.match(await p.locator('#sheet .err').innerText(), /Комиссия: введи число/);
-    await p.fill('#sheet [name=feePct]', '1'); await p.fill('#sheet [name=feeFixed]', '5'); await p.fill('#sheet [name=markupPct]', '0'); await submit(); assert.match(await S(p).innerText(), /не подтверждено/); await p.click('[data-close]');
+    await p.fill('#sheet [name=feePct]', '1'); await p.fill('#sheet [name=feeFixed]', '5'); await p.fill('#sheet [name=markupPct]', '0'); await submit(); assert.match(await S(p).innerText(), /не подтверждено/); await shutAll(p);
     // перевод с отдельной комиссией: списана со счёта отправки и вошла в потери
     await p.click('[data-act=add]'); await p.locator('#sheet .seg label', { hasText: 'Перевод' }).click(); await p.fill('#sheet [name=amount]', '100'); await pick(p, 'accountId', 'Один'); await pick(p, 'toAccountId', 'Два'); await pick(p, 'route', 'SWIFT');
     assert.match(await p.locator('#sheet [data-tariff]').innerText(), /По тарифу около 6%/);
@@ -199,17 +205,17 @@ const CASES = {
     await p.click('nav [data-go=home]'); assert.match(await p.locator('main [data-act=account]', { hasText: 'Один' }).innerText(), /875/);
     await p.click('nav [data-go=ops]'); await p.locator('[data-k=transfer]').click(); assert.match(await main(p), /комиссия 25 USD/);
     await p.click('[data-act=compare]'); assert.match(await p.locator('#sheet [data-offers]').innerText(), /6%[\s\S]*20%|20%[\s\S]*6%/);
-    await p.selectOption('#sheet [name=to]', { label: 'Один, USD' }); assert.match(await p.locator('#sheet [data-offers]').innerText(), /два разных/); await p.click('[data-close]');
+    await p.selectOption('#sheet [name=to]', { label: 'Один, USD' }); assert.match(await p.locator('#sheet [data-offers]').innerText(), /два разных/); await shutAll(p);
     // заблокированный счёт в сумме есть, в «доступно» нет
     await p.click('nav [data-go=home]'); await p.locator('main [data-act=account]', { hasText: 'Один' }).click(); await p.selectOption('#sheet [name=access]', 'blocked'); assert.ok(await p.locator('#sheet [data-blocked]').isVisible()); await save(p);
     assert.match(await main(p), /заблокирован/); assert.match(await p.locator('.now').innerText(), /1\s100/);
     // сервис удалён: тариф удалён с ним, счёт остался
-    await list('services'); await p.click('#sheet [data-id]'); await p.click('#sheet [data-del]'); await p.click('#sheet [data-del]'); assert.equal(await p.locator('#sheet [data-id]').count(), 0); await p.click('[data-close]');
-    await list('tariffs'); assert.equal(await p.locator('#sheet [data-id]').count(), 0); await p.click('[data-close]'); assert.equal(await p.locator('main [data-act=account]', { hasText: 'Один' }).count(), 1);
+    await list('services'); await p.click('#sheet [data-id]'); await p.click('#sheet [data-del]'); await p.click('#sheet [data-del]'); assert.equal(await p.locator('#sheet [data-id]').count(), 0); await shutAll(p);
+    await list('tariffs'); assert.equal(await p.locator('#sheet [data-id]').count(), 0); await shutAll(p); assert.equal(await p.locator('main [data-act=account]', { hasText: 'Один' }).count(), 1);
   },
   'банк с несколькими валютами': async () => {
     for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
-      const p = await fresh(o); const fits = async (n) => { await p.setViewportSize({ width: 320, height: 700 }); assert.ok(await p.evaluate(() => { const b = document.querySelector('#sheet .body'); return b.scrollWidth <= b.clientWidth && document.documentElement.scrollWidth <= innerWidth; }), n); await p.setViewportSize({ width: 390, height: 844 }); };
+      const p = await fresh(o); const fits = async (n) => { await p.setViewportSize({ width: 320, height: 700 }); assert.ok(await p.evaluate(() => { const b = document.querySelector('#sheet .body'); return (!b || b.scrollWidth <= b.clientWidth) && document.documentElement.scrollWidth <= innerWidth; }), n); await p.setViewportSize({ width: 390, height: 844 }); };
       const err = async (re) => { await p.click('#sheet [type=submit]'); await p.locator('#sheet .err:not([hidden])').waitFor(); assert.match(await p.locator('#sheet .err').innerText(), re); };
       const open = (t) => p.locator('main [data-act=account]', { hasText: t }).click();
       // одной формой: три валюты, одной из них ещё не было в списке
@@ -263,34 +269,34 @@ const CASES = {
     await p.click('.gear'); await p.click('#sheet [data-x=laws]'); await p.click('#sheet [data-new]'); await p.fill('#sheet [name=name]', 'Отчёт <b>'); await p.selectOption('#sheet [name=country]', 'BR');
     await p.click('#sheet [type=submit]'); assert.match(await p.locator('#sheet .err').innerText(), /срок подачи/);
     await p.fill('#sheet [name=date0]', '2027-01-15'); await p.click('#sheet [type=submit]'); await p.locator('#sheet [data-id]', { hasText: 'Отчёт <b>' }).waitFor();
-    await p.click('#sheet [data-id]'); assert.equal(await p.inputValue('#sheet [name=year1]'), '2027'); await p.click('[data-close]');
+    await p.click('#sheet [data-id]'); assert.equal(await p.inputValue('#sheet [name=year1]'), '2027'); await shutAll(p);
     assert.match(await p.locator('.alert.warn').innerText(), /Отчёт <b> за 2026 год: подать до 15 янв/);
     // доход с подтверждением и без
-    await p.click('[data-act=add]'); assert.ok(!(await p.locator('#sheet [data-i]').isVisible())); await p.click('[data-close]'); // происхождение есть только у дохода
+    await p.click('[data-act=add]'); assert.ok(!(await p.locator('#sheet [data-i]').isVisible())); await shutAll(p); // происхождение есть только у дохода
     await income('300'); await p.click('#sheet [data-i] summary'); await p.selectOption('#sheet [name=origin]', 'contract'); await p.fill('#sheet [name=proof]', 'Папка'); await p.locator('#sheet .check', { hasText: 'Отчёт <b>' }).click(); await save(p);
     await income('100'); await save(p);
     await p.click('nav [data-go=ops]'); await p.locator('[data-k=income]').click(); await p.click('main [data-act=incomes]');
     assert.match(await S(p).innerText(), /1 доход: 300 USD/); assert.equal(await p.locator('#sheet [data-tx]').count(), 1); assert.match(await p.locator('#sheet [data-tx]').innerText(), /происхождение, подтверждение, декларация/);
     // правка дохода ничего не теряет
-    await p.click('[data-close]'); await p.locator('main [data-act=tx]', { hasText: '300' }).click(); assert.equal(await p.inputValue('#sheet [name=proof]'), 'Папка'); await p.fill('#sheet [name=note]', 'Аванс'); await save(p);
+    await shutAll(p); await p.locator('main [data-act=tx]', { hasText: '300' }).click(); assert.equal(await p.inputValue('#sheet [name=proof]'), 'Папка'); await p.fill('#sheet [name=note]', 'Аванс'); await save(p);
     // отчёт за год — модуль: без курса доход не входит в итог, с курсом входит
     const report = async () => { await p.click('main [data-act=incomes]'); await p.click('#sheet [data-decl]'); await p.click('#sheet [data-report]'); await p.locator('#sheet [data-run]').first().waitFor(); };
-    await report(); assert.equal(await p.inputValue('#sheet [name=year]'), '2026'); assert.match(await S(p).innerText(), /не указана валюта/); await p.click('[data-close]');
-    await p.click('.gear'); await p.click('#sheet [data-x=laws]'); await p.click('#sheet [data-id]'); await p.selectOption('#sheet [name=currency]', 'EUR'); await p.click('#sheet [type=submit]'); await p.locator('#sheet [data-new]').waitFor(); await p.click('[data-close]');
-    await report(); assert.match(await S(p).innerText(), /не войдут в итог: .*Аванс/); await p.click('[data-close]');
+    await report(); assert.equal(await p.inputValue('#sheet [name=year]'), '2026'); assert.match(await S(p).innerText(), /не указана валюта/); await shutAll(p);
+    await p.click('.gear'); await p.click('#sheet [data-x=laws]'); await p.click('#sheet [data-id]'); await p.selectOption('#sheet [name=currency]', 'EUR'); await p.click('#sheet [type=submit]'); await p.locator('#sheet [data-new]').waitFor(); await shutAll(p);
+    await report(); assert.match(await S(p).innerText(), /не войдут в итог: .*Аванс/); await shutAll(p);
     await p.locator('main [data-act=tx]', { hasText: '300' }).click();
     assert.match(await p.locator('#sheet [data-fx=EUR]').innerText(), /сколько EUR за 1 USD/); await p.fill('#sheet [name=fx_EUR]', 'x'); await p.click('#sheet [type=submit]'); assert.match(await p.locator('#sheet .err').innerText(), /Курс EUR/);
     await p.fill('#sheet [name=fx_EUR]', '0,934'); await p.fill('#sheet [name=withheld]', '20'); await save(p);
     await report(); assert.match(await S(p).innerText(), /итого 298,88 EUR/); await p.selectOption('#sheet [name=lang]', 'en'); await p.fill('#sheet [name=person]', 'Ann'); await p.locator('#sheet [name=person]').blur();
     const [pdf] = await Promise.all([p.waitForEvent('download'), p.click('#sheet [data-run="0"]')]); assert.equal(pdf.suggestedFilename(), 'priliv-2026-en.pdf'); await pdf.saveAs(path.join(out, 'report.pdf')); assert.match(fs.readFileSync(path.join(out, 'report.pdf'), 'latin1'), /^%PDF-1\.7[\s\S]*%%EOF\n$/);
-    const [csv] = await Promise.all([p.waitForEvent('download'), p.click('#sheet [data-run="1"]')]); assert.equal(csv.suggestedFilename(), 'priliv-2026-en.csv'); assert.match(fs.readFileSync(await csv.path(), 'utf8'), /Аванс,Contract,Один,,USD,320,20,0\.934,298\.88,Папка/); await p.click('[data-close]');
+    const [csv] = await Promise.all([p.waitForEvent('download'), p.click('#sheet [data-run="1"]')]); assert.equal(csv.suggestedFilename(), 'priliv-2026-en.csv'); assert.match(fs.readFileSync(await csv.path(), 'utf8'), /Аванс,Contract,Один,,USD,320,20,0\.934,298\.88,Папка/); await shutAll(p);
     // подача
-    await p.click('main [data-act=incomes]'); await p.click('#sheet [data-decl]'); await p.click('#sheet [type=submit]'); await p.locator('#sheet [data-decl]', { hasText: 'подана 26 дек 2026' }).waitFor(); await p.click('[data-close]');
+    await p.click('main [data-act=incomes]'); await p.click('#sheet [data-decl]'); await p.click('#sheet [type=submit]'); await p.locator('#sheet [data-decl]', { hasText: 'подана 26 дек 2026' }).waitFor(); await shutAll(p);
     await p.click('nav [data-go=home]'); assert.equal(await p.locator('.alert.warn').count(), 0);
     // перевод 350: 100 и 300 пришли в один день, известно, сколько подтверждено
     await p.click('[data-act=add]'); await p.locator('#sheet .seg label', { hasText: 'Перевод' }).click(); await p.fill('#sheet [name=amount]', '400'); await pick(p, 'accountId', 'Один'); await pick(p, 'toAccountId', 'Два'); await save(p);
     await p.locator('main [data-act=account]', { hasText: 'Два' }).click(); await p.click('#sheet [data-money]'); assert.match(await S(p).innerText(), /Подтверждено 75%/); assert.equal(await p.locator('#sheet [data-from]').count(), 2);
-    await p.locator('#sheet [data-from]', { hasText: 'Аванс' }).click(); assert.equal(await p.inputValue('#sheet [name=proof]'), 'Папка'); await p.click('[data-close]');
+    await p.locator('#sheet [data-from]', { hasText: 'Аванс' }).click(); assert.equal(await p.inputValue('#sheet [name=proof]'), 'Папка'); await shutAll(p);
     // декларация удалена, доход остался
     await p.click('.gear'); await p.click('#sheet [data-x=laws]'); await p.click('#sheet [data-id]'); await p.click('#sheet [data-del]'); assert.match(await p.locator('#sheet [data-del]').innerText(), /у доходов: 1/); await p.click('#sheet [data-del]'); assert.equal(await p.locator('#sheet [data-id]').count(), 0);
   },
@@ -300,7 +306,7 @@ const CASES = {
     await bell(); assert.match(await main(p), /Сроков нет/); assert.ok(!(await p.locator('.bell b').isVisible()));
     // своё: разовое и повторяющееся
     const own = async (name, date, freq) => { await p.click('main .btn[data-act=remind]'); await p.fill('#sheet [name=name]', name); await p.fill('#sheet [name=start]', date); if (freq) await p.selectOption('#sheet [name=freq]', freq); await save(p); };
-    await p.click('main .btn[data-act=remind]'); await p.click('#sheet [type=submit]'); assert.match(await p.locator('#sheet .err').innerText(), /Название/); await p.click('[data-close]');
+    await p.click('main .btn[data-act=remind]'); await p.click('#sheet [type=submit]'); assert.match(await p.locator('#sheet .err').innerText(), /Название/); await shutAll(p);
     await own('Документ <b>', '2026-12-30'); await own('Анкета', '2026-11-20', 'month1'); assert.equal(await badge(), '2');
     assert.match(await main(p), /Просрочено[\s\S]*20 дек[\s\S]*Анкета[\s\S]*срок прошёл[\s\S]*Ближайшие 30 дней[\s\S]*Документ <b>/);
     await p.click('nav [data-go=home]'); assert.match(await p.locator('.alert.bad').innerText(), /Анкета: 20 дек/); await p.locator('.alert.warn', { hasText: 'Документ <b>' }).click(); await p.click('#sheet [data-mark]'); await S(p).waitFor({ state: 'hidden' }); assert.equal(await p.locator('.alert.warn').count(), 0);
@@ -312,7 +318,7 @@ const CASES = {
     await p.click('main [data-act=laws]'); await p.click('#sheet [data-new]'); await p.fill('#sheet [name=name]', 'Сбор'); await p.selectOption('#sheet [name=country]', 'BR'); await p.selectOption('#sheet [name=every]', 'month'); assert.ok(!(await p.locator('#sheet [name=date0]').isVisible()));
     await p.click('#sheet [type=submit]'); assert.match(await p.locator('#sheet .err').innerText(), /срок подачи/); await p.fill('#sheet [name=start]', '2026-12-28'); assert.match(await p.locator('#sheet [data-first]').innerText(), /за ноябрь 2026, подать до 28 дек/);
     await p.locator('#sheet .check', { hasText: 'нужно платить' }).click(); await p.fill('#sheet [name=payAfter]', '2'); await shot(p, '51-law-month'); await p.click('#sheet [type=submit]'); await p.locator('#sheet [data-id]', { hasText: 'каждый месяц' }).waitFor();
-    await p.click('#sheet [data-id]'); assert.equal(await p.inputValue('#sheet [name=start]'), '2026-12-28'); assert.equal(await p.inputValue('#sheet [name=payAfter]'), '2'); await p.click('[data-close]');
+    await p.click('#sheet [data-id]'); assert.equal(await p.inputValue('#sheet [name=start]'), '2026-12-28'); assert.equal(await p.inputValue('#sheet [name=payAfter]'), '2'); await shutAll(p);
     await p.locator('main [data-k=law]').click(); assert.equal(await p.locator('main .due').count(), 2); assert.match(await main(p), /подать за ноябрь 2026[\s\S]*30 дек[\s\S]*налог за ноябрь 2026, сумма не указана/);
     // подали, сумма известна: платёж уходит в план и прогноз
     await p.locator('main .due').first().locator('.row').click(); await p.fill('#sheet [name=taxAmount]', '120'); await shot(p, '52-filing-tax'); await p.click('#sheet [type=submit]'); await S(p).waitFor({ state: 'hidden' });
@@ -320,9 +326,9 @@ const CASES = {
     // «Оплачено» открывает готовый расход, остаток уменьшается
     await p.click('main .tick-btn'); await pick(p, 'accountId', 'Один'); await save(p); assert.match(await main(p), /Сроков нет/); await p.click('nav [data-go=home]'); assert.match(await p.locator('main [data-act=account]', { hasText: 'Один' }).innerText(), /880 USD/);
     await p.click('nav [data-go=ops]'); await p.locator('[data-k=income]').click(); await p.click('main [data-act=incomes]'); assert.match(await p.locator('#sheet [data-decl]', { hasText: 'ноябрь' }).innerText(), /подана 26 дек 2026[\s\S]*налог оплачен/);
-    await p.locator('#sheet [data-decl]', { hasText: 'ноябрь' }).click(); assert.match(await S(p).innerText(), /Оплачен 26 дек 2026: 120 USD/); await p.click('[data-close]');
+    await p.locator('#sheet [data-decl]', { hasText: 'ноябрь' }).click(); assert.match(await S(p).innerText(), /Оплачен 26 дек 2026: 120 USD/); await shutAll(p);
     // файл для календаря
-    await bell(); await p.locator('main [data-k=""]').click(); await p.click('main [data-act=calendar]'); const [f] = await Promise.all([p.waitForEvent('download'), p.click('#sheet [data-run]')]); assert.equal(f.suggestedFilename(), 'priliv-2026-12-26.ics'); assert.match(fs.readFileSync(await f.path(), 'utf8'), /BEGIN:VCALENDAR[\s\S]*Документ <b>[\s\S]*END:VCALENDAR/); await p.click('[data-close]');
+    await bell(); await p.locator('main [data-k=""]').click(); await p.click('main [data-act=calendar]'); const [f] = await Promise.all([p.waitForEvent('download'), p.click('#sheet [data-run]')]); assert.equal(f.suggestedFilename(), 'priliv-2026-12-26.ics'); assert.match(fs.readFileSync(await f.path(), 'utf8'), /BEGIN:VCALENDAR[\s\S]*Документ <b>[\s\S]*END:VCALENDAR/); await shutAll(p);
     await p.locator('main .due', { hasText: 'Анкета' }).locator('.row').click(); await p.click('#sheet [data-del]'); await p.click('#sheet [data-del]'); await S(p).waitFor({ state: 'hidden' }); assert.doesNotMatch(await main(p), /Анкета/);
   },
   'обмен данными, анкета сервиса, лимиты и риски': async () => {
@@ -330,23 +336,23 @@ const CASES = {
     const body = () => S(p).innerText(); const watch = async () => { await p.click('main [data-act=watch]'); }; const submit = () => p.click('#sheet [type=submit]');
     await watch(); assert.match(await body(), /Добавь налоговые резидентства/); assert.match(await body(), /Страна не указана, обмен неизвестен: Один, Два/);
     await p.click('#sheet [data-list=status]'); await p.click('#sheet [data-new]'); await p.selectOption('#sheet [name=country]', 'BR'); await submit(); assert.match(await p.locator('#sheet .err').innerText(), /Действует с/);
-    await p.fill('#sheet [name=from]', '2024-01-01'); await submit(); await p.locator('#sheet [data-id]', { hasText: 'Бразилия' }).waitFor(); await p.click('[data-close]');
+    await p.fill('#sheet [name=from]', '2024-01-01'); await submit(); await p.locator('#sheet [data-id]', { hasText: 'Бразилия' }).waitFor(); await shutAll(p);
     // сервис: резидентства в анкете ещё нет
-    await p.click('.gear'); await p.click('#sheet [data-x=services]'); await p.click('#sheet [data-new]'); await p.fill('#sheet [name=name]', 'Сервис <b>'); await p.selectOption('#sheet [name=country]', 'FR'); await p.fill('#sheet [name=docsUntil]', '2026-12-01'); await submit(); await p.locator('#sheet [data-id]').waitFor(); await p.click('[data-close]');
+    await p.click('.gear'); await p.click('#sheet [data-x=services]'); await p.click('#sheet [data-new]'); await p.fill('#sheet [name=name]', 'Сервис <b>'); await p.selectOption('#sheet [name=country]', 'FR'); await p.fill('#sheet [name=docsUntil]', '2026-12-01'); await submit(); await p.locator('#sheet [data-id]').waitFor(); await shutAll(p);
     await p.locator('main [data-act=account]', { hasText: 'Один' }).click(); await p.selectOption('#sheet [name=serviceId]', { label: 'Сервис <b>' }); await save(p);
     assert.match(await p.locator('.alert.warn').innerText(), /Сервис <b>: документы истекли/);
     await p.click('.alert.warn'); assert.match(await body(), /Неизвестно, правила нет/); assert.match(await body(), /анкета сервиса не внесена/); assert.match(await body(), /здесь 99% всех денег/);
     // правило прямо из строки: пара стран уже заполнена
     await p.click('#sheet [data-see]'); assert.equal(await p.inputValue('#sheet [name=country]'), 'FR'); assert.equal(await p.inputValue('#sheet [name=toCountry]'), 'BR'); await p.selectOption('#sheet [name=state]', 'active'); await submit();
-    await p.locator('#sheet [data-see]', { hasText: 'Передаётся' }).waitFor(); assert.match(await body(), /не подтверждено/); await p.click('[data-close]');
-    await p.click('.gear'); await p.click('#sheet [data-x=services]'); await p.click('#sheet [data-id]'); await p.locator('#sheet .check', { hasText: 'Бразилия' }).click(); await p.fill('#sheet [name=docsUntil]', '2029-01-01'); await submit(); await p.locator('#sheet [data-new]').waitFor(); await p.click('[data-close]');
+    await p.locator('#sheet [data-see]', { hasText: 'Передаётся' }).waitFor(); assert.match(await body(), /не подтверждено/); await shutAll(p);
+    await p.click('.gear'); await p.click('#sheet [data-x=services]'); await p.click('#sheet [data-id]'); await p.locator('#sheet .check', { hasText: 'Бразилия' }).click(); await p.fill('#sheet [name=docsUntil]', '2029-01-01'); await submit(); await p.locator('#sheet [data-new]').waitFor(); await shutAll(p);
     assert.equal(await p.locator('.alert.warn').count(), 0);
     // лимит на сервис превышен переводом
     await watch(); assert.doesNotMatch(await body(), /анкета сервиса/); await p.click('#sheet [data-list=limit]'); await p.click('#sheet [data-new]'); await p.fill('#sheet [name=name]', 'Месячный'); await p.fill('#sheet [name=amount]', '100'); await submit(); assert.match(await p.locator('#sheet .err').innerText(), /укажи сервис/);
-    await p.selectOption('#sheet [name=target]', { label: 'Сервис: Сервис <b>' }); await submit(); await p.locator('#sheet [data-id]', { hasText: '100 USD в месяц' }).waitFor(); await p.click('[data-close]');
+    await p.selectOption('#sheet [name=target]', { label: 'Сервис: Сервис <b>' }); await submit(); await p.locator('#sheet [data-id]', { hasText: '100 USD в месяц' }).waitFor(); await shutAll(p);
     await p.click('[data-act=add]'); await p.locator('#sheet .seg label', { hasText: 'Перевод' }).click(); await p.fill('#sheet [name=amount]', '150'); await pick(p, 'accountId', 'Один'); await pick(p, 'toAccountId', 'Два'); await save(p);
     assert.match(await p.locator('.alert.warn').innerText(), /Месячный: лимит превышен/);
-    await watch(); await p.click('#sheet [data-list=limit]'); await p.click('#sheet [data-id]'); await p.click('#sheet [data-del]'); await p.click('#sheet [data-del]'); assert.equal(await p.locator('#sheet [data-id]').count(), 0); await p.click('[data-close]'); assert.equal(await p.locator('.alert.warn').count(), 0);
+    await watch(); await p.click('#sheet [data-list=limit]'); await p.click('#sheet [data-id]'); await p.click('#sheet [data-del]'); await p.click('#sheet [data-del]'); assert.equal(await p.locator('#sheet [data-id]').count(), 0); await shutAll(p); assert.equal(await p.locator('.alert.warn').count(), 0);
   },
   'условия и документы счёта': async () => {
     const p = await fresh(); await acc(p, 'Один', '1000');
@@ -363,7 +369,7 @@ const CASES = {
     await row.click(); await p.fill('#sheet [name=to]', '2026-12-20'); await submit(); assert.match(await row.innerText(), /1,125%/); assert.match(await row.innerText(), /Действовало до 20 дек/);
     // документ удалён, условие осталось
     await p.click('#sheet [data-doc]'); await p.click('#sheet [data-del]'); assert.match(await p.locator('#sheet [data-del]').innerText(), /Условия из него останутся/); await p.click('#sheet [data-del]'); assert.equal(await p.locator('#sheet [data-doc]').count(), 0); assert.equal(await row.count(), 1);
-    await p.click('[data-close]'); await p.waitForTimeout(400); await p.reload(); await p.locator('.now').waitFor(); await papers(); assert.equal(await row.count(), 1); await p.click('[data-close]');
+    await shutAll(p); await p.waitForTimeout(400); await p.reload(); await p.locator('.now').waitFor(); await papers(); assert.equal(await row.count(), 1); await shutAll(p);
     assert.match(await delAcc(p, 'Один'), /Удалятся условия и документы: 1/);
   },
   'расход без счёта и оплата через обмен': async () => {
@@ -421,7 +427,7 @@ const CASES = {
       assert.match(await main(p), /4\s100/); assert.equal(await p.locator('.tick-btn').count(), 0);
       await p.click('nav [data-go=plan]'); assert.match(await main(p), /Аренда <b>/); await shot(p, `31-repeat-plan-${k}`, true);
       // записанную операцию повторить второй раз нельзя
-      await p.click('nav [data-go=ops]'); assert.equal(await p.locator('main [data-act=tx]').count(), 1); await p.click('main [data-act=tx]'); assert.equal(await p.locator('#sheet [name=repeat]').count(), 0); await p.click('[data-close]');
+      await p.click('nav [data-go=ops]'); assert.equal(await p.locator('main [data-act=tx]').count(), 1); await p.click('main [data-act=tx]'); assert.equal(await p.locator('#sheet [name=repeat]').count(), 0); await shutAll(p);
       // без повтора план не меняется
       await p.click('[data-act=add]'); await p.locator('#sheet .seg span', { hasText: 'Доход' }).click(); assert.equal(await p.locator('#sheet [name=repeat]').isVisible(), true); await p.fill('#sheet [name=amount]', '10'); await save(p);
       await p.click('nav [data-go=plan]'); assert.equal(await p.locator('main [data-act=rule][data-id]').count(), 1);
@@ -445,8 +451,8 @@ const CASES = {
       await subs.locator('[data-act=rule]').click(); assert.equal(await p.inputValue('#sheet [name=freq]'), 'custom'); assert.equal(await p.inputValue('#sheet [name=every]'), '4'); assert.equal(await p.inputValue('#sheet [name=note]'), 'Семейный <i>\nвторая строка');
       await p.fill('#sheet [name=every]', '1'); await p.selectOption('#sheet [name=unit]', 'year'); await save(p); assert.match(await subs.innerText(), /раз в год, 10 янв/);
       // у обычного расхода адреса нет, пока не выбрана категория «Подписки»
-      await p.click('[data-act=rule][data-kind=expense]'); assert.equal(await p.locator('#sheet [name=url]').isVisible(), false); await p.selectOption('#sheet [name=category]', 'Подписки'); assert.equal(await p.locator('#sheet [name=url]').isVisible(), true); await p.click('[data-close]');
-      await p.click('nav [data-go=home]'); await p.click('[data-act=due]'); assert.equal(await p.locator('#sheet a').getAttribute('href'), 'https://example.com/me'); await p.click('[data-close]');
+      await p.click('[data-act=rule][data-kind=expense]'); assert.equal(await p.locator('#sheet [name=url]').isVisible(), false); await p.selectOption('#sheet [name=category]', 'Подписки'); assert.equal(await p.locator('#sheet [name=url]').isVisible(), true); await shutAll(p);
+      await p.click('nav [data-go=home]'); await p.click('[data-act=due]'); assert.equal(await p.locator('#sheet a').getAttribute('href'), 'https://example.com/me'); await shutAll(p);
       await p.waitForTimeout(400); await p.reload(); await p.locator('.now').waitFor(); await p.click('nav [data-go=plan]'); assert.match(await subs.innerText(), /Облако <b>/);
       await p.setViewportSize({ width: 320, height: 700 }); assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'план@320'); await p.setViewportSize({ width: 390, height: 844 });
     }
@@ -457,7 +463,7 @@ const CASES = {
       await p.click('[data-act=add]'); await p.fill('#sheet [name=amount]', '4,50'); await p.fill('#sheet [name=date]', '2026-12-20'); await save(p);
       await p.click('nav [data-go=plan]'); await p.click('[data-act=rule][data-kind=income]'); await p.fill('#sheet [name=name]', 'Контракт'); await p.fill('#sheet [name=amount]', '500'); await p.fill('#sheet [name=start]', '2026-12-22'); await save(p);
       const upload = async (text) => { await p.click('nav [data-go=home]'); await p.locator('main [data-act=account]', { hasText: 'Один' }).click(); await p.click('#sheet [data-papers]'); await p.click('#sheet [data-new=csv]'); await p.setInputFiles('#sheet [name=file]', { name: 'x.csv', mimeType: 'text/csv', buffer: Buffer.from(text) }); await p.click('#sheet [type=submit]'); };
-      await upload('просто текст'); await p.locator('#sheet .err:not([hidden])').waitFor(); assert.match(await p.locator('#sheet .err').innerText(), /Не нашёл/); await p.click('[data-close]');
+      await upload('просто текст'); await p.locator('#sheet .err:not([hidden])').waitFor(); assert.match(await p.locator('#sheet .err').innerText(), /Не нашёл/); await shutAll(p);
       const csv = 'Fecha;Concepto;Importe;Saldo\n19/12/2026;Café;-4,50;995,50\n20/12/2026;<b>Tienda</b>;-1.200,00;0\n21/12/2026;Comisión;-3,25;0\n23/12/2026;Cliente;500,00;0\n';
       await upload(csv); const list = p.locator('#sheet [data-list] li'); await list.nth(3).waitFor();
       assert.match(await list.nth(0).innerText(), /уже внесено/); assert.match(await list.nth(1).innerText(), /<b>Tienda<\/b>[\s\S]*−1\s200 USD/); assert.match(await list.nth(3).innerText(), /По плану: Контракт/);
@@ -467,11 +473,11 @@ const CASES = {
       await shot(p, `28-import-${k}`); await p.click('#sheet summary'); await shot(p, `29-columns-${k}`);
       // другой столбец суммы пересчитывает строки
       await p.selectOption('#sheet [name=amount]', { label: 'Saldo' }); assert.match(await p.locator('[data-sum]').innerText(), /Не прочитаны 3 строки/); await p.selectOption('#sheet [name=amount]', { label: 'Importe' });
-      await p.click('#sheet [type=submit]'); await p.locator('#sheet [data-doc]').waitFor(); await p.click('[data-close]');
+      await p.click('#sheet [type=submit]'); await p.locator('#sheet [data-doc]').waitFor(); await shutAll(p);
       const bal = () => p.locator('main [data-act=account]', { hasText: 'Один' }).innerText(); assert.match(await bal(), /995,5/);
       assert.equal(await p.locator('.due em', { hasText: 'опаздывает' }).count(), 0); // доход из плана подтверждён выпиской
-      await upload(csv); await list.nth(3).waitFor(); assert.match(await S(p).innerText(), /уже загружали/); assert.match(await p.locator('[data-sum]').innerText(), /Отмечено 0 из 4/); await p.click('#sheet [type=submit]'); assert.match(await p.locator('#sheet .err').innerText(), /хотя бы одну/); await p.click('[data-close]');
-      await p.locator('main [data-act=account]', { hasText: 'Один' }).click(); await p.click('#sheet [data-papers]'); await p.click('#sheet [data-doc]'); await p.click('#sheet [data-del]'); assert.match(await p.locator('#sheet [data-del]').innerText(), /Удалятся и 3 операции/); await p.click('#sheet [data-del]'); await p.locator('#sheet [data-new=csv]').waitFor(); await p.click('[data-close]');
+      await upload(csv); await list.nth(3).waitFor(); assert.match(await S(p).innerText(), /уже загружали/); assert.match(await p.locator('[data-sum]').innerText(), /Отмечено 0 из 4/); await p.click('#sheet [type=submit]'); assert.match(await p.locator('#sheet .err').innerText(), /хотя бы одну/); await shutAll(p);
+      await p.locator('main [data-act=account]', { hasText: 'Один' }).click(); await p.click('#sheet [data-papers]'); await p.click('#sheet [data-doc]'); await p.click('#sheet [data-del]'); assert.match(await p.locator('#sheet [data-del]').innerText(), /Удалятся и 3 операции/); await p.click('#sheet [data-del]'); await p.locator('#sheet [data-new=csv]').waitFor(); await shutAll(p);
       assert.match(await bal(), /995,5/); await p.click('nav [data-go=ops]'); assert.doesNotMatch(await main(p), /Tienda/);
     }
   },
@@ -481,7 +487,7 @@ const CASES = {
       await p.click('[data-act=add]'); await p.fill('#sheet [name=amount]', '4,50'); await p.fill('#sheet [name=note]', 'Кофе'); await save(p);
       const openAgent = async () => { await p.click('[data-act=settings]'); await p.click('#sheet [data-x=agent]'); };
       const send = async (changes) => { await openAgent(); await p.fill('#sheet [name=text]', JSON.stringify({ format: 'priliv-changes', v: 1, title: 'Тарифы <b>', by: 'Агент', changes })); await p.click('#sheet [type=submit]'); };
-      await openAgent(); await p.fill('#sheet [name=text]', 'привет'); await p.click('#sheet [type=submit]'); await p.locator('#sheet .err:not([hidden])').waitFor(); assert.match(await p.locator('#sheet .err').innerText(), /не удалось прочитать/); await p.click('[data-close]');
+      await openAgent(); await p.fill('#sheet [name=text]', 'привет'); await p.click('#sheet [type=submit]'); await p.locator('#sheet .err:not([hidden])').waitFor(); assert.match(await p.locator('#sheet .err').innerText(), /не удалось прочитать/); await shutAll(p);
       const account = await p.locator('main [data-act=account]', { hasText: 'Один' }).getAttribute('data-id'); await p.click('nav [data-go=ops]'); const tx = await p.locator('main [data-act=tx]').getAttribute('data-id'); await p.click('nav [data-go=home]');
       const changes = [{ type: 'service', id: 'new-1', set: { name: 'Банк <i>', kind: 'bank', country: 'AR' } }, { id: account, set: { serviceId: 'new-1', access: 'limited' } }, { id: tx, set: { amount: 6.125 } }, { id: account, remove: true }, { id: tx, set: { summa: 1 } }];
       await send(changes); const rows = p.locator('#sheet .rows li'); await rows.nth(4).waitFor();
@@ -490,12 +496,12 @@ const CASES = {
       await p.setViewportSize({ width: 320, height: 700 }); assert.ok(await p.evaluate(() => { const b = document.querySelector('#sheet .body'); return b.scrollWidth <= b.clientWidth; }), 'правки@320'); await p.setViewportSize({ width: 390, height: 844 });
       // счёт ссылается на новый сервис: по отдельности принять нельзя, ничего не записано
       await rows.nth(0).locator('input').uncheck(); await p.click('#sheet [type=submit]'); await p.locator('#sheet .err:not([hidden])').waitFor(); assert.match(await p.locator('#sheet .err').innerText(), /Сервис: такой записи нет/); await rows.nth(0).locator('input').check();
-      await p.click('#sheet [type=submit]'); await p.locator('#sheet [data-log]').waitFor(); await p.click('[data-close]');
+      await p.click('#sheet [type=submit]'); await p.locator('#sheet [data-log]').waitFor(); await shutAll(p);
       const bal = () => p.locator('main [data-act=account]', { hasText: 'Один' }).innerText(); assert.match(await bal(), /993,8[78]/);
       await p.waitForTimeout(400); await p.reload(); await p.locator('.now').waitFor(); assert.match(await bal(), /993,8[78]/);
       await openAgent(); await shot(p, `31-log-${k}`);
       const [file] = await Promise.all([p.waitForEvent('download'), p.click('#sheet [data-give=file]')]); const given = JSON.parse(fs.readFileSync(await file.path(), 'utf8')); assert.equal(file.suggestedFilename(), 'priliv-agent-2026-12-26.json'); assert.equal(given.items.find((i) => i.id === tx).amount, 6.125); assert.ok(!given.items.some((i) => i.type === 'log')); await p.click('#sheet [data-log]'); assert.match(await p.locator('#sheet .rows').innerText(), /Изменено: Операция «Кофе»/); await shot(p, `32-undo-${k}`);
-      await p.click('#sheet [data-undo]'); await p.click('#sheet [data-undo]'); await p.locator('#sheet [data-log]').waitFor(); assert.match(await p.locator('#sheet [data-log]').innerText(), /отменено/); await p.click('#sheet [data-log]'); assert.equal(await p.locator('#sheet [data-undo]').count(), 0); await p.click('[data-close]');
+      await p.click('#sheet [data-undo]'); await p.click('#sheet [data-undo]'); await p.locator('#sheet [data-log]').waitFor(); assert.match(await p.locator('#sheet [data-log]').innerText(), /отменено/); await p.click('#sheet [data-log]'); assert.equal(await p.locator('#sheet [data-undo]').count(), 0); await shutAll(p);
       assert.match(await bal(), /995,5/);
     }
   },
@@ -533,9 +539,9 @@ const CASES = {
       assert.match(await p.locator('#sheet .talk').innerText(), /Сколько <u>денег<\/u>\?[\s\S]*<i>1234 USD<\/i>[\s\S]*Ушло в Google: Счета и остатки/); await p.click('#sheet .talk summary'); assert.match(await p.locator('#sheet .talk pre').innerText(), /Счёт <b>/); await narrow(p, `53-answer-${k}`);
       const [one, two] = gemini.asked; assert.ok(!JSON.stringify(one).includes('Счёт <b>')); assert.ok(!JSON.stringify(one).includes('1234')); assert.match(JSON.stringify(two.input.at(-1)), /1234/); assert.ok(!JSON.stringify(gemini.asked).includes('g-key'));
       await p.click('#sheet [type=submit]'); assert.match(await p.locator('#sheet .err').innerText(), /Напиши вопрос/);
-      await p.click('[data-close]'); await p.click('main [data-act=chat]'); assert.equal(await p.locator('#sheet .talk').count(), 0);
+      await shutAll(p); await p.click('main [data-act=chat]'); assert.equal(await p.locator('#sheet .talk').count(), 0);
       const before = gemini.asked.length; let go; gemini.wait = new Promise((r) => { go = r; }); gemini.steps = [[{ type: 'function_call', id: 'c', name: 'accounts', arguments: {} }]];
-      await p.fill('#sheet [name=question]', 'Сколько?'); await p.click('#sheet [type=submit]'); await p.locator('#sheet [data-wait]', { hasText: 'думает' }).waitFor(); await p.click('[data-close]'); go(); gemini.wait = null; // закрыли посреди ответа: остатки не уходят
+      await p.fill('#sheet [name=question]', 'Сколько?'); await p.click('#sheet [type=submit]'); await p.locator('#sheet [data-wait]', { hasText: 'думает' }).waitFor(); await shutAll(p); go(); gemini.wait = null; // закрыли посреди ответа: остатки не уходят
       await p.getByText('В Google уже ушло: вопрос').waitFor(); assert.equal(gemini.asked.length, before + 1);
     }
   },
@@ -549,21 +555,21 @@ const CASES = {
       const go = () => p.click('#sheet [type=submit]');
       // без ключа сначала просим ключ; неверный ключ виден сразу при чтении
       await papers(); await p.click('#sheet [data-new=read]'); await title('Gemini'); await shot(p, `33-gemini-${k}`); await p.fill('#sheet [name=key]', 'bad'); await go(); await title('PDF или фото');
-      await p.setInputFiles('#sheet [name=file]', { name: 'a.pdf', mimeType: 'application/pdf', buffer: Buffer.from('файл') }); await shot(p, `34-read-${k}`); await go(); await err(/не принял ключ/); await p.click('[data-close]');
-      await p.click('[data-act=settings]'); await p.click('#sheet [data-x=gemini]'); await p.fill('#sheet [name=key]', 'g-key'); await save(p); await p.reload(); await p.locator('.now').waitFor();
+      await p.setInputFiles('#sheet [name=file]', { name: 'a.pdf', mimeType: 'application/pdf', buffer: Buffer.from('файл') }); await shot(p, `34-read-${k}`); await go(); await err(/не принял ключ/); await shutAll(p);
+      await p.click('[data-act=settings]'); await p.click('#sheet [data-x=gemini]'); await p.fill('#sheet [name=key]', 'g-key'); await go(); await title('Настройки'); assert.equal(await p.locator('#sheet [data-x=gemini]').innerText(), 'Ключ Gemini'); await shutAll(p); await p.reload(); await p.locator('.now').waitFor();
       gemini.answer = { name: 'Тарифы <b>', date: '2026-11-01', terms: [{ kind: 'transfer', value: 1.125, unit: 'pct', min: 10, max: null, currency: 'USD', text: 'SWIFT', page: 3, quote: '1,125 %' }, { kind: 'upkeep', value: 5, unit: 'sum', min: null, max: null, currency: null, text: null, page: 1, quote: '5 в месяц' }] };
       await papers(); await read('a.pdf', 'application/pdf'); await go(); await title('Проверь правки'); assert.match(await p.locator('[data-sum]').innerText(), /Отмечено 2 из 3/); assert.match(await S(p).innerText(), /Валюта: не заполнено/); await shot(p, `35-terms-${k}`);
       await go(); await p.locator('#sheet [data-term]').waitFor(); assert.match(await p.locator('#sheet [data-term]').innerText(), /1,125%, не меньше 10 USD/); assert.match(await p.locator('#sheet [data-term]').innerText(), /не проверено/); assert.match(await p.locator('#sheet [data-doc]').innerText(), /Тарифы <b>/);
       gemini.answer = { opening: 1000, closing: 1100, rows: [{ date: '2026-12-10', text: 'Tienda', amount: -1500, currency: 'USD' }, { date: '2026-12-11', text: 'Cliente', amount: 1500.5, currency: 'USD' }] };
       await read('a.jpg', 'image/jpeg', 'Выписка'); await go(); await title('Проверь строки'); assert.match(await S(p).innerText(), /не сходятся с остатками выписки на 99,5/); assert.match(await p.locator('#sheet [data-list]').innerText(), /−1\s500 USD[\s\S]*\+1\s500,5 USD/); await shot(p, `36-photo-${k}`);
-      await go(); await p.locator('#sheet [data-doc]').nth(1).waitFor(); await p.click('[data-close]');
+      await go(); await p.locator('#sheet [data-doc]').nth(1).waitFor(); await shutAll(p);
       const [pdf, jpg] = gemini.asked; assert.equal(gemini.asked.length, 2); assert.equal(pdf.input[0].type, 'document'); assert.equal(jpg.input[0].type, 'image'); assert.ok(!JSON.stringify(gemini.asked).includes('Один')); // кроме файла ничего не уходит
       // тариф по ссылке: заполняет форму, сохраняет владелец
       await p.click('.gear'); await p.click('#sheet [data-x=tariffs]'); await p.click('#sheet [data-new]'); await p.fill('#sheet [name=name]', 'Обмен'); await p.fill('#sheet [name=source]', 'сайт банка'); await p.click('#sheet [data-fill]'); await err(/Вставь в «Источник» ссылку/);
       gemini.answer = { found: true, feePct: 0.125, feeFixed: 2, feeCurrency: 'USD', markupPct: null, min: 10, max: null, daysMin: null, daysMax: null, quote: 'Fee <i>0.125% + 2 USD</i>' };
       await p.fill('#sheet [name=source]', 'https://example.com/fees'); await p.click('#sheet [data-fill]'); await p.locator('#sheet [data-hint]', { hasText: 'Заполнено' }).waitFor(); assert.match(await p.locator('#sheet [data-hint]').innerText(), /<i>0\.125% \+ 2 USD<\/i>/);
       assert.deepEqual([await p.inputValue('#sheet [name=feePct]'), await p.inputValue('#sheet [name=feeFixed]'), await p.inputValue('#sheet [name=min]'), await p.inputValue('#sheet [name=markupPct]')], ['0,125', '2', '10', '']);
-      await p.locator('#sheet [data-hint]').scrollIntoViewIfNeeded(); await shot(p, `41-fill-${k}`); await p.click('#sheet [type=submit]'); assert.match(await p.locator('#sheet [data-id]').innerText(), /0,125% \+ 2 USD/); await p.click('[data-close]');
+      await p.locator('#sheet [data-hint]').scrollIntoViewIfNeeded(); await shot(p, `41-fill-${k}`); await p.click('#sheet [type=submit]'); assert.match(await p.locator('#sheet [data-id]').innerText(), /0,125% \+ 2 USD/); await shutAll(p);
       assert.deepEqual(gemini.asked.pop().tools, [{ type: 'url_context' }]);
       const leak = await p.evaluate(() => new Promise((ok) => { const r = indexedDB.open('priliv'); r.onsuccess = () => { const q = r.result.transaction('kv').objectStore('kv').get('ai'); q.onsuccess = () => { r.result.close(); ok(JSON.stringify(q.result)); }; }; })); assert.ok(leak && !leak.includes('g-key'));
     }
@@ -589,7 +595,7 @@ const CASES = {
     await two.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
     await two.waitForTimeout(4000); await two.locator('.sync.ok').waitFor();
     await one.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await one.waitForTimeout(1500);
-    for (const p of [one, two]) { await p.click('.gear'); assert.equal(await p.inputValue('#sheet [name=rate_ARS]'), '1500'); assert.match(await S(p).innerText(), /Задан вручную/); await p.click('[data-close]'); }
+    for (const p of [one, two]) { await p.click('.gear'); assert.equal(await p.inputValue('#sheet [name=rate_ARS]'), '1500'); assert.match(await S(p).innerText(), /Задан вручную/); await shutAll(p); }
   },
   'предложения внешнего агента: принять, отменить, отклонить': async () => {
     for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
@@ -605,12 +611,12 @@ const CASES = {
       const add = (title) => ({ format: 'priliv-changes', v: 1, title, changes: [{ type: 'service', id: 'n', set: { name: 'Кошелёк', kind: 'wallet' } }] });
       await send({ id: 'o1', file: add('Новый сервис') }); assert.match(await p.locator('[data-act=offers]').innerText(), /предлагает правки: 1/); await shot(p, `37-offer-${k}`);
       await p.click('[data-act=offers]'); await shot(p, `38-offers-${k}`); await p.click('#sheet [data-offer]'); await p.locator('#sheet [data-decline]').waitFor(); await shot(p, `39-offer-review-${k}`);
-      await p.click('#sheet [type=submit]'); await p.locator('#sheet [data-log]').waitFor(); assert.equal(await p.locator('#sheet [data-offer]').count(), 0); await p.click('[data-close]'); assert.equal(await p.locator('[data-act=offers]').count(), 0);
+      await p.click('#sheet [type=submit]'); await p.locator('#sheet [data-log]').waitFor(); assert.equal(await p.locator('#sheet [data-offer]').count(), 0); await shutAll(p); assert.equal(await p.locator('[data-act=offers]').count(), 0);
       assert.deepEqual([(await settled('o1')).result, (await settled('o1')).file], ['accepted', undefined]);
       const saved = Object.values((await open(vault, env())).items); const log = saved.find((i) => i.type === 'log'); assert.equal(log.from, 'o1'); assert.ok(saved.some((i) => i.type === 'service'));
       await send({ id: 'o2', undo: log.id }); await p.click('[data-act=offers]'); await p.click('#sheet [data-offer]'); assert.match(await S(p).innerText(), /предлагает отменить/); await shot(p, `40-offer-undo-${k}`);
-      await p.click('#sheet [data-undo]'); await p.click('#sheet [data-undo]'); assert.match(await p.locator('#sheet [data-log]').innerText(), /отменено/); await p.click('[data-close]'); assert.equal((await settled('o2')).result, 'accepted');
-      await send({ id: 'o3', file: add('Ещё сервис') }); await p.click('[data-act=offers]'); await p.click('#sheet [data-offer]'); await p.click('#sheet [data-decline]'); await p.click('[data-close]'); assert.equal((await settled('o3')).result, 'declined'); assert.equal(await p.locator('[data-act=offers]').count(), 0);
+      await p.click('#sheet [data-undo]'); await p.click('#sheet [data-undo]'); assert.match(await p.locator('#sheet [data-log]').innerText(), /отменено/); await shutAll(p); assert.equal((await settled('o2')).result, 'accepted');
+      await send({ id: 'o3', file: add('Ещё сервис') }); await p.click('[data-act=offers]'); await p.click('#sheet [data-offer]'); await p.click('#sheet [data-decline]'); await shutAll(p); assert.equal((await settled('o3')).result, 'declined'); assert.equal(await p.locator('[data-act=offers]').count(), 0);
     }
     gh.file = null; gh.inbox = null;
   },
@@ -643,7 +649,7 @@ const CASES = {
     // база не отвечает совсем: отметка остаётся, пока запись не пройдёт
     await p.evaluate(() => { window.idb.broken = true; }); await acc(p, 'Без базы', '20');
     await p.locator('.sync.error', { hasText: 'Не сохранено на устройстве' }).waitFor(); await p.waitForTimeout(3000); assert.equal(await p.locator('.sync.error').count(), 1); await shot(p, '21-unsaved');
-    await p.click('.gear'); assert.match(await S(p).locator('section .err').innerText(), /Не удалось сохранить/); await p.locator('#sheet section .err').scrollIntoViewIfNeeded(); await shot(p, '22-unsaved-settings'); await p.click('[data-close]');
+    await p.click('.gear'); assert.match(await S(p).locator('section .err').innerText(), /Не удалось сохранить/); await p.locator('#sheet section .err').scrollIntoViewIfNeeded(); await shot(p, '22-unsaved-settings'); await shutAll(p);
     await p.evaluate(() => { window.idb.broken = false; }); await p.locator('.sync.off').waitFor({ timeout: 12000 });
     await p.reload(); await p.locator('.now').waitFor(); assert.match(await main(p), /Без базы/);
   },
@@ -652,7 +658,7 @@ const CASES = {
       const p = await fresh(o); await acc(p, 'Один', '5000'); await acc(p, 'Два', '3000');
       const pay = async (n) => { await p.click('nav [data-go=plan]'); await p.click('[data-act=rule][data-kind=expense]'); await p.fill('#sheet [name=name]', n); await p.fill('#sheet [name=amount]', '900'); await pick(p, 'accountId', 'Один'); await p.fill('#sheet [name=start]', '2027-01-10'); await save(p); };
       await pay('Аренда'); await pay('Школа'); await p.click('nav [data-go=home]');
-      await p.locator('main [data-act=account]', { hasText: 'Один' }).click(); await p.click('#sheet [data-del]'); await p.locator('#sheet [data-del]').scrollIntoViewIfNeeded(); await shot(p, `23-delete-${k}`); await p.click('[data-close]');
+      await p.locator('main [data-act=account]', { hasText: 'Один' }).click(); await p.click('#sheet [data-del]'); await p.locator('#sheet [data-del]').scrollIntoViewIfNeeded(); await shot(p, `23-delete-${k}`); await shutAll(p);
       assert.match(await delAcc(p, 'Один'), /выпадут 2 записи плана/);
       assert.match(await p.locator('.alert.warn').innerText(), /2 записи плана без счёта/); await shot(p, `24-orphans-${k}`, true);
       await p.click('nav [data-go=forecast]'); assert.match(await p.locator('.alert.warn').innerText(), /не вошли в прогноз/);
@@ -673,23 +679,23 @@ for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
   const d = await mk(o); await d.goto(U); await d.click('[data-g=demo]'); await d.locator('.now').waitFor(); await shot(d, `10-home-${k}`, true);
   await d.click('nav [data-go=forecast]'); await shot(d, `11-forecast-${k}`, true);
   if (k === 'light') { await d.locator('.table details').nth(1).click(); await d.locator('.chips.scroll button', { hasText: 'Аргентине' }).click(); await d.locator('#chart svg').hover({ position: { x: 200, y: 80 } }); await shot(d, '12-forecast-acc', true); }
-  await d.click('nav [data-go=home]'); await d.locator('main [data-act=account]', { hasText: 'Аргентине' }).click(); await shot(d, `18-account-${k}`); await d.click('#sheet [data-papers]'); await shot(d, `19-papers-${k}`); await d.setViewportSize({ width: 320, height: 700 }); assert.ok(await d.evaluate(() => { const b = document.querySelector('#sheet .body'); return b.scrollWidth <= b.clientWidth; }), 'условия@320'); await d.setViewportSize({ width: 390, height: 844 }); await d.click('[data-close]');
-  await d.click('main [data-act=watch]'); await narrow(d, `45-watch-${k}`); await d.locator('#sheet [data-list=status]').scrollIntoViewIfNeeded(); await narrow(d, `46-watch-end-${k}`); await d.click('#sheet [data-see]'); await narrow(d, `47-exchange-${k}`); await d.click('[data-close]');
-  await d.click('main [data-act=watch]'); await d.click('#sheet [data-list=limit]'); await narrow(d, `48-limits-${k}`); await d.click('#sheet [data-id]'); await narrow(d, `49-limit-${k}`); await d.click('[data-close]');
-  await d.click('.bell'); await shot(d, `53-reminders-${k}`, true); await d.click('main .btn[data-act=remind]'); await narrow(d, `54-reminder-${k}`); await d.click('[data-close]');
-  await d.click('main [data-act=filing]'); await narrow(d, `55-tax-${k}`); await d.click('[data-close]'); await d.click('main [data-act=calendar]'); await d.locator('#sheet [data-run]').waitFor(); await narrow(d, `56-calendar-${k}`); await d.click('[data-close]');
+  await d.click('nav [data-go=home]'); await d.locator('main [data-act=account]', { hasText: 'Аргентине' }).click(); await shot(d, `18-account-${k}`); await d.click('#sheet [data-papers]'); await shot(d, `19-papers-${k}`); await d.setViewportSize({ width: 320, height: 700 }); assert.ok(await d.evaluate(() => { const b = document.querySelector('#sheet .body'); return b.scrollWidth <= b.clientWidth; }), 'условия@320'); await d.setViewportSize({ width: 390, height: 844 }); await shutAll(d);
+  await d.click('main [data-act=watch]'); await narrow(d, `45-watch-${k}`); await d.locator('#sheet [data-list=status]').scrollIntoViewIfNeeded(); await narrow(d, `46-watch-end-${k}`); await d.click('#sheet [data-see]'); await narrow(d, `47-exchange-${k}`); await shutAll(d);
+  await d.click('main [data-act=watch]'); await d.click('#sheet [data-list=limit]'); await narrow(d, `48-limits-${k}`); await d.click('#sheet [data-id]'); await narrow(d, `49-limit-${k}`); await shutAll(d);
+  await d.click('.bell'); await shot(d, `53-reminders-${k}`, true); await d.click('main .btn[data-act=remind]'); await narrow(d, `54-reminder-${k}`); await shutAll(d);
+  await d.click('main [data-act=filing]'); await narrow(d, `55-tax-${k}`); await shutAll(d); await d.click('main [data-act=calendar]'); await d.locator('#sheet [data-run]').waitFor(); await narrow(d, `56-calendar-${k}`); await shutAll(d);
   await d.click('nav [data-go=plan]'); await shot(d, `13-plan-${k}`, true);
   await d.click('nav [data-go=ops]'); await d.locator('[data-k=transfer]').click(); await shot(d, `14-ops-${k}`);
-  await d.click('[data-act=compare]'); await d.selectOption('#sheet [name=from]', { label: 'Счёт в США, USD' }); await d.selectOption('#sheet [name=to]', { label: 'Банк в Аргентине, ARS' }); await d.fill('#sheet [name=amount]', '1000'); await narrow(d, `32-compare-${k}`); await d.click('[data-close]');
-  await d.click('main [data-act=tx]'); await d.click('#sheet summary'); await narrow(d, `33-transfer-${k}`); await d.click('[data-close]');
-  await d.click('[data-act=add]'); await shot(d, `15-add-${k}`); await d.click('[data-close]');
-  await d.locator('[data-k=income]').click(); await d.click('[data-act=incomes]'); await narrow(d, `40-incomes-${k}`); await d.click('#sheet [data-decl]'); await narrow(d, `41-filing-${k}`); await d.click('#sheet [data-report]'); await d.locator('#sheet [data-run]').first().waitFor(); await narrow(d, `50-report-${k}`); await d.click('[data-close]');
-  await d.locator('main [data-act=tx]').last().click(); await d.locator('#sheet [name=note]').scrollIntoViewIfNeeded(); await narrow(d, `42-income-${k}`); await d.click('[data-close]');
-  await d.locator('[data-k=transfer]').click(); await d.locator('main [data-act=tx]').last().click(); await d.click('#sheet [data-money]'); await narrow(d, `43-money-${k}`); await d.click('[data-close]');
-  await d.click('.gear'); await d.click('#sheet [data-x=modules]'); await narrow(d, `51-modules-${k}`); await d.click('#sheet [data-module=analysis]'); await d.locator('#sheet [data-run]').waitFor(); await narrow(d, `52-analysis-${k}`); await d.click('[data-close]');
-  await d.click('.gear'); await d.click('#sheet [data-x=laws]'); await d.click('#sheet [data-id]'); await narrow(d, `44-law-${k}`); await d.click('[data-close]');
-  for (const [i, x, row] of [[34, 'services', 's1'], [36, 'tariffs', 'r1']]) { await d.click('.gear'); await d.click(`#sheet [data-x=${x}]`); await narrow(d, `${i}-${x}-${k}`); await d.click(`#sheet [data-id=${row}]`); await narrow(d, `${i + 1}-${x}-form-${k}`); await d.click('[data-close]'); }
-  await d.click('.gear'); await shot(d, `16-settings-${k}`); await d.locator('#sheet [name=routes]').scrollIntoViewIfNeeded(); await shot(d, `17-lists-${k}`); await d.click('[data-close]');
+  await d.click('[data-act=compare]'); await d.selectOption('#sheet [name=from]', { label: 'Счёт в США, USD' }); await d.selectOption('#sheet [name=to]', { label: 'Банк в Аргентине, ARS' }); await d.fill('#sheet [name=amount]', '1000'); await narrow(d, `32-compare-${k}`); await shutAll(d);
+  await d.click('main [data-act=tx]'); await d.click('#sheet summary'); await narrow(d, `33-transfer-${k}`); await shutAll(d);
+  await d.click('[data-act=add]'); await shot(d, `15-add-${k}`); await shutAll(d);
+  await d.locator('[data-k=income]').click(); await d.click('[data-act=incomes]'); await narrow(d, `40-incomes-${k}`); await d.click('#sheet [data-decl]'); await narrow(d, `41-filing-${k}`); await d.click('#sheet [data-report]'); await d.locator('#sheet [data-run]').first().waitFor(); await narrow(d, `50-report-${k}`); await shutAll(d);
+  await d.locator('main [data-act=tx]').last().click(); await d.locator('#sheet [name=note]').scrollIntoViewIfNeeded(); await narrow(d, `42-income-${k}`); await shutAll(d);
+  await d.locator('[data-k=transfer]').click(); await d.locator('main [data-act=tx]').last().click(); await d.click('#sheet [data-money]'); await narrow(d, `43-money-${k}`); await shutAll(d);
+  await d.click('.gear'); await d.click('#sheet [data-x=modules]'); await narrow(d, `51-modules-${k}`); await d.click('#sheet [data-module=analysis]'); await d.locator('#sheet [data-run]').waitFor(); await narrow(d, `52-analysis-${k}`); await shutAll(d);
+  await d.click('.gear'); await d.click('#sheet [data-x=laws]'); await d.click('#sheet [data-id]'); await narrow(d, `44-law-${k}`); await shutAll(d);
+  for (const [i, x, row] of [[34, 'services', 's1'], [36, 'tariffs', 'r1']]) { await d.click('.gear'); await d.click(`#sheet [data-x=${x}]`); await narrow(d, `${i}-${x}-${k}`); await d.click(`#sheet [data-id=${row}]`); await narrow(d, `${i + 1}-${x}-form-${k}`); await shutAll(d); }
+  await d.click('.gear'); await shot(d, `16-settings-${k}`); await d.locator('#sheet [name=routes]').scrollIntoViewIfNeeded(); await shot(d, `17-lists-${k}`); await shutAll(d);
   for (const w of [320, 390]) { await d.setViewportSize({ width: w, height: 700 }); for (const t of ['home', 'forecast', 'plan', 'ops', 'reminders']) { await d.click(`:is(nav, .top) [data-go=${t}]`); const over = await d.evaluate(() => document.documentElement.scrollWidth - innerWidth); assert.ok(over <= 0, `${t}@${w}: ${over}`); } }
 }
 console.log('errors:', errors); console.log('E2E OK'); await browser.close(); srv.close(); process.exit(errors.length ? 1 : 0);
