@@ -117,6 +117,7 @@ export const askGemini = async (ai, { prompt, schema }, { bytes, mime, url, text
 };
 
 const ROUNDS = 6; // запросов к приложению подряд на один вопрос
+const ENOUGH = { error: 'Запросов на этот вопрос больше нет. Ответь по тому, что уже получено, и скажи, чего не нашлось' };
 export const TURNS = 5; // вопросов в памяти чата: вместе с ними заново уходят и прежние ответы приложения
 /** Последние вопросы целиком: запрос агента нельзя оторвать от ответа на него. */
 const recent = (steps) => { const from = steps.flatMap((s, i) => (s.type === 'user_input' ? [i] : [])).slice(-TURNS)[0] ?? 0; return steps.slice(from); };
@@ -126,7 +127,7 @@ const recent = (steps) => { const from = steps.flatMap((s, i) => (s.type === 'us
  */
 export const chatGemini = async (ai, { rules, tools, run, alive = () => true }, history, question) => {
   const steps = recent([...history, { type: 'user_input', content: [{ type: 'text', text: question }] }]);
-  for (let i = 0; i < ROUNDS; i++) {
+  for (let i = 0; i < ROUNDS + 2; i++) { // сверх запросов: отказ в лишнем и ответ после него
     const body = await send(ai, { system_instruction: rules, tools, input: steps }, 'Попробуй позже');
     if (!alive()) return null;
     if (body?.status === 'incomplete') throw fail('Ответ оборвался. Спроси короче');
@@ -138,7 +139,7 @@ export const chatGemini = async (ai, { rules, tools, run, alive = () => true }, 
       if (!text) throw fail('Gemini ничего не ответил. Попробуй спросить иначе');
       return { text, history: steps };
     }
-    for (const c of calls) steps.push({ type: 'function_result', call_id: c.id, name: c.name, result: [{ type: 'text', text: JSON.stringify(run(c.name, c.arguments)) }] });
+    for (const c of calls) steps.push({ type: 'function_result', call_id: c.id, name: c.name, result: [{ type: 'text', text: JSON.stringify(i < ROUNDS ? run(c.name, c.arguments) : ENOUGH) }] });
   }
   throw fail('Вопрос оказался слишком сложным. Раздели его на части');
 };

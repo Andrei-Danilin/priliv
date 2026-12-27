@@ -103,6 +103,7 @@ const knowledge = (state, { query, topic }, today) => {
   if (topic && !known.some((t) => low(t) === low(topic))) throw new Error(`Темы «${topic}» нет. Есть: ${known.join(', ')}`);
   const found = search(all, { q: query, topic, any: true });
   const dates = D.declarations(state, today);
+  if (!found.length) return { total: 0, hint: 'Ничего не нашлось. Попробуй ещё раз одним другим словом, а потом ответь, что такой записи нет или она закрыта' };
   return { total: found.length, records: found.slice(0, NOTES).map(({ item: i, title, topic: t, value, small }) => {
     const due = i.kind === 'declaration' ? dates.filter((d) => d.law.id === i.id).slice(-PERIODS).map((d) => filled({ year: d.year, month: d.month, until: d.date, filedOn: d.filing?.date })) : null;
     return filled({ title, topic: t, value, about: small.join(', '), text: i.text, deadlines: due, source: i.source, page: i.page, quote: i.quote, checkedOn: i.checkedOn, from: i.from, to: i.to,
