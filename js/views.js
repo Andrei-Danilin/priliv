@@ -54,7 +54,7 @@ const dueAlerts = (state, today) => {
     const [act, title, todo] = {
       filing: () => [lawData(source), `${esc(name)} за ${periodName(source)}: подать до ${day(date)}`, 'Отметить подачу'],
       tax: () => [lawData(source), `${esc(name)} за ${periodName(source)}: налог до ${day(date)}`, 'Указать сумму или отметить оплату'],
-      own: () => [`data-act="remind" data-id="${esc(source.id)}"`, `${esc(name)}: ${day(date)}`, 'Отметить или изменить'],
+      own: () => [`data-act="remind" data-id="${esc(source.id)}"`, `${esc(name)}: ${source.approx ? 'около ' : ''}${day(date)}`, 'Отметить или изменить'],
     }[kind]();
     return `<button class="alert ${late ? 'bad' : 'warn'}" ${act}><b>${title}</b><span>${late}${todo}</span></button>`;
   };
@@ -189,7 +189,7 @@ const dueRow = (state, x, today) => {
   if (x.kind === 'rule') return row(state, x.source, today);
   const r = x.source;
   const own = x.kind === 'own';
-  const about = own ? [r.freq === 'once' ? '' : freqText(r), r.note].filter(Boolean).join(', ') : `${x.kind === 'filing' ? 'подать' : 'налог'} за ${periodName(r)}${x.kind !== 'tax' ? '' : r.tax.state === 'paused' ? ', платёж на паузе' : ', сумма не указана'}`;
+  const about = own ? [r.approx && 'дата примерная', r.freq === 'once' ? '' : freqText(r), r.note].filter(Boolean).join(', ') : `${x.kind === 'filing' ? 'подать' : 'налог'} за ${periodName(r)}${x.kind !== 'tax' ? '' : r.tax.state === 'paused' ? ', платёж на паузе' : ', сумма не указана'}`;
   const far = x.date > D.addMonths(today, 11) ? `<small>${x.date.slice(0, 4)}</small>` : '';
   return `<li class="due"><button class="row" ${own ? `data-act="remind" data-id="${esc(r.id)}"` : lawData(r)}>
       <time datetime="${x.date}">${day(x.date)}${far}</time><span class="main">${esc(x.name)}</span>

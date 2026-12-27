@@ -100,3 +100,7 @@ test('агент не заводит второй бюджет на ту же к
   const two = D.put(one, budget({ id: 'b2', name: 'Рынок' }), 1);
   assert.deepEqual(errors(two, { id: 'b2', set: { end: '2026-12-31' } }), [[]]);
 });
+test('напоминание не мешает агенту удалить запись, к которой оно относится', () => {
+  const st = [{ id: 't', type: 'tx', kind: 'expense', date: '2026-12-20', accountId: 'a', amount: 1, category: 'Дом' }, { id: 'n', type: 'reminder', name: 'Проверить', start: '2027-01-02', freq: 'once', txId: 't' }].reduce((s, i) => D.put(s, i, 1), D.emptyState());
+  assert.deepEqual(C.prepare(st, { changes: [{ id: 't', remove: true }] })[0].errors, []);
+});

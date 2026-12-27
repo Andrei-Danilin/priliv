@@ -71,3 +71,19 @@ export const transferHints = (state, { accountId, toAccountId, route, amount, da
     ? [{ fee: paid.fee, currency: paid.feeCurrency ?? D.get(state, paid.feeAccountId)?.currency ?? a.currency, ...(paid.feeAccountId && { accountId: paid.feeAccountId }) }] : [];
   return { tariff, got, fees: [...before, ...terms].slice(0, 3) };
 };
+
+const REMIND = {
+  subscription: ['Проверить дату списания', 'Пополнить счёт к списанию', 'Проверить цену и условия'],
+  expense: ['Проверить, что списалось', 'Пополнить счёт заранее', 'Проверить сумму'],
+  income: ['Проверить, что деньги пришли', 'Проверить сумму'],
+  transfer: ['Проверить, что деньги пришли', 'Пополнить другим способом'],
+};
+/** О чём обычно напоминают у такой записи. */
+export const remindTexts = (item) => REMIND[D.isSubscription(item) ? 'subscription' : item.kind] ?? [];
+/** На какой день предложить напоминание: ближайшая дата расписания. next — сегодняшняя уже прошла, нужен следующий раз. */
+export const remindDate = (rule, today, next = false) => {
+  if (!rule.start) return today;
+  const from = next ? D.addDays(today, 1) : today;
+  if (rule.start >= from || rule.freq === 'once' || rule.freq === 'budget') return rule.start > from ? rule.start : from;
+  return D.occurrences(rule, from, D.addMonths(from, (rule.interval || 1) + 1))[0] ?? from;
+};
