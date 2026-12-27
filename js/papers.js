@@ -1,0 +1,125 @@
+// Документы счёта и условия из них: комиссии, лимиты, сроки. Сам файл в приложении не хранится.
+import * as D from './domain.js';
+import { TYPES, carry, fresh, filled } from './schema.js';
+import { esc, dayYear, plural, raw, termValue } from './format.js';
+import { importSheet } from './import.js';
+import { readerSheet } from './reader.js';
+import { sheet, over, shut, input, select, seg, showIf, uid } from './forms.js';
+
+const opts = (type, field) => Object.entries(TYPES[type].fields[field].options);
+const label = (type, field, v) => TYPES[type].fields[field].options[v] ?? '';
+const TERM_FORM = 'kind value unit min max currency text from to docId page quote confirmed'.split(' ');
+const DOC_FORM = 'kind name date from to original'.split(' ');
+
+
+/** Записи счёта и его сервиса. */
+const papersOf = (state, type, acc) => D.list(state, type).filter((i) => i.accountId === acc.id || (acc.serviceId && i.serviceId === acc.serviceId));
+const docsOf = (state, acc) => papersOf(state, 'doc', acc).sort((a, b) => ((a.date ?? a.to) < (b.date ?? b.to) ? 1 : -1));
+
+/** Всё, что известно об условиях счёта: его собственные записи и записи его сервиса. */
+export const papersSheet = (app, accountId) => {
+  const { state, today } = app;
+  const acc = D.get(state, accountId);
+  const mine = (type) => papersOf(state, type, acc);
+  const old = (t) => !!t.to && t.to < today;
+  const terms = mine('term').sort((a, b) => old(a) - old(b) || label('term', 'kind', a.kind).localeCompare(label('term', 'kind', b.kind)));
+  const docs = docsOf(state, acc);
+  const termRow = (t) => {
+    const doc = D.get(state, t.docId);
+    const small = [t.text, doc && `${doc.name}${t.page ? `, с. ${t.page}` : ''}`, old(t) ? `Действовало до ${dayYear(t.to)}` : t.from > today && `Начнёт действовать ${dayYear(t.from)}`].filter(Boolean);
+    return `<li><button type="button" class="row ${old(t) ? 'off' : ''}" data-term="${esc(t.id)}"><span class="main">${esc(label('term', 'kind', t.kind))}${small.map((x) => `<small>${esc(x)}</small>`).join('')}${t.confirmed ? '' : '<em>не проверено</em>'}</span><span class="amt">${esc(termValue(t))}</span></button></li>`;
+  };
+  const docRow = (d) => `<li><button type="button" class="row" data-doc="${esc(d.id)}"><span class="main">${esc(d.name)}<small>${esc(label('doc', 'kind', d.kind))}, ${d.kind === 'statement' ? `${dayYear(d.from)} – ${dayYear(d.to)}` : dayYear(d.date)}</small></span></button></li>`;
+  const s = sheet({
+    title: acc.name, back: () => papersSheet(app, accountId),
+    body: `<section><h3>Условия</h3>${terms.length ? `<ul class="rows">${terms.map(termRow).join('')}</ul>` : '<p class="note">Внеси комиссии, лимиты и ограничения из тарифов счёта.</p>'}
+        <button type="button" class="btn ghost" data-new="term">Добавить условие</button></section>
+      <section><h3>Документы</h3>${docs.length ? `<ul class="rows">${docs.map(docRow).join('')}</ul>` : '<p class="note">Запиши, какой документ есть и где он лежит. Сам файл в приложении не хранится.</p>'}
+        <button type="button" class="btn ghost" data-new="doc">Добавить документ</button>
+        <button type="button" class="btn ghost" data-new="csv">Загрузить выписку CSV</button>
+        ${app.demo ? '' : '<button type="button" class="btn ghost" data-new="read">Прочитать PDF или фото</button>'}</section>`,
+  });
+  s.form.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-term],[data-doc],[data-new]');
+    if (!b) return;
+    const { term, doc, new: add } = b.dataset;
+    // Загрузка идёт в несколько листов, в конце последний закрывается сам (shut)
+    if (add === 'csv') over(() => importSheet(app, accountId, shut));
+    else if (add === 'read') over(() => readerSheet(app, accountId, shut));
+    else if (term || add === 'term') over(() => termForm(app, accountId, D.get(app.state, term)));
+    else over(() => docForm(app, accountId, D.get(app.state, doc)));
+  });
+};
+
+/** Открыть условие или документ не со счёта. У записи сервиса берётся любой его счёт, без счетов показать её негде. */
+export const paperForm = (app, item) => {
+  const acc = D.get(app.state, item.accountId) ?? D.list(app.state, 'account').find((a) => a.serviceId === item.serviceId);
+  if (!acc) return app.toast('Сначала добавь счёт в этом сервисе');
+  return (item.type === 'term' ? termForm : docForm)(app, acc.id, item);
+};
+
+const termForm = (app, accountId, term) => {
+  const docs = docsOf(app.state, D.get(app.state, accountId));
+  const t = term ?? { kind: 'transfer', unit: 'pct' };
+  const start = { value: raw(t.value), min: raw(t.min), max: raw(t.max) };
+  const cur = t.currency ?? D.get(app.state, accountId).currency;
+  sheet({
+    title: term ? 'Условие' : 'Новое условие', save: term && !term.confirmed ? 'Подтвердить' : 'Сохранить',
+    body: `${t.quote ? `<p class="note">Из документа: «${esc(t.quote)}»</p>` : ''}
+      ${select('Вид', 'kind', opts('term', 'kind'), t.kind)}
+      <div class="two">${input('Значение', 'value', start.value, 'inputmode="decimal" autocomplete="off" placeholder="0"')}${select('Единица', 'unit', opts('term', 'unit'), t.unit ?? 'pct')}</div>
+      <div class="two" data-range>${input('Не меньше', 'min', start.min, 'inputmode="decimal" autocomplete="off"')}${input('Не больше', 'max', start.max, 'inputmode="decimal" autocomplete="off"')}</div>
+      <div data-cur-box>${select('Валюта', 'currency', [...new Set([...D.currencies(app.state), cur])].map((c) => [c, c]), cur)}</div>
+      ${input('Когда действует', 'text', t.text, 'maxlength="200" autocomplete="off" placeholder="Например, только для SWIFT"')}
+      <details class="more" ${t.docId || t.from || t.to ? 'open' : ''}><summary>Источник и срок</summary>
+        ${docs.length ? select('Документ', 'docId', [['', 'Не указан'], ...docs.map((d) => [d.id, d.name])], t.docId ?? '') : ''}
+        ${input('Страница', 'page', t.page ?? '', 'inputmode="numeric" autocomplete="off"')}
+        ${input('Цитата', 'quote', t.quote, 'maxlength="300" autocomplete="off"', 'Без номеров счетов и документов.')}
+        ${input('Действует с', 'from', t.from ?? '', 'type="date"')}
+        ${input('Действует по', 'to', t.to ?? '', 'type="date"', 'Если тариф изменился, укажи здесь последний день и добавь новое условие.')}
+      </details>`,
+    onInput: (v, form) => {
+      showIf(form, '[data-range]', v.unit === 'pct');
+      showIf(form, '[data-cur-box]', v.unit === 'sum' || (v.unit === 'pct' && !!(v.min.trim() || v.max.trim())));
+    },
+    onSave: (v) => {
+      const read = (name, what, thousands) => {
+        if (term && v[name] === start[name] && v.unit === term.unit) return term[name];
+        if (!v[name].trim()) return undefined;
+        const x = D.parseNum(v[name], { thousands });
+        if (!(x >= 0)) throw new Error(`${what}: введи число`);
+        return x;
+      };
+      const value = read('value', 'Значение', v.unit === 'sum');
+      const range = v.unit === 'pct' && value !== undefined ? { min: read('min', 'Не меньше', true), max: read('max', 'Не больше', true) } : {};
+      const page = v.page.trim() ? Number(v.page) : undefined;
+      if (page !== undefined && !(Number.isInteger(page) && page > 0)) throw new Error('Страница: введи целое число');
+      const money = (value !== undefined && v.unit === 'sum') || range.min !== undefined || range.max !== undefined;
+      const next = { ...carry(term, TERM_FORM), ...(term ? {} : { accountId }), id: term?.id ?? uid(), type: 'term', confirmed: true,
+        ...filled({ kind: v.kind, value, unit: value === undefined ? '' : v.unit, ...range, currency: money ? v.currency : '', text: v.text.trim(), from: v.from, to: v.to, docId: v.docId ?? t.docId, page, quote: v.quote.trim() }) };
+      app.commit((s) => D.put(s, fresh(next)), 'Условие сохранено');
+    },
+    onDelete: term && (() => app.commit((s) => D.remove(s, term.id), 'Условие удалено')),
+  });
+};
+
+const docForm = (app, accountId, doc) => {
+  const d = doc ?? { kind: 'terms' };
+  const loaded = doc ? D.statementTxs(app.state, doc.id).length : 0;
+  sheet({
+    title: doc ? 'Документ' : 'Новый документ', focus: doc ? null : '[name=name]',
+    body: `${seg('kind', opts('doc', 'kind'), d.kind)}
+      ${input('Название', 'name', d.name, 'maxlength="80" autocomplete="off" placeholder="Тарифы, договор, выписка"')}
+      <div data-one>${input('Дата документа', 'date', d.date ?? '', 'type="date"')}</div>
+      <div data-period>${input('Начало периода', 'from', d.from ?? '', 'type="date"')}${input('Конец периода', 'to', d.to ?? '', 'type="date"')}</div>
+      ${input('Где лежит оригинал', 'original', d.original, 'maxlength="200" autocomplete="off" placeholder="Папка или ссылка"', 'Сам файл в приложении не хранится.')}`,
+    onInput: (v, form) => { showIf(form, '[data-one]', v.kind !== 'statement'); showIf(form, '[data-period]', v.kind === 'statement'); },
+    onSave: (v) => {
+      const dates = v.kind === 'statement' ? { from: v.from, to: v.to } : { date: v.date };
+      const next = { ...carry(doc, DOC_FORM), ...(doc ? {} : { accountId }), id: doc?.id ?? uid(), type: 'doc', ...filled({ kind: v.kind, name: v.name.trim(), ...dates, original: v.original.trim() }) };
+      app.commit((s) => D.put(s, fresh(next)), 'Документ сохранён');
+    },
+    onDelete: doc && (() => app.commit((s) => (loaded ? D.removeStatement(s, doc.id, app.today) : D.remove(s, doc.id)), 'Документ удалён')),
+    sure: loaded ? `Точно удалить? Удалятся и ${loaded} ${plural(loaded, 'операция', 'операции', 'операций')} из выписки` : 'Точно удалить? Условия из него останутся',
+  });
+};

@@ -1,0 +1,30 @@
+name: Проверка Gemini
+
+# Настоящие платные запросы к Gemini с вымышленными документами. Только вручную и только из dev:
+# событий pull_request здесь быть не должно, иначе ключ окажется доступен чужому коду.
+# Секрет GEMINI_API_KEY лежит в окружении gemini-test, которому разрешена одна ветка dev.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gemini
+  cancel-in-progress: false
+
+jobs:
+  live:
+    name: Настоящий Gemini
+    if: github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: gemini-test
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # Зависимости не ставятся: рядом с ключом работает только код репозитория.
+      - run: node tests/live/gemini.mjs
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}

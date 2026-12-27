@@ -11,7 +11,7 @@ const call = async (cfg, path, init = {}) => {
   if (!cfg.token || cfg.exp <= Date.now()) throw fail('Вход в Google истёк. Войди снова, чтобы отправить изменения', 'LOGIN');
   let res;
   try {
-    res = await fetch(`${API}${path}`, { ...init, cache: 'no-store', referrerPolicy: 'no-referrer', headers: { ...init.headers, Authorization: `Bearer ${cfg.token}` } });
+    res = await fetch(`${API}${path}`, { ...init, cache: 'no-store', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(60000), headers: { ...init.headers, Authorization: `Bearer ${cfg.token}` } });
   } catch { throw fail('Нет связи с Google Drive', 'OFFLINE'); }
   if (res.status === 401) throw fail('Вход в Google истёк. Войди снова, чтобы отправить изменения', 'LOGIN');
   if (res.status === 404) return null;

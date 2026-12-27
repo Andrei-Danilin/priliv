@@ -1,14 +1,29 @@
 import * as D from './domain.js';
 import * as store from './store.js';
 import { deriveVault, seal, open } from './crypto.js';
-import * as github from './sync.js';
+import { sync, pull, checkRepo } from './sync.js';
 import * as drive from './drive.js';
 import * as google from './google.js';
-import { fetchRates, ARS_SOURCES } from './rates.js';
+import { isCurrency } from './schema.js';
+import { restorePlan } from './changes.js';
+import { fetchRates, complete, ARS_SOURCES } from './rates.js';
 import { esc, field, day } from './format.js';
-import { home, plan, forecastView, chartData, operations } from './views.js';
+import { home, plan, forecastView, remindersView, chartData, operations } from './views.js';
+import { incomesSheet, lawsSheet, lawForm, filingSheet, moneySheet } from './incomes.js';
+import { reminderForm, doneReminder } from './reminders.js';
+import { watchSheet, FORMS } from './visibility.js';
 import { drawChart } from './chart.js';
-import { sheet, input, select, check, txForm, accountForm, ruleForm, confirmDue, dueSheet } from './forms.js';
+import { sheet, over, shut, input, select, check, txForm, accountForm, ruleForm, confirmDue, dueSheet } from './forms.js';
+import { bankForm } from './banks.js';
+import { papersSheet, paperForm } from './papers.js';
+import { servicesSheet, tariffsSheet, compareSheet, serviceForm, tariffForm } from './catalog.js';
+import { knowledgeSheet } from './knowledge.js';
+import { agentSheet } from './review.js';
+import { forAgent } from './agent.js';
+import { modulesSheet, moduleSheet } from './modules.js';
+import { INBOX, settle, waiting } from './inbox.js';
+import { geminiForm, readerSheet } from './reader.js';
+import { chatSheet } from './chat.js';
 import { demoState } from './demo.js';
 
 const $ = (s) => document.querySelector(s);
@@ -18,14 +33,37 @@ const local = { // мелкие настройки интерфейса; без 
   set: (k, v) => { try { localStorage.setItem(`priliv.${k}`, v); } catch { /* недоступно */ } },
 };
 
+/** Форма записи по её виду. */
+const OPEN = { service: serviceForm, route: tariffForm, term: paperForm, doc: paperForm, status: FORMS.status, law: (a, l) => (l.kind === 'declaration' ? lawForm : FORMS[l.kind])(a, l) };
+
 const app = {
-  state: D.emptyState(), vault: null, cfg: null, demo: false, tab: 'home', today: D.localToday(),
+  state: D.emptyState(), vault: null, cfg: null, ai: null, inbox: D.emptyState(), demo: false, tab: 'home', today: D.localToday(),
   months: Number(local.get('months', 6)) || 6, focus: '', filter: '', limit: 100, sync: { status: 'off', text: '' }, unsaved: '',
   commit(fn, message) {
     app.state = fn(app.state);
     render(); persist(); scheduleSync();
     if (message) app.toast(message);
   },
+  offers: () => waiting(app.state, app.inbox),
+  /** Решение по предложению агента: отметка уходит на GitHub вместе с данными. */
+  settle(id, result) { app.inbox = settle(app.inbox, id, result); render(); scheduleSync(); },
+  saveAi: async (ai) => { app.ai = ai; await saveOwn('ai', ai); render(); },
+  gemini: (done) => geminiForm(app, done),
+  read: () => over(() => readerSheet(app, undefined, shut)),
+  papers: (id) => over(() => papersSheet(app, id)),
+  /** Все данные и инструкция для внешнего агента. Не зашифровано, личное — только с priv. */
+  exportText: (priv = false) => JSON.stringify(forAgent(app.state, { today: app.today, priv, notes: true })),
+  exportAll: (priv) => app.download(`priliv-agent-${app.today}.json`, 'application/json', app.exportText(priv)),
+  agent: () => over(() => agentSheet(app)),
+  open: (item) => over(() => OPEN[item.type](app, item)),
+  bank: (o) => bankForm(app, o),
+  /** Переложить наличные: обычный перевод, счета уже выбраны. */
+  move: (a) => txForm(app, { kind: 'transfer', preset: { accountId: a.id, toAccountId: D.cashTargets(app.state, a)[0].id, route: 'Свой счёт' } }),
+  /** Появилась валюта без курса: не ждать завтрашнего обновления. */
+  rates: () => { const { values = {} } = D.get(app.state, 'rates') ?? {}; if (D.ratedCurrencies(app.state).some((c) => !values[c])) updateRates(true); },
+  module: (id, preset) => over(() => moduleSheet(app, id, preset)),
+  account: (acc) => accountForm(app, acc),
+  money: (what) => over(() => moneySheet(app, what)),
   toast(text, ms = 2200) {
     const t = $('#toast');
     t.textContent = text; t.classList.add('on');
@@ -34,21 +72,24 @@ const app = {
 };
 
 // ---------- отрисовка ----------
-const VIEWS = { home, plan, ops: operations, forecast: forecastView };
+const VIEWS = { home, plan, ops: operations, forecast: forecastView, reminders: remindersView };
 const render = () => {
   app.today = D.localToday();
   main.innerHTML = VIEWS[app.tab](app);
-  document.querySelectorAll('nav [data-go]').forEach((b) => (b.dataset.go === app.tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
+  document.querySelectorAll('nav [data-go], .top [data-go]').forEach((b) => (b.dataset.go === app.tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
+  const due = D.urgent(D.reminders(app.state, app.today)).length;
+  $('.bell b').textContent = due > 99 ? '99+' : due; $('.bell b').hidden = !due;
+  $('.bell').setAttribute('aria-label', due ? `Напоминания, срочных: ${due}` : 'Напоминания');
   updateChrome();
   const c = $('#chart');
   if (c) drawChart(c, chartData(app));
 };
-const SYNC = { off: 'Только здесь', busy: 'Синхронизация', ok: 'Сохранено', wait: 'Ждёт отправки', error: 'Не синхронизировано', login: 'Войти в Google' };
+const SYNC = { off: 'Только здесь', busy: 'Синхронизация', ok: 'Сохранено на GitHub', wait: 'Ждёт отправки', error: 'Не синхронизировано', login: 'Войти в Google' };
 const onDrive = () => app.cfg?.type === 'drive';
 const place = () => (onDrive() ? 'Google Drive' : 'GitHub');
 const updateChrome = () => {
   const s = $('#sync'); s.className = `sync ${app.unsaved ? 'error' : app.sync.status}`;
-  s.querySelector('span').textContent = app.demo ? 'Пример' : app.unsaved ? 'Не сохранено на устройстве' : app.sync.status === 'ok' ? `Сохранено на ${place()}` : SYNC[app.sync.status];
+  s.querySelector('span').textContent = app.demo ? 'Пример' : app.unsaved ? 'Не сохранено на устройстве' : onDrive() && app.sync.status === 'ok' ? 'Сохранено на Drive' : SYNC[app.sync.status];
 };
 const go = (tab) => { app.tab = tab; app.limit = 100; render(); window.scrollTo(0, 0); };
 
@@ -105,13 +146,19 @@ const runSync = async () => {
       const cfg = app.cfg;
       const merged = onDrive()
         ? await drive.sync(cfg, app.vault, app.state, async (fileId) => { if (app.cfg === cfg) { cfg.fileId = fileId; await saveCfg(); } })
-        : await github.sync(cfg, app.vault, app.state);
+        : await sync(cfg, app.vault, app.state);
       const next = D.merge(app.state, merged); // за время запроса могли добавить операцию
       const changed = !D.sameState(next, app.state);
       app.state = next;
       if (changed) { persist(); updateRates(); } // с другого устройства могла прийти запись со старыми курсами
       setSync('ok');
       changed ? render() : updateChrome();
+      if (app.cfg !== cfg || onDrive()) return; // предложения агента лежат только на GitHub
+      const before = app.offers().length;
+      // Те же токен и репозиторий, что у данных. Не вышло — попробуем при следующей синхронизации
+      const inbox = await sync(cfg, app.vault, app.inbox, INBOX).catch(() => app.inbox);
+      app.inbox = D.merge(app.inbox, inbox);
+      if (app.offers().length !== before) render();
     } catch (e) {
       setSync({ OFFLINE: 'wait', LOGIN: 'login' }[e.code] ?? 'error', e.message);
       updateChrome();
@@ -121,13 +168,15 @@ const runSync = async () => {
   await running; running = null;
   if (dirty) scheduleSync();
 };
-const saveCfg = async () => (app.cfg ? store.write('cfg', await seal(app.vault, app.cfg)) : store.drop('cfg'));
+/** Настройки этого устройства с секретами: на GitHub не уходят, лежат под тем же паролем. */
+const saveOwn = async (name, v) => (v ? store.write(name, await seal(app.vault, v)) : store.drop(name));
+const saveCfg = () => saveOwn('cfg', app.cfg);
 const adoptVault = async (vault) => {
   const job = queue.then(() => saveState(vault));
   queue = job.catch(() => {});
   await job;
   if (await store.read('key')) await store.write('key', vault);
-  await saveCfg();
+  await saveCfg(); await saveOwn('ai', app.ai);
 };
 const askRemotePassword = (env) => sheet({
   title: 'Пароль от данных', save: 'Открыть',
@@ -163,6 +212,7 @@ const takeLogin = async () => {
   } catch (e) { return { error: e.message }; }
 };
 let login = null;
+/** Подключение меняется, только когда Drive ответил. До этого работает прежнее. */
 const applyLogin = async () => {
   const got = login; login = null;
   if (!got) return;
@@ -171,22 +221,50 @@ const applyLogin = async () => {
     const next = { type: 'drive', token: got.token, exp: got.exp };
     next.email = await drive.account(next);
     if (onDrive() && app.cfg.email === next.email && app.cfg.fileId) next.fileId = app.cfg.fileId;
+    const github = onDrive() ? app.cfg.github : app.cfg; // чтобы вернуться на GitHub без нового токена
+    if (github) next.github = github;
     app.cfg = next; await saveCfg();
   } catch (e) { app.toast(e.message, 6000); }
 };
+/** Переход с GitHub: сначала забираем оттуда всё свежее, файл на GitHub не трогаем. */
+const driveForm = () => {
+  let skip = false;
+  return sheet({
+    title: 'Google Drive', save: 'Перейти',
+    body: `<p class="note">Перед переходом приложение заберёт с GitHub последние изменения. На Google Drive уйдут все данные, зашифрованные тем же паролем. Файл на GitHub останется, вернуться можно в настройках.</p>
+      <p class="note">Переведи на Google Drive и другие свои устройства: оставшись на GitHub, они не увидят новых изменений.</p>
+      <p class="note">Агент через MCP работает только с GitHub. После перехода он будет видеть старые данные, а его предложения сюда не придут.</p>`,
+    onSave: async () => {
+      if (app.offers().length) throw new Error('Сначала реши, что делать с предложениями агента: после перехода их не будет видно');
+      if (!skip) {
+        do await runSync(); while (dirty);
+        if (app.offers().length) throw new Error('С GitHub пришли предложения агента. Сначала реши, что с ними делать');
+        if (app.sync.status !== 'ok') { skip = true; throw new Error(`Не удалось забрать изменения с GitHub: ${app.sync.text}. Нажми «Перейти» ещё раз, если на других устройствах ничего не менялось`); }
+      }
+      await googleLogin();
+      return false; // лист закроет переход на страницу Google
+    },
+  });
+};
 
 // ---------- курсы ----------
+let ratesTried = 0; // неполный ответ не помечается сегодняшним, поэтому повторяем не чаще раза в 10 минут
 const updateRates = async (force = false) => {
-  const fresh = () => !force && D.get(app.state, 'rates')?.date === app.today;
+  const fresh = () => !force && (D.get(app.state, 'rates')?.date === app.today || Date.now() - ratesTried < 600000);
   const source = () => D.get(app.state, 'rates')?.arsSource ?? 'cripto';
   if (app.demo || fresh()) return true;
   const asked = source();
-  const got = await fetchRates(asked).catch(() => ({}));
+  ratesTried = Date.now();
+  const got = await fetchRates(asked, D.ratedCurrencies(app.state)).catch(() => ({}));
   // Пока ждали ответ, синхронизация могла принести свежие курсы или другой источник
-  if (fresh()) return true;
-  if (source() !== asked) return updateRates(force);
+  if (D.get(app.state, 'rates')?.date === app.today && !force) return true;
+  if (source() !== asked) { ratesTried = 0; return updateRates(force); }
   if (!Object.keys(got).length) return false;
-  app.commit((s) => D.refreshRates(s, got, app.today));
+  const old = D.get(app.state, 'rates');
+  const done = complete(got, D.ratedCurrencies(app.state), old?.values);
+  // Неполный ответ с прежними числами не записываем: иначе каждая попытка уходила бы на GitHub
+  if (!done && Object.entries(got).every(([c, v]) => old?.values?.[c]?.manual || old?.values?.[c]?.v === v)) return true;
+  app.commit((s) => D.refreshRates(s, got, done ? app.today : old?.date));
   return true;
 };
 
@@ -197,31 +275,58 @@ const download = async (name, type, text) => {
   const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(file), download: name });
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 };
+app.download = download;
 const settings = () => {
   const st = D.get(app.state, 'settings') ?? {};
   const r = D.get(app.state, 'rates') ?? { values: {}, arsSource: 'cripto' };
   const src = r.arsSource ?? 'cripto';
-  const rate = (c) => input(`${c} за 1 USD`, `rate_${c}`, r.values[c]?.v ? String(Math.round(r.values[c].v * 1e4) / 1e4).replace('.', ',') : '', 'inputmode="decimal" autocomplete="off" placeholder="нет курса"', r.values[c]?.manual ? 'Задан вручную. Очисти поле, чтобы снова брать автоматически.' : '');
+  const rated = D.ratedCurrencies(app.state);
+  const shown = { currencies: D.currencies(app.state).join('\n'), routes: D.routes(app.state).join('\n') };
+  const area = (label, name, value, hint = '', attrs = '') => `<label class="f"><span>${label}</span><textarea name="${name}" rows="6" ${attrs}>${esc(value)}</textarea>${hint ? `<small>${hint}</small>` : ''}</label>`;
+  const rateText = (v) => (v ? String(Math.round(v * 1e4) / 1e4).replace('.', ',') : '');
+  const rate = (c) => input(`${esc(c)} за 1 USD`, `rate_${esc(c)}`, rateText(r.values[c]?.v), 'inputmode="decimal" autocomplete="off" placeholder="нет курса"', r.values[c]?.manual ? 'Задан вручную. Очисти поле, чтобы снова брать автоматически.' : '');
+  // Подписи кнопок, которые меняются в листах, открытых из настроек
+  const labels = () => ({ services: `Сервисы: ${D.list(app.state, 'service').length}`, tariffs: `Тарифы переводов: ${D.list(app.state, 'route').length}`,
+    laws: `Декларации: ${D.list(app.state, 'law').filter((l) => l.kind === 'declaration').length}`, gemini: app.ai ? 'Ключ Gemini' : 'Подключить Gemini' });
   const s = sheet({
     title: 'Настройки',
+    back: () => {
+      // Настройки или курсы изменились в открытом листе, например правкой агента: форма показала бы и записала старое
+      if (D.get(app.state, 'settings')?.updatedAt !== st.updatedAt || D.get(app.state, 'rates')?.updatedAt !== r.updatedAt) {
+        if ([...s.form.elements].some((el) => el.defaultValue !== undefined && el.value !== el.defaultValue)) app.toast('Настройки изменились, несохранённое в форме сброшено');
+        return settings();
+      }
+      for (const [x, text] of Object.entries(labels())) { const b = s.form.querySelector(`[data-x=${x}]`); if (b) b.textContent = text; }
+    },
     body: `<section><h3>Синхронизация</h3>
-        ${app.demo ? '<p class="note">В примере выключена.</p>' : app.cfg ? `<p class="note">${esc(onDrive() ? `Google Drive${app.cfg.email ? `, ${app.cfg.email}` : ''}` : `${app.cfg.owner}/${app.cfg.repo}`)}. ${esc(app.sync.text || { ok: 'Всё сохранено.', wait: 'Отправится, когда появится связь.', busy: 'Идёт отправка.' }[app.sync.status] || '')}</p>${app.sync.status === 'login' ? '<button type="button" class="btn ghost" data-x="google">Войти в Google</button>' : '<button type="button" class="btn ghost" data-x="now">Синхронизировать</button>'}${onDrive() ? '<button type="button" class="btn ghost" data-x="github">Перейти на GitHub</button>' : `<button type="button" class="btn ghost" data-x="github">Изменить подключение</button>${google.available() ? '<button type="button" class="btn ghost" data-x="google">Перейти на Google Drive</button>' : ''}`}` : `<p class="note">Данные только на этом устройстве.</p>${google.available() ? '<button type="button" class="btn ghost" data-x="google">Подключить Google Drive</button>' : ''}<button type="button" class="btn ghost" data-x="github">Подключить GitHub</button>`}</section>
+        ${app.demo ? '<p class="note">В примере выключена.</p>' : app.cfg ? `<p class="note">${esc(onDrive() ? `Google Drive${app.cfg.email ? `, ${app.cfg.email}` : ''}` : `${app.cfg.owner}/${app.cfg.repo}`)}. ${esc(app.sync.text || { ok: 'Всё сохранено.', wait: 'Отправится, когда появится связь.', busy: 'Идёт отправка.' }[app.sync.status] || '')}</p>${app.sync.status === 'login' ? '<button type="button" class="btn ghost" data-x="google">Войти в Google</button>' : '<button type="button" class="btn ghost" data-x="now">Синхронизировать</button>'}<button type="button" class="btn ghost" data-x="github">${onDrive() ? 'Перейти на GitHub' : 'Изменить подключение'}</button>${!onDrive() && google.available() ? '<button type="button" class="btn ghost" data-x="google">Перейти на Google Drive</button>' : ''}` : `<p class="note">Данные только на этом устройстве.</p>${google.available() ? '<button type="button" class="btn ghost" data-x="google">Подключить Google Drive</button>' : ''}<button type="button" class="btn ghost" data-x="github">Подключить GitHub</button>`}</section>
       <section><h3>Валюты</h3>
-        ${select('Итоги показывать в', 'base', D.CURRENCIES.map((c) => [c, c]), st.base ?? 'USD')}
-        ${select('Курс песо', 'arsSource', Object.entries(ARS_SOURCES), src)}
-        ${['ARS', 'EUR', 'RUB'].map(rate).join('')}
-        <p class="note">${r.date ? `Обновлены ${day(r.date)}. ` : ''}USDT считается равным доллару${app.demo ? '' : ', пока не задан курс'}.</p>
-        ${app.demo ? '' : '<button type="button" class="btn ghost" data-x="rates">Обновить курсы</button>'}</section>
-      <section><h3>Категории</h3><label class="f"><span>По одной в строке</span><textarea name="categories" rows="6">${esc((st.categories ?? D.DEFAULT_CATEGORIES).join('\n'))}</textarea></label></section>
+        ${select('Итоги показывать в', 'base', D.currencies(app.state).map((c) => [c, c]), st.base ?? 'USD')}
+        ${rated.includes('ARS') ? select('Курс песо', 'arsSource', Object.entries(ARS_SOURCES), src) + '<p class="note">По этому курсу песо пересчитываются в итогах и прогнозе.</p><p class="note" role="status" data-from="source" hidden></p>' : ''}
+        ${rated.map(rate).join('')}
+        <p class="note">${r.date ? `Обновлены ${day(r.date)}. ` : ''}USDT и USDC считаются равными доллару${app.demo ? '' : ', пока не задан курс'}.</p>
+        ${app.demo ? '' : '<button type="button" class="btn ghost" data-x="rates">Обновить курсы</button><p class="note" role="status" data-from="button" hidden></p>'}</section>
+      <section><h3>Справочники</h3><p class="note">Банки, биржи и кошельки, где открыты счета, цены переводов между ними и декларации. Всё вместе, с поиском и твоими записями, — в базе знаний.</p>
+        <button type="button" class="btn ghost" data-x="knowledge">База знаний</button>
+        <button type="button" class="btn ghost" data-x="services">${labels().services}</button>
+        <button type="button" class="btn ghost" data-x="tariffs">${labels().tariffs}</button>
+        <button type="button" class="btn ghost" data-x="laws">${labels().laws}</button></section>
+      <section><h3>Списки</h3><p class="note">По одному в строке.</p>
+        ${area('Валюты', 'currencies', shown.currencies, 'Например USD или BRL. Валюты твоих счетов и плана остаются в списке.', 'autocapitalize="characters" autocorrect="off" spellcheck="false"')}
+        ${area('Способы перевода', 'routes', shown.routes)}
+        ${area('Категории', 'categories', D.categories(app.state).join('\n'))}</section>
       <section><h3>Данные</h3>${app.unsaved ? `<p class="err">${esc(app.unsaved)}</p>` : ''}<div class="stack">
-        <button type="button" class="btn ghost" data-x="csv">Операции в CSV</button>
+        <button type="button" class="btn ghost" data-x="agent">Правки агента</button>
+        ${app.demo ? '' : `<button type="button" class="btn ghost" data-x="gemini">${labels().gemini}</button>`}
+        ${app.demo ? '' : '<button type="button" class="btn ghost" data-x="chat">Спросить агента</button>'}
+        <button type="button" class="btn ghost" data-x="modules">Отчёты и выгрузки</button>
         ${app.demo ? '<button type="button" class="btn" data-x="exit">Выйти из примера</button>' : `<button type="button" class="btn ghost" data-x="backup">Сохранить зашифрованную копию</button>
         <button type="button" class="btn ghost" data-x="restore">Восстановить из копии</button>
         <button type="button" class="btn ghost" data-x="lock">Заблокировать</button>
         <button type="button" class="btn danger" data-x="wipe">Стереть с этого устройства</button>`}</div></section>`,
     onSave: (v) => {
       const edits = {}; // только то, что изменили в форме: остальное могла обновить синхронизация
-      for (const c of ['ARS', 'EUR', 'RUB']) {
+      for (const c of rated) {
         const inputEl = s.form.elements[`rate_${c}`];
         if (inputEl.value === inputEl.defaultValue) continue;
         if (!inputEl.value.trim()) { edits[c] = null; continue; }
@@ -229,40 +334,97 @@ const settings = () => {
         if (!(x > 0)) throw new Error(`Курс ${c}: введи число больше нуля`);
         edits[c] = { v: x, manual: true };
       }
-      const categories = [...new Set(v.categories.split('\n').map((x) => x.trim()).filter(Boolean))];
-      const newSource = v.arsSource !== src;
+      const lines = (s) => [...new Set(s.split('\n').map((x) => x.trim()).filter(Boolean))];
+      const lists = { categories: lines(v.categories) };
+      const typed = lines(v.currencies.toUpperCase());
+      const wrong = typed.find((c) => !isCurrency(c));
+      if (wrong) throw new Error(`Валюта «${wrong}»: нужен код латиницей, например USD`);
+      if (typed.join('\n') !== shown.currencies) lists.currencies = typed.length ? typed : undefined;
+      const names = lines(v.routes);
+      if (names.join('\n') !== shown.routes) lists.routes = names.length ? names : undefined;
+      const newSource = !!v.arsSource && v.arsSource !== src;
+      const late = newSource && v.arsSource !== loadedSrc; // сохранили раньше, чем пришёл курс нового источника
+      const got = { ...loaded };
+      if (late) delete got.ARS;
+      for (const c of freed) edits[c] ??= null;
       app.commit((x) => {
-        const next = D.put(x, { ...st, id: 'settings', type: 'settings', base: v.base, categories });
-        if (!newSource && !Object.keys(edits).length) return next;
+        const next = D.put(x, { ...st, id: 'settings', type: 'settings', base: v.base, ...lists });
+        const fill = (y) => { // загруженное в форму — автоматический курс, не ручной
+          const { values, date } = D.get(y, 'rates') ?? {};
+          return Object.keys(got).length ? D.refreshRates(y, got, complete(got, rated, values) ? app.today : date) : y;
+        };
+        if (!newSource && !Object.keys(edits).length) return fill(next);
         const cur = D.get(next, 'rates') ?? r;
         const values = { ...cur.values };
         for (const [c, e] of Object.entries(edits)) if (e) values[c] = e; else delete values[c];
-        return D.put(next, { ...cur, id: 'rates', type: 'rates', values, ...(newSource && { arsSource: v.arsSource }) });
+        // без даты курс запросится снова, если новый источник сейчас не ответит
+        return fill(D.put(next, { ...cur, id: 'rates', type: 'rates', values, ...(newSource && { arsSource: v.arsSource }), ...(late && { date: undefined }) }));
       }, 'Сохранено');
-      const values = D.get(app.state, 'rates')?.values ?? {};
-      if (newSource || ['ARS', 'EUR', 'RUB'].some((c) => !values[c])) updateRates(true);
+      if (late) updateRates(true); else app.rates();
     },
   });
+  // Курсы загружаются только в поля формы, записывает их «Сохранить»
+  const loaded = {}; const freed = new Set(); // freed — ручной курс стёрли, и вместо него загрузился автоматический
+  let loadedSrc = src; let asks = 0;
+  const loadRates = async (from) => {
+    const source = s.form.elements.arsSource;
+    const asked = source?.value ?? src;
+    const ask = ++asks;
+    const say = (text) => s.form.querySelectorAll('[data-from]').forEach((n) => { n.hidden = n.dataset.from !== from; n.textContent = n.hidden ? '' : text; });
+    if (app.demo) return say('В примере курсы не загружаются.');
+    say('Запрашиваю курс…');
+    const got = await fetchRates(asked, rated).catch(() => ({}));
+    if (ask !== asks) return undefined; // источник уже сменили ещё раз
+    const kept = []; const missing = [];
+    for (const c of rated) {
+      const box = s.form.elements[`rate_${c}`];
+      const typed = box.value.trim() && (box.value !== box.defaultValue || (r.values[c]?.manual && !freed.has(c)));
+      if (typed) { kept.push(c); continue; }
+      if (!(got[c] > 0)) { missing.push(c); continue; }
+      if (r.values[c]?.manual) { freed.add(c); box.parentElement.querySelector('small')?.remove(); }
+      loaded[c] = got[c];
+      box.value = box.defaultValue = rateText(got[c]); // равно начальному — значит, не ручная правка
+    }
+    const lost = missing.includes('ARS') && asked !== loadedSrc;
+    if (lost) source.value = loadedSrc; else loadedSrc = asked;
+    const others = lost ? missing.filter((c) => c !== 'ARS') : missing;
+    return say([
+      lost && `${ARS_SOURCES[asked]}: источник не ответил. Оставлен прежний выбор: ${ARS_SOURCES[loadedSrc]}. Попробуй позже или впиши курс вручную.`,
+      others.length && `Источник не ответил: ${others.join(', ')}. Попробуй позже или впиши курс вручную.`,
+      kept.length && `Вписано вручную и не изменено: ${kept.join(', ')}. Чтобы брать курс автоматически, очисти поле и нажми «Обновить курсы».`,
+      !lost && missing.length + kept.length < rated.length && 'Курс загружен. Нажми «Сохранить», чтобы применить.',
+    ].filter(Boolean).join(' '));
+  };
+  s.form.elements.arsSource?.addEventListener('change', () => loadRates('source'));
   s.form.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-x]');
     if (!b) return;
     const x = b.dataset.x;
-    if (x === 'github') githubForm();
-    if (x === 'google') { b.disabled = true; try { await googleLogin(); } catch (err) { b.disabled = false; s.complain(err); } }
+    if (x === 'github') over(() => githubForm(s.close));
+    if (x === 'google' && app.cfg && !onDrive()) over(driveForm);
+    else if (x === 'google') { b.disabled = true; try { await googleLogin(); } catch (err) { b.disabled = false; s.complain(err); } }
+    if (x === 'knowledge') over(() => knowledgeSheet(app));
+    if (x === 'services') over(() => servicesSheet(app));
+    if (x === 'tariffs') over(() => tariffsSheet(app));
+    if (x === 'laws') over(() => lawsSheet(app));
     if (x === 'now') { b.disabled = true; await runSync(); settings(); }
-    if (x === 'rates') { b.disabled = true; if (await updateRates(true)) settings(); else { b.disabled = false; s.complain(new Error('Источники курсов не ответили. Впиши курс вручную')); } }
-    if (x === 'csv') download(`priliv-${app.today}.csv`, 'text/csv', `\ufeff${D.toCsv(app.state)}`);
+    if (x === 'rates') { b.disabled = true; await loadRates('button'); b.disabled = false; }
+    if (x === 'agent') over(() => agentSheet(app));
+    if (x === 'gemini') over(() => geminiForm(app));
+    if (x === 'chat') over(() => chatSheet(app));
+    if (x === 'modules') over(() => modulesSheet(app));
     if (x === 'backup') download(`priliv-${app.today}.enc.json`, 'application/json', JSON.stringify(await seal(app.vault, app.state)));
-    if (x === 'restore') restoreForm();
+    if (x === 'restore') over(() => restoreForm(s.close));
     if (x === 'exit') location.reload();
     if (x === 'lock') { await queue; await store.drop('key'); location.reload(); }
     if (x === 'wipe') {
-      if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = app.cfg && app.sync.status === 'ok' ? `Точно стереть? Копия останется на ${place()}` : 'Точно стереть? Другой копии может не быть'; return; }
+      if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = app.cfg && app.sync.status === 'ok' ? `Точно стереть? Копия останется на ${place()}` : onDrive() ? 'Точно стереть? Последние правки не отправлены на Google Drive' : 'Точно стереть? Копии на GitHub нет'; return; }
       await queue; await store.wipe(); location.reload();
     }
   });
 };
-const restoreForm = () => sheet({
+/** done — закрыть и лист, из которого открыли: после восстановления и подключения данные в нём уже не те. */
+const restoreForm = (done) => sheet({
   title: 'Восстановление', save: 'Восстановить',
   body: `<p class="note">Данные из копии добавятся к текущим. Если запись есть и там и там, останется более поздняя правка.</p>
     ${input('Файл копии', 'file', '', 'type="file" accept=".json,application/json"')}
@@ -273,8 +435,11 @@ const restoreForm = () => sheet({
     try { env = JSON.parse(await v.file.text()); } catch { throw new Error('Это не файл копии'); }
     if (!env?.salt || !env.data) throw new Error('Это не файл копии');
     const data = await open(await deriveVault(v.password, env.salt, env.iter), env);
-    if (data?.v !== 1 || typeof data.items !== 'object') throw new Error('Неизвестный формат данных');
-    app.commit((s) => D.merge(s, data), 'Восстановлено');
+    const plan = restorePlan(app.state, data);
+    const gone = plan.gone ? ` Не возвращено: ${plan.gone}, эти записи удалены позже копии` : '';
+    if (!plan.added && !plan.updated) return app.toast(`В копии нет ничего новее текущих данных.${gone}`);
+    app.commit((s) => restorePlan(s, data).next, `Восстановлено: добавлено ${plan.added}, обновлено ${plan.updated}.${gone}`);
+    done();
   },
 });
 const githubFields = (c) => `${input('Владелец', 'owner', c?.owner, 'autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" placeholder="имя на GitHub"')}
@@ -285,14 +450,15 @@ const readCfg = (v, old) => {
   if (!cfg.owner || !cfg.repo || !cfg.token) throw new Error('Заполни владельца, репозиторий и токен');
   return cfg;
 };
-const githubForm = () => sheet({
+const githubForm = (done, old = onDrive() ? app.cfg.github : app.cfg) => sheet({
   title: 'GitHub', save: 'Подключить',
-  body: `${githubFields(onDrive() ? null : app.cfg)}${app.cfg && !onDrive() ? '<p class="note">Оставь токен пустым, чтобы не менять его.</p>' : ''}`,
+  body: `${githubFields(old)}${old ? '<p class="note">Оставь токен пустым, чтобы не менять его.</p>' : ''}`,
   onSave: async (v) => {
-    const cfg = readCfg(v, onDrive() ? null : app.cfg);
-    await github.checkRepo(cfg);
+    const cfg = readCfg(v, old);
+    await checkRepo(cfg);
     app.cfg = cfg; await saveCfg();
-    setTimeout(runSync); // после закрытия листа: может понадобиться пароль
+    done();
+    setTimeout(runSync); // после закрытия листов: может понадобиться пароль
   },
 });
 
@@ -334,8 +500,8 @@ const joinGate = () => gate(`<h1>Подключить данные</h1>${githubF
   <button class="btn" type="submit">Открыть</button><button class="btn ghost" type="button" data-g="new">Назад</button>`,
 async (v) => {
   const cfg = readCfg(v);
-  await github.checkRepo(cfg);
-  const remote = await github.pull(cfg);
+  await checkRepo(cfg);
+  const remote = await pull(cfg);
   if (!remote) throw new Error('В этом репозитории ещё нет данных. Вернись и создай новое хранилище');
   const vault = await deriveVault(v.password, remote.env.salt, remote.env.iter);
   app.state = await open(vault, remote.env);
@@ -361,8 +527,8 @@ const unlockGate = (env) => gate(`<h1>Прилив</h1>${input('Пароль', '
 const load = async (vault, env) => {
   app.state = await open(vault, env);
   app.vault = vault;
-  const c = await store.read('cfg');
-  app.cfg = c ? await open(vault, c).catch(() => null) : null;
+  const own = async (name) => { const x = await store.read(name); return x ? open(vault, x).catch(() => null) : null; };
+  app.cfg = await own('cfg'); app.ai = await own('ai');
 };
 const startDemo = () => { app.demo = true; app.state = demoState(app.today); enter(); };
 
@@ -370,9 +536,23 @@ const startDemo = () => { app.demo = true; app.state = demoState(app.today); ent
 const ACTIONS = {
   settings,
   sync: () => (app.sync.status === 'login' ? tryLogin() : settings()),
+  offers: () => agentSheet(app),
+  chat: () => chatSheet(app),
   account: (d) => accountForm(app, D.get(app.state, d.id)),
+  bank: (d) => bankForm(app, { service: D.get(app.state, d.id) }),
   tx: (d) => txForm(app, { tx: D.get(app.state, d.id) }),
   add: () => txForm(app),
+  compare: () => compareSheet(app),
+  subscription: () => ruleForm(app, { preset: { category: D.SUBSCRIPTIONS } }),
+  knowledge: () => knowledgeSheet(app),
+  watch: () => watchSheet(app),
+  incomes: () => incomesSheet(app),
+  filing: (d) => filingSheet(app, { id: d.id, year: +d.year, month: +d.month || undefined }),
+  remind: (d) => reminderForm(app, d.id),
+  reminded: (d) => doneReminder(app, d.id),
+  laws: () => lawsSheet(app),
+  calendar: () => moduleSheet(app, 'calendar'),
+  dueFilter: (d) => { app.dueFilter = d.k; render(); },
   rule: (d) => ruleForm(app, { rule: D.get(app.state, d.id), kind: d.kind }),
   confirm: (d) => confirmDue(app, D.get(app.state, d.id), d.date),
   due: (d) => dueSheet(app, D.get(app.state, d.id), d.date),
@@ -390,7 +570,7 @@ document.addEventListener('click', (e) => {
   if (!b || b.closest('#sheet')) return;
   if (b.dataset.go) go(b.dataset.go); else ACTIONS[b.dataset.act](b.dataset);
 });
-$('#sheet').addEventListener('click', (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); });
+$('#sheet').addEventListener('click', (e) => { if (e.target === e.currentTarget) shut(); });
 document.addEventListener('visibilitychange', () => {
   if (!app.vault || document.body.classList.contains('locked')) return;
   if (document.visibilityState === 'hidden') { if (dirty) runSync(); } else { if (app.today !== D.localToday()) render(); pickUp(); updateRates(); runSync(); }
