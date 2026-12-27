@@ -275,6 +275,37 @@ const CASES = {
     for (const close of [() => p.mouse.click(20, 20), () => p.keyboard.press('Escape')]) { await p.click('.book'); await p.locator('#sheet [name=q]').waitFor(); await close(); await S(p).waitFor({ state: 'hidden' }); }
     await p.context().close();
   },
+  'цели и примерные траты': async () => {
+    const p = await fresh(); await acc(p, 'Банк <b>', '1000'); await acc(p, 'Конверт', '500'); await p.click('nav [data-go=plan]');
+    const err = async (re) => { await p.click('#sheet [type=submit]'); await p.locator('#sheet .err:not([hidden])').waitFor(); assert.match(await p.locator('#sheet .err').innerText(), re); };
+    const sum = (t) => p.locator('#sheet label.f', { hasText: t }).locator('input'); const now = () => p.locator('.now').innerText();
+    await p.click('main [data-act=goal]'); await err(/Название/); await p.fill('#sheet [name=name]', 'Ипотека'); await p.fill('#sheet [name=amount]', '5000'); await p.fill('#sheet [name=date]', '2027-06-26'); await p.fill('#sheet [name=note]', 'Копим <i>вместе</i>');
+    await sum('Банк <b>').fill('1200'); await err(/можно отложить не больше 1.000 USD/); await sum('Банк <b>').fill('700'); await sum('Конверт').fill('300');
+    assert.match(await p.locator('#sheet [data-sum]').innerText(), /Отложено 1.000 USD\. Осталось 4.000 USD, это по 667 USD в месяц/); await save(p);
+    assert.match(await p.locator('#goals').innerText(), /Ипотека[\s\S]*Банк <b>: 700 USD[\s\S]*Конверт: 300 USD[\s\S]*<i>вместе/);
+    // «Обзор»: без отложенного, но видно, где оно лежит
+    await p.click('nav [data-go=home]'); assert.match(await now(), /^500 USD[\s\S]*отложено ещё 1.000 USD, вместе 1.500 USD/);
+    assert.match(await p.locator('main [data-act=account]', { hasText: 'Банк <b>' }).innerText(), /всего 1.000, отложено 700[\s\S]*300 USD/);
+    // вторая цель видит только свободное, форма счёта показывает весь остаток
+    await p.click('nav [data-go=plan]'); await p.click('#goals .btn'); await p.fill('#sheet [name=name]', 'Машина'); await sum('Конверт').fill('250'); await err(/не больше 200 USD/); await shutAll(p);
+    await p.click('nav [data-go=home]'); await p.locator('main [data-act=account]', { hasText: 'Конверт' }).click(); assert.equal(await p.inputValue('#sheet [name=balance]'), '500'); assert.match(await S(p).innerText(), /отложено на цели 300 USD/);
+    // денег на счёте стало меньше отложенного
+    await p.fill('#sheet [name=balance]', '100'); await save(p); await p.locator('main .alert', { hasText: 'Конверт: отложено больше, чем есть' }).click(); await sum('Конверт').fill('0'); await save(p); assert.match(await now(), /^400 USD/); assert.equal(await p.locator('main .alert').count(), 0);
+    // примерная трата: без счёта, раз в год, в прогнозе со знаком ≈
+    await p.click('nav [data-go=plan]'); await p.click('main [data-act=approx]'); assert.equal(await p.locator('#sheet h2').innerText(), 'Примерная трата'); assert.equal(await p.inputValue('#sheet [name=freq]'), 'month12'); await p.fill('#sheet [name=name]', 'Подарки'); await p.fill('#sheet [name=amount]', '200'); await p.fill('#sheet [name=start]', '2026-12-31'); await save(p);
+    assert.match(await p.locator('main section', { hasText: 'Примерные траты' }).innerText(), /Подарки[\s\S]*≈ 200 USD/);
+    await p.click('nav [data-go=forecast]'); assert.match(await main(p), /примерные траты: ≈ [24]00 USD/);
+    // две покупки по одной записи, потом закрыть
+    const buy = async (n) => { await p.click('nav [data-go=home]'); await p.click('main .tick-btn'); assert.equal(await p.inputValue('#sheet [name=amount]'), ''); await p.fill('#sheet [name=amount]', n); await pick(p, 'accountId', 'Банк <b>'); await save(p); };
+    await buy('50'); await buy('30'); const due = p.locator('main .due', { hasText: 'Подарки' }); assert.match(await due.innerText(), /≈ 120 USD[\s\S]*потрачено 80 USD/);
+    await due.locator('.row').click(); assert.match(await S(p).innerText(), /Потрачено 80 USD, осталось ≈ 120 USD/); await p.click('#sheet [data-x=skip]'); assert.equal(await due.count(), 0); assert.match(await now(), /^320 USD/);
+    // обычный расход можно сделать примерным, бюджет — нельзя
+    await p.click('nav [data-go=plan]'); await p.locator('main [data-act=rule][data-kind=expense]').click(); assert.ok(await p.locator('#sheet [data-approx]').isVisible()); await p.selectOption('#sheet [name=freq]', 'budget'); assert.equal(await p.locator('#sheet [data-approx]').isVisible(), false); await shutAll(p);
+    // удаление цели возвращает деньги
+    await p.locator('#goals .row').click(); await p.click('#sheet [data-del]'); assert.match(await p.locator('#sheet [data-del]').innerText(), /снова станет доступным/); await p.click('#sheet [data-del]'); await p.click('nav [data-go=home]'); assert.match(await now(), /^1.020 USD\s+на всех счетах/);
+    assert.equal(Object.values(await savedItems(p)).filter((i) => i.type === 'reserve' && !i.deleted).length, 0);
+    for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) { const d = await mk(o); await d.goto(U); await d.click('[data-g=demo]'); await shot(d, `70-goals-home-${k}`, true); await d.click('nav [data-go=plan]'); await shot(d, `71-goals-plan-${k}`, true); await d.click('#goals .row'); await narrow(d, `72-goal-${k}`); await shutAll(d); await d.click('main [data-act=approx]'); await narrow(d, `73-approx-${k}`); await shutAll(d); await d.click('nav [data-go=forecast]'); await shot(d, `74-goals-forecast-${k}`, true); await d.context().close(); }
+  },
   'сервисы, доступ, тарифы, комиссия и сравнение способов': async () => {
     const p = await fresh(); await acc(p, 'Один', '1000'); await acc(p, 'Два', '1000');
     const list = async (x) => { await p.click('.gear'); await p.click(`#sheet [data-x=${x}]`); };
@@ -773,6 +804,52 @@ const CASES = {
       await p.click('#sheet [data-x=ai]'); await title('Ключ агента'); await p.click('#sheet [data-del]'); assert.equal(await p.locator('#sheet [data-del]').innerText(), 'Точно удалить? Отвечать будет Claude'); await p.locator('#sheet .seg span', { hasText: 'Claude' }).click(); assert.equal(await p.locator('#sheet [data-del]').innerText(), 'Удалить'); await p.click('#sheet [data-del]'); await p.click('#sheet [data-del]');
       await p.getByText('Ключ Claude удалён. Отвечает Gemini').waitFor(); await title('Настройки'); assert.equal(await p.locator('#sheet [data-x=ai]').innerText(), 'Агент: Gemini'); await shutAll(p);
       assert.equal(gemini.asked.length, 0); const leak = await stored(); assert.ok(leak && !leak.includes('g-key') && !leak.includes('c-key'));
+    }
+  },
+  'условия в форме: документ, проверка в интернете, важное': async () => {
+    for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
+      const p = await fresh(o); await acc(p, 'Личный счёт', '1000'); claude.asked = []; gemini.asked = [];
+      const title = (t) => p.locator('#sheet h2', { hasText: t }).waitFor(); const go = () => p.click('#sheet [type=submit]'); const val = (n) => p.inputValue(`#sheet [name=${n}]`);
+      const say = (x) => ({ type: 'text', text: JSON.stringify(x) });
+      const term = (x) => ({ kind: 'other', value: null, unit: null, min: null, max: null, currency: null, text: 'Продление', warn: null, from: null, to: null, ...x });
+      const plan = { name: 'Музыка <b>', amount: 11.99, currency: 'USD', freq: 'month', interval: 12, start: '2026-01-15', end: null, site: 'music.example', quote: 'USD 11.99 per year' };
+      const sub = async () => { await p.click('nav [data-go=plan]'); await p.locator('main [data-act=subscription]').first().click(); await title('Новая подписка'); };
+      // документ: ключ спрашивается по дороге, пустые поля заполняются, введённая сумма остаётся
+      await sub(); await p.fill('#sheet [name=amount]', '10'); await p.click('#sheet [data-ask=doc]'); await title('Ключ агента'); await giveKey(p, 'claude', 'c-key'); await title('Из документа');
+      await p.setInputFiles('#sheet [name=file]', { name: 'terms.pdf', mimeType: 'application/pdf', buffer: Buffer.from('файл') }); await narrow(p, `70-plan-doc-${k}`);
+      claude.replies = [[[say({ name: 'Условия «Музыка»', date: '2026-01-01', terms: [term({ text: 'Обычное', page: 2, quote: 'plain' }), term({ warn: 'Продлевается само, отказаться нужно за 24 часа', page: 3, quote: 'Renews automatically' })], notes: [], plan })]]];
+      await go(); await title('Новая подписка'); assert.equal(await val('name'), 'Музыка <b>'); assert.equal(await val('amount'), '10'); assert.equal(await val('start'), '2027-01-15'); assert.equal(await val('freq'), 'month12'); assert.equal(await val('url'), 'https://music.example');
+      assert.match(await p.locator('#sheet [data-important]').innerText(), /Важно[\s\S]*за 24 часа/); await narrow(p, `71-plan-filled-${k}`);
+      await p.click('#sheet [data-take]'); assert.equal(await val('amount'), '11,99'); assert.equal(await p.locator('#sheet [data-take]').count(), 0);
+      assert.ok(!JSON.stringify(claude.asked).includes('Личный'));
+      // сохранение: подписка записана, условия на листе правок, важное первым, исходник при документе
+      await go(); await title('Проверь правки'); assert.match(await p.locator('[data-sum]').innerText(), /Отмечено 3 из 3\. Важных: 1/); assert.match(await p.locator('#sheet .rows li').first().innerText(), /Важно\. Продлевается само/); await narrow(p, `72-plan-review-${k}`); await go(); await S(p).waitFor({ state: 'hidden' });
+      const items = Object.values(await savedItems(p)); const rule = items.find((i) => i.type === 'rule'); assert.equal(rule.amount, 11.99); assert.equal(items.filter((i) => i.ruleId === rule.id).length, 3); assert.equal(items.filter((i) => i.type === 'file').length, 1);
+      // проверка в интернете той же подписки: уходит только лист, непроверенный источник отброшен, повтор найден
+      claude.asked = []; const url = 'https://music.example/terms';
+      claude.replies = [[[{ type: 'server_tool_use', id: 's', name: 'web_search', input: { query: 'Музыка условия' } }, { type: 'web_fetch_tool_result', tool_use_id: 'f', content: { type: 'web_fetch_result', url, content: { type: 'document', source: { type: 'text', data: 'Costs USD 14 per year. No refunds after trial.' } } } },
+        say({ found: true, terms: [term({ text: 'Возврат', warn: 'После пробного срока деньги не вернут', url, quote: 'No refunds after trial' }), term({ text: 'Чужое', url: 'https://evil.example', quote: 'x' })], plan: { ...plan, amount: 14, quote: 'USD 14 per year', url } })]]];
+      await p.locator('main [data-act=rule]', { hasText: 'Музыка' }).click(); assert.match(await p.locator('#sheet [data-important]').innerText(), /за 24 часа/); await shot(p, `73-plan-saved-${k}`);
+      await p.click('#sheet [data-ask=web]'); await title('Проверка условий'); assert.equal(await val('site'), 'music.example'); await narrow(p, `74-web-${k}`); await go(); await title('Подписка');
+      assert.equal(await val('amount'), '11,99'); assert.match(await S(p).innerText(), /на сайте 14 USD, у тебя иначе[\s\S]*Отброшено без подтверждения: 1/); await narrow(p, `75-web-found-${k}`);
+      assert.ok(!/11[.,]99|Личный/.test(JSON.stringify(claude.asked))); assert.deepEqual(claude.asked[0].tools[0].allowed_domains, ['music.example']);
+      await go(); await title('Проверь правки'); assert.match(await S(p).innerText(), /После пробного срока деньги не вернут/); assert.doesNotMatch(await S(p).innerText(), /Чужое|цитаты на странице нет/); await go(); await S(p).waitFor({ state: 'hidden' });
+      // условия подписки списком, ссылка на страницу, правка вручную
+      await p.locator('main [data-act=rule]', { hasText: 'Музыка' }).click(); await p.click('#sheet [data-papers]'); await title('Музыка'); assert.equal(await p.locator('#sheet [data-term]').count(), 3); assert.equal(await p.locator('#sheet [data-new=csv]').count(), 0); await narrow(p, `76-plan-papers-${k}`);
+      await p.locator('#sheet [data-term]', { hasText: 'не вернут' }).click(); await title('Условие'); assert.equal(await p.locator('#sheet a.btn').getAttribute('href'), url); await go(); await title('Музыка'); await p.click('#sheet [data-new=term]'); await p.fill('#sheet [name=value]', '5'); await go(); await title('Музыка'); assert.equal(await p.locator('#sheet [data-term]').count(), 4); await p.click('#sheet [data-close]');
+      // удаление подписки уносит условия
+      await title('Подписка'); await p.click('#sheet [data-del]'); assert.match(await p.locator('#sheet [data-del]').innerText(), /условия с документами/); await p.click('#sheet [data-del]'); await S(p).waitFor({ state: 'hidden' }); assert.ok(!Object.values(await savedItems(p)).some((i) => !i.deleted && ['term', 'doc', 'file', 'rule'].includes(i.type)));
+      // со счёта: найденное сразу на листе правок
+      claude.replies = [[[{ type: 'web_fetch_tool_result', tool_use_id: 'f', content: { type: 'web_fetch_result', url, content: { type: 'document', source: { type: 'text', data: 'Fee 2%' } } } }, say({ found: true, terms: [term({ kind: 'withdrawal', value: 2, unit: 'pct', text: 'Снятие', url, quote: 'Fee 3%' })] })]]];
+      await p.click('nav [data-go=home]'); await p.locator('main [data-act=account]', { hasText: 'Личный' }).click(); await p.click('#sheet [data-papers]'); await p.click('#sheet [data-new=web]'); assert.equal(await val('name'), ''); await p.fill('#sheet [name=name]', 'Банк'); await go(); await title('Проверь правки'); assert.match(await S(p).innerText(), /такой цитаты на странице нет/); await go(); await p.locator('#sheet [data-term]').waitFor(); await shutAll(p);
+      // два документа подряд: отказ от условий первого не отменяет второй, валюта из документа не сбивается выбором счёта
+      await sub();
+      for (const n of ['Первое', 'Второе']) { await p.click('#sheet [data-ask=doc]'); await title('Из документа'); await p.fill('#sheet [name=text]', n); claude.replies = [[[say({ name: n, date: '2026-01-01', terms: [term({ text: n, page: 1, quote: n })], notes: [], plan: { ...plan, name: 'Облако', currency: 'EUR' } })]]]; await go(); await title('Новая подписка'); }
+      await pick(p, 'accountId', 'Решу при оплате'); await pick(p, 'accountId', 'Личный'); assert.equal(await val('currency'), 'EUR');
+      await go(); await title('Проверь правки'); assert.match(await S(p).innerText(), /Первое/); assert.equal(await p.locator('#sheet [data-close]').innerText(), 'Пропустить'); await p.click('#sheet [data-close]');
+      await p.locator('#sheet .rows', { hasText: 'Второе' }).waitFor(); await go(); await S(p).waitFor({ state: 'hidden' }); assert.deepEqual(Object.values(await savedItems(p)).filter((i) => i.type === 'term' && !i.deleted && i.ruleId).map((i) => i.text), ['Второе']);
+      // Gemini искать не умеет, и приложение не притворяется
+      await p.click('.gear'); await p.click('#sheet [data-x=ai]'); await giveKey(p, 'gemini', 'g-key'); await title('Настройки'); await shutAll(p); await sub(); await p.click('#sheet [data-ask=web]'); assert.match(await S(p).innerText(), /умеет только Claude/); await p.click('#sheet [data-close]'); await title('Новая подписка'); await shutAll(p); assert.equal(gemini.asked.length, 0);
     }
   },
   'правка перевода с удалённым счётом не меняет остаток': async () => {

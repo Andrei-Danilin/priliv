@@ -41,6 +41,8 @@ const ranges = (a, b) => (a.min ?? 0) <= (b.max ?? Infinity) && (b.min ?? 0) <= 
 const text = (k) => (a, b) => plain(a[k]) === plain(b[k]);
 const years = (l) => new Map((l.due ?? []).map((d) => [d.year, d.date]));
 
+const homed = (x) => !!(x.serviceId || x.accountId || x.ruleId);
+
 /** Для вида записи: near — речь об одном и том же, facts — поля, которые при этом должны совпадать. */
 const RULES = {
   service: { near: text('name'), facts: ['kind', 'country'] },
@@ -66,7 +68,7 @@ const RULES = {
   },
   note: {
     // Записи без общего места сравниваем по заголовку: владелец мог не указать сервис
-    near: (a, b, o) => overlap(a, b) && (!a.country || !b.country || a.country === b.country) && (!(a.serviceId || a.accountId) || !(b.serviceId || b.accountId) || o.place(a, b)) && alike(a.name, b.name, o.strict),
+    near: (a, b, o) => overlap(a, b) && (!a.country || !b.country || a.country === b.country) && (!homed(a) || !homed(b) || o.place(a, b)) && alike(a.name, b.name, o.strict),
     facts: ['text'], text: 'name',
   },
   status: { near: (a, b) => eq(a, b, 'kind', 'country') && overlap(a, b), facts: ['from', 'to'] },
@@ -79,6 +81,7 @@ const compare = (a, b, o) => {
   const rule = RULES[a.type];
   if (!rule || a.type !== b.type || !rule.near(a, b, o)) return null;
   const fields = rule.facts.filter((k) => (typeof a[k] === 'string' && typeof b[k] === 'string' ? plain(a[k]) !== plain(b[k]) : (a[k] ?? defOf(a.type, k)) !== (b[k] ?? defOf(b.type, k))));
+  if (a.warn && !b.warn) fields.push('warn'); // новое предупреждение не должно пропасть вместе с повтором
   let fresh = false;
   if (a.due) {
     const old = years(b);
@@ -123,7 +126,7 @@ export const inspect = (state, rows, today) => {
   const real = (item) => refs(item).reduce((x, { field, id }) => (typeof x[field] === 'string' && alias.has(id) ? { ...x, [field]: alias.get(id) } : x), item);
   const serviceOf = (x) => { const acc = x.serviceId ? null : find(x.accountId); return x.serviceId ?? (acc && real(acc).serviceId); };
   // Условие сервиса относится и к его счетам, условия двух разных счетов — о разном
-  const place = (a, b) => (a.accountId && b.accountId ? a.accountId === b.accountId : !!serviceOf(a) && serviceOf(a) === serviceOf(b));
+  const place = (a, b) => (a.ruleId || b.ruleId ? a.ruleId === b.ruleId : a.accountId && b.accountId ? a.accountId === b.accountId : !!serviceOf(a) && serviceOf(a) === serviceOf(b));
   const touched = new Set(live.filter(({ r }) => r.before).map(({ r }) => r.id));
   const gone = new Set(rows.filter((r) => r.op === 'remove').map((r) => r.id));
   const closest = (r, i) => {
@@ -149,16 +152,16 @@ export const inspect = (state, rows, today) => {
 
 // ---------- сравнение по смыслу ----------
 const COMPARED = ['term', 'route', 'law', 'note'];
-const HIDE = ['id', 'type', 'updatedAt', 'docId', 'page', 'quote', 'source', 'checkedOn', 'checkAgain', 'confirmed', 'share'];
+const HIDE = ['id', 'type', 'updatedAt', 'docId', 'page', 'url', 'quote', 'source', 'checkedOn', 'checkAgain', 'confirmed', 'share'];
 /**
  * Что уйдёт в ИИ для сравнения: { fresh, old }, записи с номерами n. Прежние берутся из снимка без личного
  * и только те, что касаются тех же сервисов и стран, что и новые.
  */
 export const forCompare = (state, rows, today) => {
-  const seen = stateOf(snapshot(state, { today, reads: [...COMPARED, 'service', 'account'] }));
+  const seen = stateOf(snapshot(state, { today, reads: [...COMPARED, 'service', 'account', 'rule'] }));
   const made = new Map(rows.filter((r) => r.after).map((r) => [r.id, r.after]));
   const find = (id) => made.get(id) ?? seen.items[id];
-  const place = (x) => [x.serviceId, x.fromServiceId, x.toServiceId, find(x.accountId)?.serviceId, x.accountId, x.country].filter(Boolean).map((v) => plain(find(v)?.name ?? v));
+  const place = (x) => [x.serviceId, x.fromServiceId, x.toServiceId, find(x.accountId)?.serviceId, x.accountId, x.ruleId, x.country].filter(Boolean).map((v) => plain(find(v)?.name ?? v));
   const show = (x, n) => ({ n, kind: TYPES[x.type].label, ...filled(Object.fromEntries(Object.entries(x).filter(([k]) => !HIDE.includes(k) && Object.hasOwn(TYPES[x.type].fields, k) && !TYPES[x.type].fields[k].private)
     .map(([k, v]) => { const f = TYPES[x.type].fields[k]; return [f.label, f.t === 'ref' ? find(v)?.name : f.t === 'enum' ? f.options[v] : v]; }))) });
   const added = rows.map((r, n) => ({ r, n })).filter(({ r }) => r.op === 'add' && !r.errors.length && COMPARED.includes(r.type));

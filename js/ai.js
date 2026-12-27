@@ -18,11 +18,19 @@ export const withoutKey = (ai, use) => {
   return other ? { ...rest, use: other } : null;
 };
 
+const parse = (service, text) => { try { return JSON.parse(text); } catch { throw fail(`${service.name} ответил не по форме. Попробуй ещё раз`); } };
 /** Один запрос с файлом { bytes, mime }, страницей { url } или текстом { text }. Возвращает разобранный JSON по схеме задачи. */
 export const askAi = async (ai, task, source) => {
   const service = serviceOf(ai);
-  const text = await service.ask(ai[ai.use], task, source);
-  try { return JSON.parse(text); } catch { throw fail(`${service.name} ответил не по форме. Попробуй ещё раз`); }
+  return parse(service, await service.ask(ai[ai.use], task, source));
+};
+/** Умеет ли выбранный сервис искать условия. Gemini — нет: правила Google не разрешают сохранять найденное его поиском. */
+export const canSearch = (ai) => !!serviceOf(ai).search;
+/** Поиск в интернете. site — искать только на нём. Возвращает { got, queries, pages, refused }. */
+export const searchAi = async (ai, task, site) => {
+  const service = serviceOf(ai);
+  const { text, ...rest } = await service.search(ai[ai.use], task, site);
+  return { got: parse(service, text), ...rest };
 };
 
 const ROUNDS = 6; // запросов к приложению подряд на один вопрос

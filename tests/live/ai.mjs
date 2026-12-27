@@ -4,9 +4,10 @@
 // tariffs.pdf и statement.jpg — снимки одноимённых .html, после правки их надо снять заново.
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { askAi, chatAi, SERVICES } from '../../js/ai.js';
-import { statementTable, tariffTask, tariffValues, termChanges, STATEMENT, TERMS } from '../../js/tasks.js';
+import { askAi, canSearch, chatAi, searchAi, SERVICES } from '../../js/ai.js';
+import { fromPages, planTask, webTask, statementTable, tariffTask, tariffValues, termChanges, STATEMENT, TERMS } from '../../js/tasks.js';
 import { prepare } from '../../js/changes.js';
+import { inText } from '../../js/prepare.js';
 import { hasNumber } from '../../js/conflicts.js';
 import * as D from '../../js/domain.js';
 import { answer, rules, TOOLS } from '../../js/ask.js';
@@ -26,6 +27,29 @@ const MINIMUMS = [13, 18, 34];
 const accepted = (file) => {
   const errors = [...new Set(prepare(state, file).flatMap((r) => r.errors.map((e) => `${r.type}, ${e}`)))];
   return { [`приложение принимает правки без ошибок${errors.length ? ` (${errors.join('; ')})` : ''}`]: !errors.length };
+};
+
+/** Поиск условий настоящего сервиса. В журнал идут только счётчики и коды отказов, не страницы и не ответ. */
+const online = (what) => async (_, ai) => {
+  if (!canSearch(ai)) return {};
+  // Расход считаем по копии ответа: цену проверки больше взять неоткуда
+  const real = globalThis.fetch; const copies = [];
+  globalThis.fetch = async (...a) => { const res = await real(...a); copies.push(res.clone().text()); return res; };
+  const { got, pages, queries, refused } = await searchAi(ai, webTask(what, 'expense'), what.site).finally(() => { globalThis.fetch = real; });
+  const raw = await Promise.all(copies);
+  const tokens = (name) => raw.reduce((sum, s) => sum + Math.max(0, ...[...s.matchAll(new RegExp(`"${name}": ?(\\d+)`, 'g'))].map((m) => Number(m[1]))), 0);
+  const links = raw.reduce((sum, s) => sum + s.split('"web_search_result"').length - 1, 0);
+  const seen = ` (запросов ${queries.length}, ссылок ${links}, страниц ${pages.length}, отказов: ${refused.filter((c) => /^[a-z_]+$/.test(c)).join(', ') || 'нет'}, сервис ${got.found ? '' : 'не '}найден; токенов: ${tokens('input_tokens')} на входе, ${tokens('cache_creation_input_tokens')} и ${tokens('cache_read_input_tokens')} в кэше, ${tokens('output_tokens')} на выходе)`;
+  if (!pages.length) return { [`страницы открыты${seen}`]: false };
+  const { terms, plan, lost } = fromPages(got, pages, refused);
+  const exact = terms.filter((t) => inText(pages.find((p) => p.url === t.url).text, t.quote)).length;
+  const own = (url) => { const { hostname } = new URL(url); return !what.site || hostname === what.site || hostname.endsWith(`.${what.site}`); };
+  return {
+    [`поиск был, страницы открыты${seen}`]: queries.length > 0, 'страницы только с указанного сайта': pages.every((p) => own(p.url)),
+    [`условия есть, источники открыты (условий ${terms.length}, без источника ${lost})`]: terms.length > 0 && lost === 0,
+    // одну-две неточные цитаты приложение само помечает на листе правок
+    [`цитаты дословные, кроме отдельных (${exact} из ${terms.length})`]: exact >= terms.length * 0.9, 'цена подтверждена цитатой': plan?.amount > 0 && plan.currency === 'USD',
+  };
 };
 
 /** Каждая проверка возвращает { что ожидалось: да или нет }. */
@@ -72,6 +96,12 @@ export const CASES = {
     return { 'комиссия 0,8 USDT': values.feeFixed === 0.8 && values.feeCurrency === 'USDT', 'наименьшая сумма 15': values.min === 15, 'лишнего процента нет': !values.feePct };
   },
   'Тарифа на странице нет': async (ask) => ({ 'ответ «не нашлось», число не придумано': (await ask(way('Polygon'), { url: page })).found === false }),
+  'Подписка из текста': async (ask) => {
+    const { plan, terms } = await ask(planTask('expense'), { text: 'Example Music, Family plan. USD 11.99 per month, billed on the 5th. Next payment: January 5, 2027. The subscription renews automatically unless cancelled at least 24 hours before renewal. Support is available by email.' });
+    return { 'сумма, повтор и дата': plan.amount === 11.99 && plan.currency === 'USD' && plan.freq === 'month' && (plan.interval ?? 1) === 1 && plan.start === '2027-01-05', 'автопродление отмечено как важное': terms.some((t) => t.warn && /24/.test(`${t.warn}${t.text}${t.quote}`)) };
+  },
+  'Условия из интернета, GitHub': online({ name: 'GitHub Pro', detail: 'personal account', site: 'github.com' }),
+  'Условия из интернета, Bitwarden': online({ name: 'Bitwarden Premium', detail: 'personal', site: '' }),
   'Чат о данных примера': async (_, ai) => {
     const today = '2026-12-26'; const data = demoState(today); const used = [];
     const o = { rules: rules(today), tools: TOOLS, run: (name, args) => { used.push(name); return answer(data, today, name, args); } };
@@ -105,7 +135,7 @@ export const check = async (ai, log) => {
   for (const [name, run] of Object.entries(CASES)) {
     log(name);
     // тексты ошибок сервиса и разбора — свои, но одна из них повторяет валюту из ответа, поэтому печатаем только известные
-    const results = await run(ask, ai).catch((e) => ({ [/^(Gemini |Claude |Деньги |Достигнут |Слишком |Связь |В этой |Нет связи|У ключа|Такой модели|Лимит|Файл |Документ |Условий |Операций |Тарифа |Ответ |Вопрос )/.test(e.message) ? e.message : 'ответ не удалось разобрать']: false }));
+    const results = await run(ask, ai).catch((e) => ({ [/^(Gemini |Claude |Деньги |Достигнут |Слишком |Связь |В этой |Нет связи|У ключа|Такой модели|Лимит|Файл |Документ |Условий |Операций |Тарифа |Ответ |Вопрос |На открытых |Страницы )/.test(e.message) ? e.message : 'ответ не удалось разобрать']: false }));
     for (const [what, ok] of Object.entries(results)) { log(`  ${ok ? '✓' : '✗'} ${what}`); if (!ok) failed += 1; }
   }
   return failed;

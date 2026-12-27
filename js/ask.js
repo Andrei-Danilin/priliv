@@ -6,7 +6,7 @@ import { filled, isShared, TYPES } from './schema.js';
 import { entries, isNote, noteState, search, topics } from './notes.js';
 import { tidy } from './format.js';
 
-const READS = ['account', 'service', 'tx', 'rule', 'route', 'law', 'term', 'note', 'status', 'filing'];
+const READS = ['account', 'service', 'tx', 'rule', 'goal', 'reserve', 'route', 'law', 'term', 'note', 'status', 'filing'];
 const PERIODS = 12; // последних сроков одной декларации
 const NOTES = 8; // записей базы знаний с текстом в одном ответе
 const ROWS = 50; // операций в одном ответе
@@ -28,8 +28,8 @@ const base = (state) => D.get(state, 'settings')?.base ?? 'USD';
 
 const accounts = (state, _, today) => {
   const f = D.forecast(state, today, 0); const bal = D.balances(state, today);
-  return { date: today, base: f.base, total: sumUp(f.startTotal), available: sumUp(f.startFree), noRate: f.missing,
-    accounts: D.list(state, 'account').map((a) => ({ balance: sumUp(bal[a.id]), ...filled({ name: a.name, service: D.get(state, a.serviceId)?.name, currency: a.currency, hardToWithdraw: a.locked, access: a.access }) })) };
+  return { date: today, base: f.base, total: sumUp(f.startTotal), available: sumUp(f.startFree), setAside: sumUp(f.reserved), noRate: f.missing,
+    accounts: D.list(state, 'account').map((a) => ({ balance: sumUp(bal[a.id]), ...filled({ setAside: sumUp(f.accounts[a.id].reserved) || null, name: a.name, service: D.get(state, a.serviceId)?.name, currency: a.currency, hardToWithdraw: a.locked, access: a.access }) })) };
 };
 
 const forecast = (state, { months }, today) => {
@@ -37,7 +37,7 @@ const forecast = (state, { months }, today) => {
   const orphans = D.orphanRules(state, today).map((r) => r.name);
   return {
     base: f.base, now: { total: sumUp(f.startTotal), available: sumUp(f.startFree) }, noRate: f.missing,
-    months: f.months.map((m) => ({ month: m.month, income: sumUp(m.income), expense: sumUp(m.expense), lostOnTransfers: sumUp(m.loss), endTotal: sumUp(m.end), endAvailable: sumUp(m.endFree) })),
+    months: f.months.map((m) => ({ month: m.month, income: sumUp(m.income), expense: sumUp(m.expense), approximateExpense: sumUp(m.approx), lostOnTransfers: sumUp(m.loss), endTotal: sumUp(m.end), endAvailable: sumUp(m.endFree) })),
     topUp: D.list(state, 'account').flatMap((a) => f.accounts[a.id].topups.map((t) => ({ account: a.name, by: t.date, amount: sumUp(t.amount), currency: a.currency }))),
     withoutAccount: f.unassigned.map((x) => ({ from: x.date, amount: sumUp(x.amount), currency: x.currency, names: x.names })),
     ...(f.lack && { shortage: { date: f.lack.date, amount: sumUp(f.lack.amount), currency: f.base } }),
@@ -48,9 +48,12 @@ const forecast = (state, { months }, today) => {
 const plan = (state, { until }, today) => {
   const far = D.addDays(today, 366); // дальше считать долго, а ответа это не меняет
   const asked = day(until, 'until') ?? D.addDays(today, 60); const to = asked < far ? asked : far;
-  return { until: to, events: D.pending(state, today, to).slice(0, ROWS).map((p) => filled({ name: p.rule.name, kind: p.rule.kind, date: p.date, latest: p.latest === p.date ? null : p.latest, late: p.late, amount: sumUp(p.amount), currency: p.rule.currency, category: p.rule.category, account: nameOf(state, p.rule.accountId), toAccount: nameOf(state, p.rule.toAccountId) })),
+  return { until: to, events: D.pending(state, today, to).slice(0, ROWS).map((p) => filled({ name: p.rule.name, kind: p.rule.kind, date: p.date, latest: p.latest === p.date ? null : p.latest, late: p.late, approximate: p.approx, spent: p.spent ? sumUp(p.spent) : null, amount: sumUp(p.amount), currency: p.rule.currency, category: p.rule.category, account: nameOf(state, p.rule.accountId), toAccount: nameOf(state, p.rule.toAccountId) })),
     monthlyBudgets: D.list(state, 'rule').filter((r) => r.freq === 'budget' && !r.paused).map((r) => ({ name: r.name, category: r.category, amount: sumUp(r.amount), currency: r.currency })) };
 };
+
+const goals = (state, _, today) => ({ goals: D.goals(state, today).map((g) => filled({ name: g.goal.name, need: g.goal.amount, currency: g.goal.currency, until: g.goal.date, comment: g.goal.note, saved: sumUp(g.saved), left: sumUp(g.left), perMonth: sumUp(g.monthly), noRate: g.missing.length ? g.missing : null,
+  where: g.parts.map((p) => ({ account: p.account.name, amount: sumUp(p.amount), currency: p.account.currency })) })) });
 
 const GROUPS = { month: (t) => D.monthOf(t.date), category: (t) => t.category ?? 'без категории', account: (t, s) => nameOf(s, t.accountId) };
 const operations = (state, a) => {
@@ -88,7 +91,7 @@ const conditions = (state, a, today) => {
   const acc = a.account ? account(state, a.account) : null;
   const mine = (t) => !acc || t.accountId === acc.id || (acc.serviceId && t.serviceId === acc.serviceId);
   return {
-    terms: D.list(state, 'term').filter((t) => mine(t) && !(t.to < today)).slice(0, ROWS).map((t) => filled({ account: nameOf(state, t.accountId), service: D.get(state, t.serviceId)?.name, kind: TYPES.term.fields.kind.options[t.kind], value: t.value, unit: t.unit, min: t.min, max: t.max, currency: t.currency, when: t.text, from: t.from, to: t.to, notConfirmed: !t.confirmed })),
+    terms: D.list(state, 'term').filter((t) => mine(t) && !(t.to < today)).slice(0, ROWS).map((t) => filled({ account: nameOf(state, t.accountId), service: D.get(state, t.serviceId)?.name, plan: D.get(state, t.ruleId)?.name, kind: TYPES.term.fields.kind.options[t.kind], value: t.value, unit: t.unit, min: t.min, max: t.max, currency: t.currency, when: t.text, important: t.warn, from: t.from, to: t.to, notConfirmed: !t.confirmed })),
     limits: D.list(state, 'law').filter((l) => l.kind === 'limit' && (!l.serviceId || !acc || l.serviceId === acc.serviceId)).map((l) => filled({ name: l.name, amount: l.amount, currency: l.currency, period: l.period, used: sumUp(D.limitUse(state, l, today).used) })),
   };
 };
@@ -114,9 +117,10 @@ const knowledge = (state, { query, topic }, today) => {
 const str = (description, more) => ({ type: 'string', description, ...more });
 const fn = (name, label, description, properties, run, required = []) => ({ name, label, run, spec: { type: 'function', name, description, parameters: { type: 'object', properties, required } } });
 const LIST = [
-  fn('accounts', 'Счета и остатки', 'Счета, остатки на сегодня, сколько всего и сколько доступно.', {}, accounts),
-  fn('forecast', 'Прогноз', 'Прогноз по месяцам: доход, расход, остаток на конец. Какие счета, когда и на сколько пополнить (topUp).', { months: { type: 'integer', description: 'На сколько месяцев вперёд, 0–12' } }, forecast),
+  fn('accounts', 'Счета и остатки', 'Счета, остатки на сегодня, сколько всего и сколько доступно. Отложенное на цели (setAside) в total и available не входит, а в balance счёта входит.', {}, accounts),
+  fn('forecast', 'Прогноз', 'Прогноз по месяцам: доход, расход (в том числе примерный, approximateExpense), остаток на конец без отложенного на цели. Какие счета, когда и на сколько пополнить (topUp).', { months: { type: 'integer', description: 'На сколько месяцев вперёд, 0–12' } }, forecast),
   fn('plan', 'План и просроченное', 'Ожидаемые доходы, платежи и переводы по плану, что опаздывает, месячные бюджеты.', { until: str('До какой даты, ГГГГ-ММ-ДД. Без неё 60 дней, не дальше года') }, plan),
+  fn('goals', 'Цели', 'На что владелец копит, сколько уже отложено, на каких счетах и сколько осталось.', {}, goals),
   fn('operations', 'Операции', `Прошлые операции: итоги по видам и до ${ROWS} последних записей. Нужны только итоги — укажи group, тогда самих записей не будет. Это лучше, если записи не нужны для ответа.`, {
     kind: str('Вид', { enum: ['income', 'expense', 'transfer'] }), from: str('С даты, ГГГГ-ММ-ДД'), to: str('По дату, ГГГГ-ММ-ДД'), category: str('Категория расхода, точно'), account: str('Название счёта'), text: str('Часть заметки'),
     group: str('Разбить итоги', { enum: Object.keys(GROUPS) }) }, operations),

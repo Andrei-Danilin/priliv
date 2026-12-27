@@ -1,6 +1,6 @@
 import test from 'node:test'; import assert from 'node:assert/strict';
-import { askAi, chatAi, readAi, serviceOf, withKey, withoutKey } from '../js/ai.js';
-import { TERMS, STATEMENT, tariffTask, compareTask } from '../js/tasks.js';
+import { askAi, canSearch, chatAi, readAi, searchAi, serviceOf, withKey, withoutKey } from '../js/ai.js';
+import { TERMS, STATEMENT, tariffTask, compareTask, fromPages, planTask, webTask } from '../js/tasks.js';
 import { TOOLS } from '../js/ask.js';
 
 const ai = { use: 'claude', claude: { key: 'КЛЮЧ' } };
@@ -34,7 +34,7 @@ test('документ: ключ в заголовке, файл внутри, �
   const [, [photo]] = await mock([stream([text('{}')])], () => askAi(ai, STATEMENT, { ...file, mime: 'image/jpeg' })); assert.equal(photo.body.messages[0].content[0].type, 'image');
 });
 test('схемы задач в том виде, который принимает Claude', async () => {
-  for (const task of [TERMS, STATEMENT, tariffTask({ from: 'USD', to: 'ARS' }), compareTask([], [])]) {
+  for (const task of [TERMS, STATEMENT, tariffTask({ from: 'USD', to: 'ARS' }), compareTask([], []), planTask('expense'), webTask({ name: 'Музыка' }, 'expense'), webTask({ name: 'Банк' })]) {
     const [, [{ body }]] = await mock([stream([text('{}')])], () => askAi(ai, task, { text: '' }));
     const walk = (s) => {
       if (s.properties) { assert.equal(s.additionalProperties, false); assert.deepEqual(s.required, Object.keys(s.properties)); Object.values(s.properties).forEach(walk); }
@@ -53,6 +53,25 @@ test('тариф по ссылке: открывается только этот
   assert.deepEqual(got, { found: false }); assert.equal(calls.length, 2); assert.deepEqual(calls[0].body.tools[0].allowed_domains, ['example.com']); assert.deepEqual(calls[0].body.tools[0].allowed_callers, ['direct']);
   assert.match(calls[0].body.messages[0].content, /Solana[\s\S]*https:\/\/example\.com\/fees\?x=1/); assert.deepEqual(calls[1].body.messages.at(-1), { role: 'assistant', content: [fetched] });
   await assert.rejects(mock([() => stream([fetched], 'pause_turn')], () => askAi(ai, task, { url: 'https://example.com/' })), /не дочитал/);
+});
+const page = (url, data, type = 'text') => ({ type: 'web_fetch_tool_result', tool_use_id: 'f', content: { type: 'web_fetch_result', url, content: { type: 'document', source: { type, data } } } });
+test('поиск в интернете: уходит только написанное, источником бывает лишь открытая страница', async () => {
+  const look = { type: 'server_tool_use', id: 's', name: 'web_search', input: { query: 'Музыка цена' } };
+  const terms = [{ kind: 'other', quote: 'Renews  automatically', url: 'https://music.example/terms/#a' }, { kind: 'other', quote: 'x', url: 'https://other.example' }];
+  const answer = { found: true, terms, plan: { amount: 5, currency: 'USD', quote: 'costs $5', url: 'https://music.example/terms' } };
+  const [res, calls] = await mock([stream([look, page('https://music.example/terms', 'It costs $5. Renews automatically')], 'pause_turn'), stream([page('https://music.example/a.pdf', 'AQI=', 'base64'), text(JSON.stringify(answer))])],
+    () => searchAi(ai, webTask({ name: 'Музыка', detail: 'семейный', site: 'music.example' }, 'expense'), 'music.example'));
+  assert.deepEqual(res.queries, ['Музыка цена']); assert.deepEqual(res.pages, [{ url: 'https://music.example/terms', text: 'It costs $5. Renews automatically' }, { url: 'https://music.example/a.pdf', text: '' }]);
+  const { tools, messages } = calls[0].body; assert.deepEqual(tools.map((t) => [t.name, t.allowed_domains, t.allowed_callers]), [['web_search', ['music.example'], ['direct']], ['web_fetch', ['music.example'], ['direct']]]); assert.ok(tools.every((t) => t.max_uses > 0)); assert.deepEqual(calls[0].body.cache_control, { type: 'ephemeral' }); assert.match(messages[0].content, /«Музыка» \(семейный\) на сайте https:\/\/music\.example\//); // адрес в запросе разрешает открыть главную страницу
+  const got = fromPages(res.got, res.pages); assert.equal(got.lost, 1); assert.deepEqual(got.terms.map((t) => t.url), ['https://music.example/terms']); assert.equal(got.plan.amount, 5);
+  assert.equal(fromPages({ ...answer, plan: { ...answer.plan, quote: 'costs $4' } }, res.pages).plan, null); // цены на странице нет — в форму она не попадёт
+  for (const bad of [{ found: false, terms }, { found: true, terms: [terms[1]] }, null]) assert.throws(() => fromPages(bad, res.pages), /не нашлось/);
+  // сайт не пустил: причина видна, а не «условий нет»
+  const [shut] = await mock([stream([{ type: 'web_fetch_tool_result', tool_use_id: 'f', content: { type: 'web_fetch_tool_result_error', error_code: 'url_not_allowed' } }, text('{"found":false}')])], () => searchAi(ai, webTask({ name: 'Банк' }), ''));
+  assert.deepEqual([shut.pages, shut.refused], [[], ['url_not_allowed']]); assert.throws(() => fromPages(shut.got, shut.pages, shut.refused), /не пускает агента/); assert.deepEqual(res.refused, []);
+  const [, [free]] = await mock([stream([text('{}')])], () => searchAi(ai, webTask({ name: 'Банк' }), '')); assert.ok(free.body.tools.every((t) => !('allowed_domains' in t)));
+  assert.ok(canSearch(ai)); assert.ok(!canSearch({ use: 'gemini', gemini: { key: 'g' } }));
+  await assert.rejects(mock([error(400, 'invalid_request_error', 'Web search is not enabled for this organization.')], () => searchAi(ai, webTask({ name: 'Банк' }), '')), /выключен поиск/);
 });
 test('понятные ошибки, ключа и текста сервера в них нет', async () => {
   const bad = [[error(401, 'authentication_error', 'invalid КЛЮЧ'), /не принял ключ/], [error(401, 'authentication_error', 'CORS requests are not allowed for this Organization'), /запрещены запросы из браузера/],

@@ -11,6 +11,7 @@ import { fetchRates, complete, ARS_SOURCES } from './rates.js';
 import { esc, field, day } from './format.js';
 import { home, plan, forecastView, remindersView, chartData, operations } from './views.js';
 import { incomesSheet, lawsSheet, lawForm, filingSheet, moneySheet } from './incomes.js';
+import { goalForm } from './goals.js';
 import { reminderForm, doneReminder } from './reminders.js';
 import { watchSheet, statusSheet, statusLabel, FORMS } from './visibility.js';
 import { drawChart } from './chart.js';
@@ -25,7 +26,7 @@ import { forAgent } from './agent.js';
 import { modulesSheet, moduleSheet } from './modules.js';
 import { INBOX, settle, waiting } from './inbox.js';
 import { readAi, serviceOf } from './ai.js';
-import { aiForm, readerSheet } from './reader.js';
+import { aiForm, planSheet, readerSheet, reviewAll, webSheet } from './reader.js';
 import { chatSheet } from './chat.js';
 import { demoState } from './demo.js';
 
@@ -52,6 +53,10 @@ const app = {
   settle(id, result) { app.inbox = settle(app.inbox, id, result); render(); scheduleSync(); },
   saveAi: async (ai) => { app.ai = ai; await saveOwn('ai', ai); render(); },
   setAi: (done) => aiForm(app, done),
+  /** Документ и проверка в интернете из формы плана: лист поверх формы, введённое в ней остаётся. */
+  readPlan: (o) => over(() => planSheet(app, o)),
+  checkWeb: (o) => over(() => webSheet(app, o)),
+  reviewAll: (list) => reviewAll(app, list, shut),
   read: () => over(() => readerSheet(app, undefined, shut)),
   /** Шифрует файлы и кладёт на устройство. Возвращает записи, их прикладывает к документу D.addFiles. */
   keep: async (sources) => {
@@ -622,6 +627,8 @@ const ACTIONS = {
   add: () => txForm(app),
   compare: () => compareSheet(app),
   subscription: () => ruleForm(app, { preset: { category: D.SUBSCRIPTIONS } }),
+  approx: () => ruleForm(app, { preset: { approx: true, interval: 12 } }),
+  goal: (d) => goalForm(app, D.get(app.state, d.id)),
   knowledge: () => knowledgeSheet(app),
   watch: () => watchSheet(app),
   incomes: () => incomesSheet(app),
