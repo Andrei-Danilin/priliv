@@ -183,7 +183,7 @@ const CASES = {
     await p.fill('#sheet [name=name]', '<b>Комиссии</b> биржи'); assert.equal(await p.getAttribute('#sheet [name=text]', 'maxlength'), '4000'); await p.fill('#sheet [name=text]', 'Вывод стоит дороже ввода'); await p.fill('#sheet [name=topic]', 'Моя тема');
     await p.selectOption('#sheet [name=target]', { label: 'Счёт: Счёт А' }); await p.fill('#sheet [name=to]', '2026-12-01'); await p.fill('#sheet [name=source]', 'https://example.com/x');
     await p.click('#sheet summary'); await p.fill('#sheet [name=page]', '7'); await p.fill('#sheet [name=quote]', 'Комиссия за вывод'); await p.click('#sheet [type=submit]');
-    await p.locator('#sheet h2', { hasText: 'База знаний' }).waitFor(); assert.match(await found(), /<b>Комиссии<\/b> биржи[^]*Счёт А[^]*было верно до/);
+    await p.locator('#sheet h2', { hasText: 'База знаний' }).waitFor(); assert.match(await found(), /Счёт А[^]*<b>Комиссии<\/b> биржи[^]*было верно до/);
     // поиск переживает правку записи
     await p.fill('#sheet [name=q]', 'комиссия вывод'); assert.match(await found(), /биржи/); await p.click('#sheet [data-id]'); assert.equal(await p.getAttribute('#sheet a.btn', 'href'), 'https://example.com/x');
     await p.fill('#sheet [name=to]', ''); await p.click('#sheet [type=submit]'); await p.locator('#sheet [name=q]').waitFor(); assert.equal(await p.inputValue('#sheet [name=q]'), 'комиссия вывод'); assert.doesNotMatch(await found(), /было верно/);
@@ -844,6 +844,12 @@ const CASES = {
       await go(); await title('Проверь правки'); assert.match(await p.locator('[data-sum]').innerText(), /Отмечено 3 из 3\. Важных: 1/); assert.match(await p.locator('#sheet .rows li').first().innerText(), /Важно\. Продлевается само/); await narrow(p, `72-plan-review-${k}`);
       const first = p.locator('#sheet .rows li').first(); assert.doesNotMatch(await S(p).innerText(), /Renews automatically|Страница/); await first.locator('[data-more]').click(); assert.match(await first.innerText(), /Страница: 3[\s\S]*Цитата: Renews automatically/); assert.ok(await first.locator('input').isChecked()); await narrow(p, `72-plan-more-${k}`); await go(); await S(p).waitFor({ state: 'hidden' });
       const items = Object.values(await savedItems(p)); const rule = items.find((i) => i.type === 'rule'); assert.equal(rule.amount, 11.99); assert.equal(items.filter((i) => i.ruleId === rule.id).length, 3); assert.equal(items.filter((i) => i.type === 'file').length, 1);
+      // в базе знаний всё это под названием подписки, после переименования — под новым
+      const heading = async () => { await p.click('.book'); const t = await p.locator('#sheet [data-group] .main').first().innerText(); assert.equal(await p.locator('#sheet details.group').first().locator('[data-id]').count(), 3); if (k === 'light') await narrow(p, '77-knowledge-sub'); await shutAll(p); return t; };
+      const rename = async (from, to) => { await p.locator('main [data-act=rule]', { hasText: from }).click(); await p.fill('#sheet [name=name]', to); await go(); await S(p).waitFor({ state: 'hidden' }); };
+      // общий разбор документа тоже умеет отнести его к записи плана
+      await p.click('.book'); await p.click('#sheet [data-agent]'); await p.click('#sheet [data-read]'); await title('Документ'); assert.ok((await p.locator('#sheet [name=place] option').allInnerTexts()).includes('Расход: Музыка <b>')); await shutAll(p);
+      assert.match(await heading(), /^Музыка <b>\n/); await rename('Музыка', 'Песни'); assert.match(await heading(), /^Песни\n/); await rename('Песни', 'Музыка <b>');
       // проверка в интернете той же подписки: уходит только лист, непроверенный источник отброшен, повтор найден
       claude.asked = []; const url = 'https://music.example/terms';
       claude.replies = [[[{ type: 'server_tool_use', id: 's', name: 'web_search', input: { query: 'Музыка условия' } }, { type: 'web_fetch_tool_result', tool_use_id: 'f', content: { type: 'web_fetch_result', url, content: { type: 'document', source: { type: 'text', data: 'Costs USD 14 per year. No refunds after trial.' } } } },

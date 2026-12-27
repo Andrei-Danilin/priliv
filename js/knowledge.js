@@ -19,8 +19,8 @@ const row = (e, group) => {
   const side = !e.own ? e.value : [group?.name, group?.section].includes(e.topic) ? '' : e.topic;
   return `<button type="button" class="row ${e.old ? 'off' : ''}" data-id="${esc(e.item.id)}"><span class="main">${esc(e.title)}${small.map((t) => `<small>${esc(t)}</small>`).join('')}${state}</span><span class="amt soft">${esc(side)}</span></button>`;
 };
-/** Одна запись показывается сразу, несколько — сворачиваются под общим названием. */
-const block = (g, open) => (g.list.length === 1 ? row(g.list[0]) : `<details class="group" ${open ? 'open' : ''}><summary class="row" data-group="${esc(g.key)}"><span class="main">${esc(g.name)}${g.important ? `<em class="warn">важное: ${g.important}</em>` : ''}${g.check ? `<em>пора проверить: ${g.check}</em>` : ''}</span><span class="amt soft">${g.list.length}</span></summary>${g.list.map((e) => row(e, g)).join('')}</details>`);
+/** Записи сворачиваются под названием подписки, дохода, расхода, счёта или темы. */
+const block = (g, open) => (g.plain ? row(g.list[0]) : `<details class="group" ${open ? 'open' : ''}><summary class="row" data-group="${esc(g.key)}"><span class="main">${esc(g.name)}${g.important ? `<em class="warn">важное: ${g.important}</em>` : ''}${g.check ? `<em>пора проверить: ${g.check}</em>` : ''}</span><span class="amt soft">${g.list.length}</span></summary>${g.list.map((e) => row(e, g)).join('')}</details>`);
 const sections = (list, isOpen) => list.map((s) => `<section><h3>${s.name}</h3><ul class="rows">${s.groups.map((g) => `<li>${block(g, isOpen(g))}</li>`).join('')}</ul></section>`).join('');
 
 const EMPTY = 'Запиши сюда то, что иначе приходится искать заново: как перевести деньги, какие документы просит банк, что и когда сдаёт ИП.';
@@ -72,10 +72,10 @@ export const knowledgeSheet = (app) => {
 const noteForm = (app, note, topic) => {
   const { state } = app;
   const n = note ?? { topic, checkedOn: app.today };
-  const by = (type, key, word) => D.list(state, type).sort((a, b) => a.name.localeCompare(b.name)).map((x) => [`${key}:${x.id}`, `${word}: ${x.name}`]);
+  const by = (type, key, word, fits = () => true) => D.list(state, type).filter(fits).sort((a, b) => a.name.localeCompare(b.name)).map((x) => [`${key}:${x.id}`, `${word}: ${x.name}`]);
   const at = TARGETS.find((k) => n[k]);
   const start = at ? `${at}:${n[at]}` : '';
-  const targets = [['', 'Не указан'], ...by('service', 'serviceId', 'Сервис'), ...by('account', 'accountId', 'Счёт'), ...by('rule', 'ruleId', 'План')];
+  const targets = [['', 'Не указан'], ...by('service', 'serviceId', 'Сервис'), ...by('account', 'accountId', 'Счёт'), ...['expense', 'income', 'transfer'].flatMap((k) => by('rule', 'ruleId', TYPES.rule.fields.kind.options[k], (x) => x.kind === k))];
   if (!targets.some(([k]) => k === start)) targets.push([start, 'Удалённая запись']);
   const known = [...new Set([...TOPICS, ...topics(entries(state, app.today))])];
   const docs = D.list(state, 'doc').sort((a, b) => a.name.localeCompare(b.name)).map((d) => [d.id, d.name]);
