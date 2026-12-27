@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as D from '../js/domain.js';
 import { problems } from '../js/schema.js';
-import { entries, search, topics, noteState, TOPICS } from '../js/notes.js';
+import { entries, grouped, search, topics, noteState, TOPICS } from '../js/notes.js';
 import { forAgent } from '../js/agent.js';
 import { prepare, FORMAT } from '../js/changes.js';
 import { snapshot } from '../js/snapshot.js';
@@ -100,4 +100,24 @@ test('записи не видны агенту, модулям и чату бе
   assert.match(JSON.stringify(forAgent(st, { today, priv: true })), /СЕКРЕТ/);
   assert.doesNotMatch(JSON.stringify(snapshot(st, { today, reads: ['note'] })), /СЕКРЕТ/);
   for (const t of TOOLS) assert.doesNotMatch(JSON.stringify(answer(st, today, t.name, { from: 'Счёт А', to: 'Счёт А', amount: 1 })), /СЕКРЕТ/, t.name);
+});
+
+const sub = { id: 'sub', type: 'rule', kind: 'expense', name: 'Домен example.com', amount: 12, currency: 'USD', freq: 'month', interval: 12, start: '2027-05-01', category: D.SUBSCRIPTIONS };
+const shape = (list, o) => grouped(list, o).map((s) => [s.name, ...s.groups.map((g) => [g.name, ...ids(g.list)])]);
+test('записи собираются по подписке, банку и счёту, остальные — по теме', () => {
+  const st = make(bank, acc, sub, { ...sub, id: 'gift', name: 'Подарки', category: 'Другое' }, { id: 'own', type: 'account', name: 'Сейф', currency: 'EUR', opening: 0 },
+    { id: 'd', type: 'doc', kind: 'terms', name: 'Домен example.com', ruleId: 'sub', date: today }, { id: 't', type: 'term', kind: 'upkeep', ruleId: 'sub', value: 12, unit: 'sum', currency: 'USD', warn: 'Продлится само', docId: 'd' },
+    note('old', { ruleId: 'sub', docId: 'd' }), note('byDoc', { docId: 'd' }), note('gone', { ruleId: 'нет', serviceId: 's' }), note('acc', { accountId: 'a', topic: 'Налоги', to: '2026-01-01' }), note('safe', { accountId: 'own' }),
+    note('plan', { ruleId: 'gift' }), note('tax', { topic: 'Налоги' }), note('mine', { topic: 'моя тема' }), note('mine2', { topic: 'Моя тема' }), note('none'));
+  const all = entries(st, today);
+  assert.deepEqual(shape(all), [['Подписки', ['Домен example.com', 'byDoc', 'old', 't', 'd']], ['План', ['Подарки', 'plan']], ['Банки и счета', ['Банк А', 'acc', 'gone', 's'], ['Сейф', 'safe']],
+    ['По темам', ['Налоги', 'tax'], ['Моя тема', 'mine2', 'mine'], ['Без темы', 'none']]]);
+  const [subs, , banks] = grouped(all).map((s) => s.groups[0]); assert.deepEqual([subs.important, subs.check, banks.check], [1, 0, 1]);
+  // запись без темы находится по теме своей подписки, название не повторяется
+  assert.deepEqual(ids(search(all, { topic: 'Подписки' })).sort(), ['byDoc', 'd', 'old', 't']); assert.deepEqual(all.find((e) => e.item.id === 'old').small, ['Домен example.com']);
+  assert.deepEqual(all.find((e) => e.item.id === 'byDoc').links, ['Домен example.com']);
+});
+test('в поиске порядок групп задаёт совпадение, а не алфавит', () => {
+  const st = make(bank, note('text', { text: 'лимит', serviceId: 's' }), note('title', { name: 'Лимит', topic: 'Налоги' }));
+  assert.deepEqual(shape(search(entries(st, today), { q: 'лимит' }), { ranked: true }), [['По темам', ['Налоги', 'title']], ['Банки и счета', ['Банк А', 'text']]]);
 });
