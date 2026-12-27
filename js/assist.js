@@ -1,0 +1,75 @@
+// Помощник в форме плана: заполнить из документа, проверить условия в интернете, показать важное.
+// Сам ничего не записывает: поля видит и сохраняет владелец, условия после сохранения идут на лист правок.
+import * as D from './domain.js';
+import { webUrl } from './schema.js';
+import { esc } from './format.js';
+import { planItems, split } from './fill.js';
+import { termChanges } from './tasks.js';
+import { verify, verifyPages } from './prepare.js';
+
+/** Важное из условий. Слово «Важно» стоит в тексте: цвет не единственный знак. */
+export const important = (terms) => (terms.length ? `<div class="alert warn" data-important><b>Важно</b>${terms.map((t) => `<p>${esc(t.warn)}</p>`).join('')}</div>` : '');
+/** Что ушло в поиск и какие страницы открывал агент. */
+export const trail = ({ queries, pages }) => `<details class="more"><summary>Запросы и страницы</summary>${queries.map((q) => `<p class="note">Поиск: ${esc(q)}</p>`).join('')}${pages.map(({ url }) => (webUrl(url) ? `<p class="note"><a href="${esc(webUrl(url))}" target="_blank" rel="noopener noreferrer">${esc(url)}</a></p>` : '')).join('')}</details>`;
+
+/** Прочитанное → файл правок и то, что нужно листу правок: исходник и сверка цитат. place — к чему относятся условия, bare — сохранить документ и без условий. */
+export const toReview = ({ got, by, source, pasted, web }, place, today, bare = false) => {
+  const file = termChanges(got, { place, today, text: pasted, by, web: web?.name, bare });
+  return { file, more: { source, ...(web && verifyPages(web.pages, file)), ...(pasted && verify([pasted], file)) } };
+};
+
+/**
+ * Блок для формы расхода или дохода. once — можно ли записи быть разовой, repeat — повтор записи → поля формы.
+ * Возвращает { html, bind(form), touch(имя поля), has(имя поля), reviews(id записи) }.
+ */
+export const assist = (app, { rule, kind, once, repeat }) => {
+  const found = []; // прочитанное: { got, by, source?, pasted?, web?, fill, differ, note }
+  const touched = new Set();
+  const papers = rule ? D.papersOf(app.state, rule.id) : [];
+  const html = `${important(D.warnings(papers, app.today))}
+    ${app.demo ? '' : '<div class="chips hints" data-assist><button type="button" data-ask="doc">Заполнить из документа</button><button type="button" data-ask="web">Проверить условия в интернете</button></div><div data-found role="status"></div>'}
+    ${papers.length ? `<button type="button" class="btn ghost" data-papers>Условия и документы: ${papers.length}</button>` : ''}`;
+
+  const put = (form, { key, values }) => {
+    for (const [k, x] of Object.entries(key === 'repeat' ? repeat(values) : values)) { if (form.elements[k]) form.elements[k].value = x; touched.add(k); }
+    if (key === 'end') form.elements.end.closest('details').open = true;
+  };
+  const block = (x, i) => {
+    const terms = x.got.terms ?? [];
+    const rest = terms.length + (x.got.notes?.length ?? 0);
+    return `<section><h3>${x.web ? `В интернете: ${esc(x.web.name)}` : esc(x.got.name || 'Из документа')}</h3>
+      <p class="note">${x.fill.length ? `Заполнено: ${x.fill.map((f) => `${f.label.toLowerCase()} — ${esc(f.text)}`).join(', ')}. Сверь перед сохранением.` : 'В форме ничего не изменилось.'}${x.got.plan?.quote && x.fill.concat(x.differ).some((f) => f.key === 'price') ? ` «${esc(x.got.plan.quote)}»` : ''}${x.note ? ` ${esc(x.note)}` : ''}</p>
+      ${x.differ.map((f, n) => `<p>${esc(f.label)}: ${x.web ? 'на сайте' : 'в документе'} <b>${esc(f.text)}</b>, у тебя иначе.</p><button type="button" class="btn ghost" data-take="${i}:${n}">Взять ${esc(f.text)}</button>`).join('')}
+      ${important(terms.filter((t) => t.warn))}
+      <p class="note">${rest ? `Условий и заметок: ${rest}. После «Сохранить» увидишь их списком и выберешь нужные.` : x.web ? 'Других условий не нашлось.' : 'Условий в документе нет, сохранится сам документ.'}${x.web?.lost ? ` Отброшено без подтверждения: ${x.web.lost}.` : ''}</p>
+      ${x.web ? trail(x.web) : ''}</section>`;
+  };
+  const show = (form) => {
+    form.querySelector('[data-found]').innerHTML = found.map(block).join('');
+    form.dispatchEvent(new Event('input')); // подписи и видимость полей зависят от подставленного
+  };
+  const bind = (form) => {
+    const take = (x) => {
+      const { items, note } = planItems(x.got.plan, { currencies: D.currencies(app.state), today: app.today });
+      const fits = items.filter((i) => form.elements[Object.keys(i.key === 'repeat' ? { freq: 1 } : i.values)[0]] && !(i.values.freq === 'once' && !once));
+      const { fill, differ } = split(fits.map((i) => (i.key === 'repeat' ? { ...i, raw: i.values, values: repeat(i.values) } : i)), Object.fromEntries(new FormData(form)), { touched, saved: !!rule });
+      const back = (i) => (i.raw ? { ...i, values: i.raw } : i);
+      fill.forEach((i) => put(form, back(i)));
+      found.push({ ...x, note, fill, differ: differ.map(back) });
+      show(form);
+    };
+    form.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-ask],[data-take],[data-papers]');
+      if (!b) return;
+      if (b.dataset.take) {
+        const [i, n] = b.dataset.take.split(':').map(Number);
+        put(form, found[i].differ[n]); found[i].fill.push(...found[i].differ.splice(n, 1)); show(form);
+      } else if (b.dataset.ask === 'doc') app.readPlan({ kind, take });
+      else if (b.dataset.ask) app.checkWeb({ name: form.elements.name.value.trim(), site: form.elements.url?.value ?? '', kind, take });
+      else app.papers(rule.id);
+    });
+  };
+  /** Правки по прочитанному, для уже сохранённой записи плана. Из интернета без условий сохранять нечего. */
+  const reviews = (ruleId) => found.filter((x) => !x.web || x.got.terms.length).map((x) => toReview(x, { ruleId }, app.today, !x.web));
+  return { html, bind, touch: (name) => name && touched.add(name), has: (name) => touched.has(name), reviews };
+};

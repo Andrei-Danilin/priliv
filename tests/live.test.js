@@ -19,6 +19,7 @@ const good = (body) => {
   const text = JSON.stringify(body);
   if (text.includes('application/pdf') && text.length > 130000) return { name: 'Условия', date: '2026-10-01', terms: LONG.map(([page, value]) => term({ value, unit: 'sum', page })), notes: [] };
   if (text.includes('application/pdf')) return { name: 'Тарифы', date: '2026-03-01', terms: [term({ value: 1.5, min: 25, max: 180 }), term({ value: 4.5, unit: 'sum' }), term({ value: 2 })] };
+  if (text.includes('Example Music')) return { terms: [term({ warn: 'Отказаться нужно за 24 часа' })], plan: { amount: 11.99, currency: 'USD', freq: 'month', interval: 1, start: '2027-01-05' } };
   if (text.includes('image/jpeg')) return { opening: 1000, closing: 1603.2, rows: [['2026-11-03', -42.3], ['2026-11-10', 1250], ['2026-11-12', -600], ['2026-11-28', -4.5]].map(([date, amount]) => ({ date, amount, text: 'x', currency: 'USD' })) };
   return text.includes('Solana') ? { found: true, feeFixed: 0.8, feeCurrency: 'USDT', min: 15, quote: '0,8 USDT' } : { found: false };
 };
@@ -32,7 +33,8 @@ const answer = (got) => new Response(JSON.stringify({ steps: [{ type: 'model_out
 test('верные ответы проходят, неверные считаются, лишнее в журнал не попадает', async () => {
   const [ok, out] = await run((b) => (b.system_instruction ? (/по ИП|просит банк/.test(b.input[0].content?.[0].text) ? base : chat)(b) : answer(good(b)))); assert.equal(ok, 0, out);
   const [bad, log] = await run(() => answer({ found: true, quote: 'УТЕЧКА', feeFixed: 1, feeCurrency: 'УТЕЧКА', terms: [term({ value: 9, quote: 'УТЕЧКА' })], rows: [{ date: 'УТЕЧКА', amount: 1 }] }));
-  assert.ok(bad >= Object.keys(CASES).length); assert.ok(!/УТЕЧКА|СЕКРЕТ/.test(log), log);
+  assert.ok(bad >= Object.keys(CASES).length - 1); // искать в интернете Gemini не умеет, эта проверка для него пустая
+  assert.ok(!/УТЕЧКА|СЕКРЕТ/.test(log), log);
   const [, denied] = await run(() => new Response('{"error":{"message":"СЕКРЕТ"}}', { status: 403 })); assert.match(denied, /У ключа нет доступа/); assert.ok(!denied.includes('СЕКРЕТ'));
 });
 test('ключи видны одному workflow, и тот запускается только вручную', () => {

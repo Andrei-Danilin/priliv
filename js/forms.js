@@ -1,6 +1,7 @@
 import * as D from './domain.js';
 import { TYPES, carry, webUrl } from './schema.js';
 import { esc, field, tidy, num, pct, fine, about, money, day, dayYear, plural } from './format.js';
+import { assist } from './assist.js';
 import { frequent, lastLike, lastWay, transferHints, remindDate, remindTexts } from './hints.js';
 
 const dlg = () => document.getElementById('sheet');
@@ -540,6 +541,11 @@ export const accountForm = (app, acc) => {
 };
 
 // ---------- правило плана ----------
+const sureText = (state, ruleId, today) => {
+  const kept = D.remindersOf(state, { ruleId }, today).length;
+  if (D.papersOf(state, ruleId).length) return `Точно удалить? Удалятся и её условия с документами${kept ? ', напоминания останутся' : ''}`;
+  return kept ? KEPT : undefined;
+};
 export const ruleForm = (app, { rule, kind = 'expense', preset } = {}) => {
   const { state } = app;
   const accounts = D.list(state, 'account');
@@ -555,6 +561,7 @@ export const ruleForm = (app, { rule, kind = 'expense', preset } = {}) => {
   const cats = [...new Set([...D.categories(state), ...(r.category ? [r.category] : [])])];
   let curTouched = !!r.currency;
   let catTouched = !!r.category;
+  const helper = r.kind === 'transfer' ? null : assist(app, { rule, kind: r.kind, once: !sub, repeat: repeatFields });
   const remind = remindBlock(app, rule ? { ruleId: rule.id } : null, (v) => {
     let rep = { freq: 'once' };
     try { rep = readRepeat(v); } catch { /* свой период ещё не введён */ }
@@ -565,6 +572,7 @@ export const ruleForm = (app, { rule, kind = 'expense', preset } = {}) => {
     title: sub ? (rule ? 'Подписка' : 'Новая подписка') : rough ? 'Примерная трата' : rule ? names[r.kind] : `${names[r.kind]} в план`,
     focus: rule || r.name ? null : '[name=name]',
     body: `${input('Название', 'name', r.name, `required maxlength="60" autocomplete="off" placeholder="${{ income: 'Зарплата, контракт', expense: sub ? 'Музыка, облако, связь' : rough ? 'Подарки, день рождения, отпуск' : 'Аренда, школа, еда', transfer: 'Пополнение счёта' }[r.kind]}"`)}
+      ${helper?.html ?? ''}
       <div class="two">${input('Сумма', 'amount', field(r.amount), `${NUM} placeholder="0"`)}${select('Валюта', 'currency', D.currencies(state).map((c) => [c, c]), currency)}</div>
       ${r.kind === 'expense' ? `<div data-approx>${check('Сумма примерная', 'approx', r.approx, 'Войдёт в прогноз с пометкой ≈. Трат по ней можно записать несколько, пока не закроешь.')}</div>` : ''}
       ${chips(r.kind === 'income' ? 'На счёт' : 'Со счёта', 'accountId', [...accOpts(state), ...(r.kind === 'expense' ? [['', 'Решу при оплате']] : [])], accountId)}
@@ -586,6 +594,7 @@ export const ruleForm = (app, { rule, kind = 'expense', preset } = {}) => {
         ${check('На паузе', 'paused', r.paused, 'Не учитывать в прогнозе.')}
       </details>`,
     onInput: (v, form, target) => {
+      helper?.touch(target?.name);
       showIf(form, '[data-budget]', v.freq === 'budget');
       showIf(form, '[data-later]', v.accountId === '');
       showIf(form, '[data-custom]', v.freq === 'custom');
@@ -598,8 +607,8 @@ export const ruleForm = (app, { rule, kind = 'expense', preset } = {}) => {
         if (hit) form.elements.category.value = hit;
       }
       showIf(form, '[data-approx]', D.canApprox({ ...rule, kind: r.kind, freq: ['once', 'budget'].includes(v.freq) ? v.freq : 'month', category: v.category }));
-      if (r.kind === 'expense') showIf(form, '[data-url]', !!r.url || form.elements.category.value === D.SUBSCRIPTIONS);
-      if (target?.name === 'accountId' && v.accountId && !curTouched) form.elements.currency.value = D.get(state, v.accountId).currency;
+      if (r.kind === 'expense') showIf(form, '[data-url]', !!r.url || !!v.url || target?.name === 'url' || form.elements.category.value === D.SUBSCRIPTIONS);
+      if (target?.name === 'accountId' && v.accountId && !curTouched && !helper?.has('currency')) form.elements.currency.value = D.get(state, v.accountId).currency;
     },
     onSave: (v) => {
       const name = v.name.trim();
@@ -637,11 +646,17 @@ export const ruleForm = (app, { rule, kind = 'expense', preset } = {}) => {
       const twin = D.budgetClash(rules, next).find((x) => !known.has(x.id));
       if (twin) throw new Error(`На категорию «${next.category}» уже есть бюджет «${twin.name}». Измени его или выбери другую категорию`);
       app.commit((x) => remind.save(D.put(x, D.reschedule(rule, next, app.today)), { ruleId: next.id }), 'План обновлён');
+      // Условия из прочитанного проверяет владелец, когда запись, к которой они относятся, уже есть
+      const reviews = helper?.reviews(next.id) ?? [];
+      if (!reviews.length) return true;
+      app.reviewAll(reviews);
+      return false;
     },
     onDelete: rule && (() => app.commit((s) => D.remove(s, rule.id), 'Удалено из плана')),
-    sure: rule && D.remindersOf(state, { ruleId: rule.id }, app.today).length ? KEPT : undefined,
+    sure: rule && sureText(state, rule.id, app.today),
   });
   remind.start(s.form);
+  helper?.bind(s.form);
 };
 
 /** Прошлая оплата этой записи плана и её обмен, если счета обоих ещё есть. */

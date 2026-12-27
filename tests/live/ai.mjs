@@ -4,9 +4,10 @@
 // tariffs.pdf и statement.jpg — снимки одноимённых .html, после правки их надо снять заново.
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { askAi, chatAi, SERVICES } from '../../js/ai.js';
-import { statementTable, tariffTask, tariffValues, termChanges, STATEMENT, TERMS } from '../../js/tasks.js';
+import { askAi, canSearch, chatAi, searchAi, SERVICES } from '../../js/ai.js';
+import { fromPages, planTask, webTask, statementTable, tariffTask, tariffValues, termChanges, STATEMENT, TERMS } from '../../js/tasks.js';
 import { prepare } from '../../js/changes.js';
+import { inText } from '../../js/prepare.js';
 import { hasNumber } from '../../js/conflicts.js';
 import * as D from '../../js/domain.js';
 import { answer, rules, TOOLS } from '../../js/ask.js';
@@ -72,6 +73,17 @@ export const CASES = {
     return { 'комиссия 0,8 USDT': values.feeFixed === 0.8 && values.feeCurrency === 'USDT', 'наименьшая сумма 15': values.min === 15, 'лишнего процента нет': !values.feePct };
   },
   'Тарифа на странице нет': async (ask) => ({ 'ответ «не нашлось», число не придумано': (await ask(way('Polygon'), { url: page })).found === false }),
+  'Подписка из текста': async (ask) => {
+    const { plan, terms } = await ask(planTask('expense'), { text: 'Example Music, Family plan. USD 11.99 per month, billed on the 5th. Next payment: January 5, 2027. The subscription renews automatically unless cancelled at least 24 hours before renewal. Support is available by email.' });
+    return { 'сумма, повтор и дата': plan.amount === 11.99 && plan.currency === 'USD' && plan.freq === 'month' && (plan.interval ?? 1) === 1 && plan.start === '2027-01-05', 'автопродление отмечено как важное': terms.some((t) => t.warn && /24/.test(`${t.warn}${t.text}${t.quote}`)) };
+  },
+  'Условия из интернета': async (_, ai) => {
+    if (!canSearch(ai)) return {};
+    const { got, pages, queries } = await searchAi(ai, webTask({ name: 'GitHub Pro', detail: 'personal account', site: 'github.com' }, 'expense'), 'github.com');
+    const { terms, plan, lost } = fromPages(got, pages);
+    return { 'поиск был, страницы открыты': queries.length > 0 && pages.length > 0, 'страницы только с указанного сайта': pages.every((p) => /(^|\.)github\.com$/.test(new URL(p.url).hostname)), 'условия есть, источники открыты': terms.length > 0 && lost === 0,
+      'цитаты дословные': terms.every((t) => inText(pages.find((p) => p.url === t.url).text, t.quote)), 'цена подтверждена цитатой': plan?.amount > 0 && plan.currency === 'USD' };
+  },
   'Чат о данных примера': async (_, ai) => {
     const today = '2026-12-26'; const data = demoState(today); const used = [];
     const o = { rules: rules(today), tools: TOOLS, run: (name, args) => { used.push(name); return answer(data, today, name, args); } };

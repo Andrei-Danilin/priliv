@@ -1,44 +1,49 @@
 // Документы счёта и условия из них: комиссии, лимиты, сроки. Исходники лежат отдельными зашифрованными файлами.
 import * as D from './domain.js';
-import { TYPES, carry, fresh, filled } from './schema.js';
+import { TYPES, carry, fresh, filled, webUrl } from './schema.js';
 import { esc, dayYear, plural, raw, termValue } from './format.js';
 import { FILE_LIMIT, pictureType, readSource } from './files.js';
 import { importSheet } from './import.js';
-import { readerSheet } from './reader.js';
+import { readerSheet, webReview } from './reader.js';
 import { toB64 } from './crypto.js';
 import { sheet, over, shut, input, select, seg, showIf, uid } from './forms.js';
 
 const opts = (type, field) => Object.entries(TYPES[type].fields[field].options);
 const label = (type, field, v) => TYPES[type].fields[field].options[v] ?? '';
-const TERM_FORM = 'kind value unit min max currency text from to docId page quote confirmed'.split(' ');
+const TERM_FORM = 'kind value unit min max currency text warn from to docId page quote confirmed'.split(' ');
 const DOC_FORM = 'kind name date from to original'.split(' ');
 
 
-/** Записи счёта и его сервиса. */
-const papersOf = (state, type, acc) => D.list(state, type).filter((i) => i.accountId === acc.id || (acc.serviceId && i.serviceId === acc.serviceId));
+/** Записи счёта и его сервиса или записи плана. */
+const papersOf = (state, type, acc) => D.list(state, type).filter((i) => i.accountId === acc.id || i.ruleId === acc.id || (acc.serviceId && i.serviceId === acc.serviceId));
 export const docsOf = (state, acc) => papersOf(state, 'doc', acc).sort((a, b) => ((a.date ?? a.to) < (b.date ?? b.to) ? 1 : -1));
 
-/** Всё, что известно об условиях счёта: его собственные записи и записи его сервиса. */
+/** К чему привязать новую запись. */
+const placeOf = (x) => ({ [x.type === 'rule' ? 'ruleId' : 'accountId']: x.id });
+
+/** Всё, что известно об условиях счёта или записи плана: собственные записи и записи сервиса. */
 export const papersSheet = (app, accountId) => {
   const { state, today } = app;
   const acc = D.get(state, accountId);
   const mine = (type) => papersOf(state, type, acc);
+  const plan = acc.type === 'rule';
   const old = (t) => !!t.to && t.to < today;
-  const terms = mine('term').sort((a, b) => old(a) - old(b) || label('term', 'kind', a.kind).localeCompare(label('term', 'kind', b.kind)));
+  const terms = mine('term').sort((a, b) => old(a) - old(b) || !!b.warn - !!a.warn || label('term', 'kind', a.kind).localeCompare(label('term', 'kind', b.kind)));
   const docs = docsOf(state, acc);
   const termRow = (t) => {
     const doc = D.get(state, t.docId);
     const small = [t.text, doc && `${doc.name}${t.page ? `, с. ${t.page}` : ''}`, old(t) ? `Действовало до ${dayYear(t.to)}` : t.from > today && `Начнёт действовать ${dayYear(t.from)}`].filter(Boolean);
-    return `<li><button type="button" class="row ${old(t) ? 'off' : ''}" data-term="${esc(t.id)}"><span class="main">${esc(label('term', 'kind', t.kind))}${small.map((x) => `<small>${esc(x)}</small>`).join('')}${t.confirmed ? '' : '<em>не проверено</em>'}</span><span class="amt">${esc(termValue(t))}</span></button></li>`;
+    return `<li><button type="button" class="row ${old(t) ? 'off' : ''}" data-term="${esc(t.id)}"><span class="main">${esc(label('term', 'kind', t.kind))}${t.warn ? `<em class="warn">Важно. ${esc(t.warn)}</em>` : ''}${small.map((x) => `<small>${esc(x)}</small>`).join('')}${t.confirmed ? '' : '<em>не проверено</em>'}</span><span class="amt">${esc(termValue(t))}</span></button></li>`;
   };
   const docRow = (d) => `<li><button type="button" class="row" data-doc="${esc(d.id)}"><span class="main">${esc(d.name)}<small>${esc(label('doc', 'kind', d.kind))}, ${d.kind === 'statement' ? `${dayYear(d.from)} – ${dayYear(d.to)}` : dayYear(d.date)}</small></span></button></li>`;
   const s = sheet({
     title: acc.name, back: () => papersSheet(app, accountId),
-    body: `<section><h3>Условия</h3>${terms.length ? `<ul class="rows">${terms.map(termRow).join('')}</ul>` : '<p class="note">Внеси комиссии, лимиты и ограничения из тарифов счёта.</p>'}
-        <button type="button" class="btn ghost" data-new="term">Добавить условие</button></section>
+    body: `<section><h3>Условия</h3>${terms.length ? `<ul class="rows">${terms.map(termRow).join('')}</ul>` : `<p class="note">${plan ? 'Внеси цену, правила продления и отказа.' : 'Внеси комиссии, лимиты и ограничения из тарифов счёта.'}</p>`}
+        <button type="button" class="btn ghost" data-new="term">Добавить условие</button>
+        ${app.demo ? '' : '<button type="button" class="btn ghost" data-new="web">Проверить условия в интернете</button>'}</section>
       <section><h3>Документы</h3>${docs.length ? `<ul class="rows">${docs.map(docRow).join('')}</ul>` : '<p class="note">Приложи договор, тарифы, выписку или справку, чтобы источник всегда был под рукой.</p>'}
         <button type="button" class="btn ghost" data-new="doc">Добавить документ</button>
-        <button type="button" class="btn ghost" data-new="csv">Загрузить выписку CSV</button>
+        ${plan ? '' : '<button type="button" class="btn ghost" data-new="csv">Загрузить выписку CSV</button>'}
         ${app.demo ? '' : '<button type="button" class="btn ghost" data-new="read">Прочитать PDF или фото</button>'}</section>`,
   });
   s.form.addEventListener('click', (e) => {
@@ -48,14 +53,17 @@ export const papersSheet = (app, accountId) => {
     // Загрузка идёт в несколько листов, в конце последний закрывается сам (shut)
     if (add === 'csv') over(() => importSheet(app, accountId, shut));
     else if (add === 'read') over(() => readerSheet(app, accountId, shut));
-    else if (term || add === 'term') over(() => termForm(app, accountId, D.get(app.state, term)));
+    else if (add === 'web') {
+      const service = D.get(app.state, acc.serviceId);
+      over(() => webReview(app, service ? { serviceId: service.id } : placeOf(acc), service?.name ?? (plan ? acc.name : ''), shut));
+    } else if (term || add === 'term') over(() => termForm(app, accountId, D.get(app.state, term)));
     else over(() => docForm(app, accountId, D.get(app.state, doc)));
   });
 };
 
-/** Открыть условие или документ не со счёта. У записи сервиса берётся любой его счёт, без счетов показать её негде. */
+/** Открыть условие или документ не со счёта и не из плана. У записи сервиса берётся любой его счёт, без счетов показать её негде. */
 export const paperForm = (app, item) => {
-  const acc = D.get(app.state, item.accountId) ?? D.list(app.state, 'account').find((a) => a.serviceId === item.serviceId);
+  const acc = D.get(app.state, item.accountId) ?? D.get(app.state, item.ruleId) ?? D.list(app.state, 'account').find((a) => a.serviceId === item.serviceId);
   if (!acc) return app.toast('Сначала добавь счёт в этом сервисе');
   return (item.type === 'term' ? termForm : docForm)(app, acc.id, item);
 };
@@ -67,11 +75,12 @@ const termForm = (app, accountId, term) => {
   const cur = t.currency ?? D.get(app.state, accountId).currency;
   sheet({
     title: term ? 'Условие' : 'Новое условие', save: term && !term.confirmed ? 'Подтвердить' : 'Сохранить',
-    body: `${t.quote ? `<p class="note">Из документа: «${esc(t.quote)}»</p>` : ''}
+    body: `${t.quote ? `<p class="note">${t.url ? 'Со страницы' : 'Из документа'}: «${esc(t.quote)}»</p>` : ''}${webUrl(t.url) ? `<a class="btn ghost" href="${esc(webUrl(t.url))}" target="_blank" rel="noopener noreferrer">Открыть страницу</a>` : ''}
       ${select('Вид', 'kind', opts('term', 'kind'), t.kind)}
       <div class="two">${input('Значение', 'value', start.value, 'inputmode="decimal" autocomplete="off" placeholder="0"')}${select('Единица', 'unit', opts('term', 'unit'), t.unit ?? 'pct')}</div>
       <div class="two" data-range>${input('Не меньше', 'min', start.min, 'inputmode="decimal" autocomplete="off"')}${input('Не больше', 'max', start.max, 'inputmode="decimal" autocomplete="off"')}</div>
       <div data-cur-box>${select('Валюта', 'currency', [...new Set([...D.currencies(app.state), cur])].map((c) => [c, c]), cur)}</div>
+      ${input('Важно', 'warn', t.warn, 'maxlength="300" autocomplete="off" placeholder="Например, продлевается само"', 'Чем условие может удивить. Приложение выделит его.')}
       ${input('Когда действует', 'text', t.text, 'maxlength="200" autocomplete="off" placeholder="Например, только для SWIFT"')}
       <details class="more" ${t.docId || t.from || t.to ? 'open' : ''}><summary>Источник и срок</summary>
         ${docs.length ? select('Документ', 'docId', [['', 'Не указан'], ...docs.map((d) => [d.id, d.name])], t.docId ?? '') : ''}
@@ -97,8 +106,8 @@ const termForm = (app, accountId, term) => {
       const page = v.page.trim() ? Number(v.page) : undefined;
       if (page !== undefined && !(Number.isInteger(page) && page > 0)) throw new Error('Страница: введи целое число');
       const money = (value !== undefined && v.unit === 'sum') || range.min !== undefined || range.max !== undefined;
-      const next = { ...carry(term, TERM_FORM), ...(term ? {} : { accountId }), id: term?.id ?? uid(), type: 'term', confirmed: true,
-        ...filled({ kind: v.kind, value, unit: value === undefined ? '' : v.unit, ...range, currency: money ? v.currency : '', text: v.text.trim(), from: v.from, to: v.to, docId: v.docId ?? t.docId, page, quote: v.quote.trim() }) };
+      const next = { ...carry(term, TERM_FORM), ...(term ? {} : placeOf(D.get(app.state, accountId))), id: term?.id ?? uid(), type: 'term', confirmed: true,
+        ...filled({ kind: v.kind, value, unit: value === undefined ? '' : v.unit, ...range, currency: money ? v.currency : '', text: v.text.trim(), warn: v.warn.trim(), from: v.from, to: v.to, docId: v.docId ?? t.docId, page, quote: v.quote.trim() }) };
       app.commit((s) => D.put(s, fresh(next)), 'Условие сохранено');
     },
     onDelete: term && (() => app.commit((s) => D.remove(s, term.id), 'Условие удалено')),
@@ -132,7 +141,7 @@ export const docForm = (app, accountId, doc, { kind = 'terms', done } = {}) => {
   const loaded = doc ? D.statementTxs(app.state, doc.id).length : 0;
   const s = sheet({
     title: doc ? 'Документ' : 'Новый документ', focus: doc ? null : '[name=name]',
-    body: `${seg('kind', opts('doc', 'kind'), d.kind)}
+    body: `${seg('kind', opts('doc', 'kind').filter(([k]) => k !== 'statement' || d.kind === k || D.get(app.state, accountId).type !== 'rule'), d.kind)}
       ${input('Название', 'name', d.name, 'maxlength="80" autocomplete="off" placeholder="Тарифы, договор, выписка"')}
       <div data-one>${input('Дата документа', 'date', d.date ?? '', 'type="date"')}</div>
       <div data-period>${input('Начало периода', 'from', d.from ?? '', 'type="date"')}${input('Конец периода', 'to', d.to ?? '', 'type="date"')}</div>
@@ -143,7 +152,7 @@ export const docForm = (app, accountId, doc, { kind = 'terms', done } = {}) => {
     onInput: (v, form) => { showIf(form, '[data-one]', v.kind !== 'statement'); showIf(form, '[data-period]', v.kind === 'statement'); },
     onSave: async (v, form) => {
       const dates = v.kind === 'statement' ? { from: v.from, to: v.to } : { date: v.date };
-      const next = { ...carry(doc, DOC_FORM), ...(doc ? {} : { accountId }), id: doc?.id ?? uid(), type: 'doc', ...filled({ kind: v.kind, name: v.name.trim(), ...dates, original: v.original.trim() }) };
+      const next = { ...carry(doc, DOC_FORM), ...(doc ? {} : placeOf(D.get(app.state, accountId))), id: doc?.id ?? uid(), type: 'doc', ...filled({ kind: v.kind, name: v.name.trim(), ...dates, original: v.original.trim() }) };
       fresh(next);
       const sources = await Promise.all([...(form.elements.files?.files ?? [])].map((f) => readSource(f, FILE_LIMIT)));
       const files = await app.keep(sources);

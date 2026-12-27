@@ -2,7 +2,7 @@
 // Ответу не верим: он проверяется по схеме и попадает в данные только после подтверждения.
 import { FORMAT } from './changes.js';
 import { TYPES, filled, isDate } from './schema.js';
-import { RULES } from './prepare.js';
+import { RULES, inText } from './prepare.js';
 import { hasNumber } from './conflicts.js';
 
 const fail = (message) => new Error(message);
@@ -24,6 +24,7 @@ export const TERMS = {
       min: maybe('number', 'Не меньше, в валюте currency'), max: maybe('number', 'Не больше, в валюте currency'),
       currency: maybe('string', 'Код валюты, например USD'),
       text: maybe('string', 'По-русски, коротко: когда действует. Обязательно, если value — null'),
+      warn: maybe('string', 'По-русски, одним предложением: чем условие может удивить владельца — автопродление, плата после пробного срока, рост цены, штраф, срок отказа, невозврат. Обычное условие — null'),
       from: maybe('string', 'Действует с, ГГГГ-ММ-ДД, если дата названа'), to: maybe('string', 'Действует по, ГГГГ-ММ-ДД, если дата названа'),
       page: { type: 'integer', description: 'Номер страницы файла, с 1' },
       quote: { type: 'string', description: 'Дословная цитата до 200 знаков на языке документа' },
@@ -33,6 +34,40 @@ export const TERMS = {
       page: { type: 'integer', description: 'Номер страницы файла, с 1' }, quote: { type: 'string', description: 'Дословная цитата до 200 знаков на языке документа' },
     }) },
   }),
+};
+const PLAN = object({
+  name: maybe('string', 'Название сервиса или договора, до 60 знаков'),
+  amount: maybe('number', 'Сколько платят или получают за один раз, вместе с обязательными налогами'), currency: maybe('string', 'Код валюты этой суммы, например USD'),
+  freq: { type: ['string', 'null'], enum: ['once', 'week', 'month', null], description: 'once — один раз, week — по неделям, month — по месяцам. Раз в год — month и interval 12' },
+  interval: { type: ['integer', 'null'], description: 'Раз в сколько недель или месяцев' },
+  start: maybe('string', 'Ближайшая дата платежа, ГГГГ-ММ-ДД, если названа'), end: maybe('string', 'Последняя дата, ГГГГ-ММ-ДД, если срок ограничен'),
+  site: maybe('string', 'Адрес сайта сервиса, если назван'),
+  quote: maybe('string', 'Дословная цитата с суммой, до 200 знаков'),
+});
+/** Документ о подписке, регулярном расходе или доходе: те же условия и поля для записи плана. */
+export const planTask = (kind) => ({
+  prompt: `Это условия, договор, счёт или письмо о ${kind === 'income' ? 'доходе' : 'подписке или другом расходе'} владельца. В plan выпиши, сколько, как часто и когда ${kind === 'income' ? 'приходит' : 'списывается'}. Тарифов несколько, и непонятно, какой его, — сумма null. ${TERMS.prompt}`,
+  schema: object({ ...TERMS.schema.properties, plan: PLAN }),
+});
+
+/** Условия известного сервиса из интернета. what — { name, site, detail }: только то, что владелец сам написал на листе. */
+export const webTask = ({ name, site, detail }, kind) => {
+  const { page, ...term } = TERMS.schema.properties.terms.items.properties;
+  const url = { type: 'string', description: 'Полный адрес открытой страницы, с которой взята цитата' };
+  return {
+    prompt: `Найди в интернете действующие условия сервиса «${name}»${detail ? ` (${detail})` : ''}${site ? ` на сайте ${site}` : ', прежде всего на его официальном сайте'}. Сначала поиск, потом открой страницы с ценами и правилами. Бери только то, что написано на страницах, которые ты открыл: кусков из поиска и того, что помнишь сам, мало. Сервис с таким названием не нашёлся или их несколько — found: false. В terms выпиши комиссии, цены, лимиты, сроки, правила продления, отказа и возврата, каждое отдельной записью.${kind ? ' В plan — сколько и как часто платят по этому тарифу. Тарифов несколько, и непонятно, какой нужен, — сумма null.' : ''}\n${RULES.filter((r) => !r.includes('Страница')).join('\n')}\nЦитата — дословно, на языке страницы, до 200 знаков, и в ней есть само число.\n${COMMON}`,
+    schema: object({ found: { type: 'boolean', description: 'Сервис найден, и его условия есть на открытых страницах' }, terms: { type: 'array', items: object({ ...term, url }) }, ...(kind && { plan: object({ ...PLAN.properties, url: maybe('string', url.description) }) }) }),
+  };
+};
+const sameUrl = (s) => String(s ?? '').replace(/#.*$/, '').replace(/\/$/, '');
+/** Ответ без того, что взято не с открытых страниц: такой источник ничем не подтверждён. pages — [{ url, text }]. */
+export const fromPages = (got, pages) => {
+  const at = (x) => pages.find((p) => sameUrl(p.url) === sameUrl(x?.url));
+  const terms = got?.found === true ? array(got.terms) : [];
+  const kept = terms.flatMap((t) => { const p = at(t); return p ? [{ ...t, url: p.url }] : []; });
+  const plan = got?.found === true && at(got.plan) && inText(at(got.plan).text, got.plan.quote) ? got.plan : null;
+  if (!kept.length && !plan) throw fail('На открытых страницах условий не нашлось. Уточни название, тариф или сайт');
+  return { terms: kept, plan, lost: terms.length - kept.length };
 };
 export const STATEMENT = {
   prompt: `Это выписка по счёту. Выпиши все операции по порядку, ни одной не пропуская и не объединяя. Итоги и промежуточные остатки — не операции. ${COMMON}`,
@@ -106,17 +141,22 @@ const dates = ({ from, to, text, ...rest }) => {
 /** Цитата обрезается без многоточия: она должна дословно находиться в документе. */
 const fit = (x, max) => ({ ...x, text: cut(x.text, max), ...(typeof x.quote === 'string' && { quote: x.quote.slice(0, 300) }) });
 
-/** Ответ о документе → файл правок: сам документ, условия и свободные записи со ссылкой на него. place — { serviceId } или { accountId }. */
-export const termChanges = (got, { place, today, text: pasted, by }) => {
+/**
+ * Ответ о документе → файл правок: сам документ, условия и свободные записи со ссылкой на него. place — { serviceId }, { accountId } или { ruleId }.
+ * web — название того, что проверяли в интернете: документа тогда нет, у каждого условия своя страница. bare — документ нужен и без условий.
+ */
+export const termChanges = (got, { place, today, text: pasted, by, web, bare }) => {
   const [terms, notes] = [array(got?.terms), array(got?.notes)];
-  if (!terms.length && !notes.length) throw fail('Условий в документе не нашлось');
+  if (!terms.length && !notes.length && !bare) throw fail('Условий в документе не нашлось');
   const dated = isDate(got.date);
+  const [title, doc] = web ? [`Условия «${web}» из интернета`, { kind: 'other', name: `Проверка в интернете: ${web}`.slice(0, 80), date: today }]
+    : [`${pasted ? 'Записи из текста' : 'Условия из документа'}${dated ? '' : '. Даты в нём нет, поставлена сегодняшняя'}`, { kind: pasted ? 'other' : 'terms', name: String(got.name || (pasted ? 'Заметки' : 'Условия')).slice(0, 80), date: dated ? got.date : today }];
   return {
-    format: FORMAT, v: 1, by, title: `${pasted ? 'Записи из текста' : 'Условия из документа'}${dated ? '' : '. Даты в нём нет, поставлена сегодняшняя'}`,
-    changes: [{ type: 'doc', id: 'doc', set: { kind: pasted ? 'other' : 'terms', name: String(got.name || (pasted ? 'Заметки' : 'Условия')).slice(0, 80), ...place, date: dated ? got.date : today } },
-      ...terms.map((t) => fit(dates(limits(worded(t))), 1000)).map(({ kind, value, unit, min, max, currency, text, from, to, page, quote }) => {
+    format: FORMAT, v: 1, by, title,
+    changes: [{ type: 'doc', id: 'doc', set: { ...doc, ...place } },
+      ...terms.map((t) => fit(dates(limits(worded(t))), 1000)).map(({ kind, value, unit, min, max, currency, text, warn, from, to, page, url, quote }) => {
         const money = (unit === 'sum' && value != null) || min != null || max != null;
-        return { type: 'term', set: { ...filled({ kind, value, unit: value == null ? null : unit, min, max, currency: money ? currency : null, text, from, to, page, quote }), ...place, docId: 'doc' } };
+        return { type: 'term', set: { ...filled({ kind, value, unit: value == null ? null : unit, min, max, currency: money ? currency : null, text, warn: cut(warn, 300), from, to, page, url, quote }), ...place, docId: 'doc' } };
       }),
       ...notes.map((n) => fit(n, TYPES.note.fields.text.max)).map(({ name, text, page, quote }) => ({ type: 'note', set: { ...filled({ name, text, page, quote }), ...place, docId: 'doc', source: String(got.name || (pasted ? 'Вставленный текст' : 'Документ')).slice(0, 80), checkedOn: today } }))],
   };

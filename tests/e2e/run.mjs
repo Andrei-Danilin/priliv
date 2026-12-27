@@ -806,6 +806,52 @@ const CASES = {
       assert.equal(gemini.asked.length, 0); const leak = await stored(); assert.ok(leak && !leak.includes('g-key') && !leak.includes('c-key'));
     }
   },
+  'условия в форме: документ, проверка в интернете, важное': async () => {
+    for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
+      const p = await fresh(o); await acc(p, 'Личный счёт', '1000'); claude.asked = []; gemini.asked = [];
+      const title = (t) => p.locator('#sheet h2', { hasText: t }).waitFor(); const go = () => p.click('#sheet [type=submit]'); const val = (n) => p.inputValue(`#sheet [name=${n}]`);
+      const say = (x) => ({ type: 'text', text: JSON.stringify(x) });
+      const term = (x) => ({ kind: 'other', value: null, unit: null, min: null, max: null, currency: null, text: 'Продление', warn: null, from: null, to: null, ...x });
+      const plan = { name: 'Музыка <b>', amount: 11.99, currency: 'USD', freq: 'month', interval: 12, start: '2026-01-15', end: null, site: 'music.example', quote: 'USD 11.99 per year' };
+      const sub = async () => { await p.click('nav [data-go=plan]'); await p.locator('main [data-act=subscription]').first().click(); await title('Новая подписка'); };
+      // документ: ключ спрашивается по дороге, пустые поля заполняются, введённая сумма остаётся
+      await sub(); await p.fill('#sheet [name=amount]', '10'); await p.click('#sheet [data-ask=doc]'); await title('Ключ агента'); await giveKey(p, 'claude', 'c-key'); await title('Из документа');
+      await p.setInputFiles('#sheet [name=file]', { name: 'terms.pdf', mimeType: 'application/pdf', buffer: Buffer.from('файл') }); await narrow(p, `70-plan-doc-${k}`);
+      claude.replies = [[[say({ name: 'Условия «Музыка»', date: '2026-01-01', terms: [term({ text: 'Обычное', page: 2, quote: 'plain' }), term({ warn: 'Продлевается само, отказаться нужно за 24 часа', page: 3, quote: 'Renews automatically' })], notes: [], plan })]]];
+      await go(); await title('Новая подписка'); assert.equal(await val('name'), 'Музыка <b>'); assert.equal(await val('amount'), '10'); assert.equal(await val('start'), '2027-01-15'); assert.equal(await val('freq'), 'month12'); assert.equal(await val('url'), 'https://music.example');
+      assert.match(await p.locator('#sheet [data-important]').innerText(), /Важно[\s\S]*за 24 часа/); await narrow(p, `71-plan-filled-${k}`);
+      await p.click('#sheet [data-take]'); assert.equal(await val('amount'), '11,99'); assert.equal(await p.locator('#sheet [data-take]').count(), 0);
+      assert.ok(!JSON.stringify(claude.asked).includes('Личный'));
+      // сохранение: подписка записана, условия на листе правок, важное первым, исходник при документе
+      await go(); await title('Проверь правки'); assert.match(await p.locator('[data-sum]').innerText(), /Отмечено 3 из 3\. Важных: 1/); assert.match(await p.locator('#sheet .rows li').first().innerText(), /Важно\. Продлевается само/); await narrow(p, `72-plan-review-${k}`); await go(); await S(p).waitFor({ state: 'hidden' });
+      const items = Object.values(await savedItems(p)); const rule = items.find((i) => i.type === 'rule'); assert.equal(rule.amount, 11.99); assert.equal(items.filter((i) => i.ruleId === rule.id).length, 3); assert.equal(items.filter((i) => i.type === 'file').length, 1);
+      // проверка в интернете той же подписки: уходит только лист, непроверенный источник отброшен, повтор найден
+      claude.asked = []; const url = 'https://music.example/terms';
+      claude.replies = [[[{ type: 'server_tool_use', id: 's', name: 'web_search', input: { query: 'Музыка условия' } }, { type: 'web_fetch_tool_result', tool_use_id: 'f', content: { type: 'web_fetch_result', url, content: { type: 'document', source: { type: 'text', data: 'Costs USD 14 per year. No refunds after trial.' } } } },
+        say({ found: true, terms: [term({ text: 'Возврат', warn: 'После пробного срока деньги не вернут', url, quote: 'No refunds after trial' }), term({ text: 'Чужое', url: 'https://evil.example', quote: 'x' })], plan: { ...plan, amount: 14, quote: 'USD 14 per year', url } })]]];
+      await p.locator('main [data-act=rule]', { hasText: 'Музыка' }).click(); assert.match(await p.locator('#sheet [data-important]').innerText(), /за 24 часа/); await shot(p, `73-plan-saved-${k}`);
+      await p.click('#sheet [data-ask=web]'); await title('Проверка условий'); assert.equal(await val('site'), 'music.example'); await narrow(p, `74-web-${k}`); await go(); await title('Подписка');
+      assert.equal(await val('amount'), '11,99'); assert.match(await S(p).innerText(), /на сайте 14 USD, у тебя иначе[\s\S]*Отброшено без подтверждения: 1/); await narrow(p, `75-web-found-${k}`);
+      assert.ok(!/11[.,]99|Личный/.test(JSON.stringify(claude.asked))); assert.deepEqual(claude.asked[0].tools[0].allowed_domains, ['music.example']);
+      await go(); await title('Проверь правки'); assert.match(await S(p).innerText(), /После пробного срока деньги не вернут/); assert.doesNotMatch(await S(p).innerText(), /Чужое|цитаты на странице нет/); await go(); await S(p).waitFor({ state: 'hidden' });
+      // условия подписки списком, ссылка на страницу, правка вручную
+      await p.locator('main [data-act=rule]', { hasText: 'Музыка' }).click(); await p.click('#sheet [data-papers]'); await title('Музыка'); assert.equal(await p.locator('#sheet [data-term]').count(), 3); assert.equal(await p.locator('#sheet [data-new=csv]').count(), 0); await narrow(p, `76-plan-papers-${k}`);
+      await p.locator('#sheet [data-term]', { hasText: 'не вернут' }).click(); await title('Условие'); assert.equal(await p.locator('#sheet a.btn').getAttribute('href'), url); await go(); await title('Музыка'); await p.click('#sheet [data-new=term]'); await p.fill('#sheet [name=value]', '5'); await go(); await title('Музыка'); assert.equal(await p.locator('#sheet [data-term]').count(), 4); await p.click('#sheet [data-close]');
+      // удаление подписки уносит условия
+      await title('Подписка'); await p.click('#sheet [data-del]'); assert.match(await p.locator('#sheet [data-del]').innerText(), /условия с документами/); await p.click('#sheet [data-del]'); await S(p).waitFor({ state: 'hidden' }); assert.ok(!Object.values(await savedItems(p)).some((i) => !i.deleted && ['term', 'doc', 'file', 'rule'].includes(i.type)));
+      // со счёта: найденное сразу на листе правок
+      claude.replies = [[[{ type: 'web_fetch_tool_result', tool_use_id: 'f', content: { type: 'web_fetch_result', url, content: { type: 'document', source: { type: 'text', data: 'Fee 2%' } } } }, say({ found: true, terms: [term({ kind: 'withdrawal', value: 2, unit: 'pct', text: 'Снятие', url, quote: 'Fee 3%' })] })]]];
+      await p.click('nav [data-go=home]'); await p.locator('main [data-act=account]', { hasText: 'Личный' }).click(); await p.click('#sheet [data-papers]'); await p.click('#sheet [data-new=web]'); assert.equal(await val('name'), ''); await p.fill('#sheet [name=name]', 'Банк'); await go(); await title('Проверь правки'); assert.match(await S(p).innerText(), /такой цитаты на странице нет/); await go(); await p.locator('#sheet [data-term]').waitFor(); await shutAll(p);
+      // два документа подряд: отказ от условий первого не отменяет второй, валюта из документа не сбивается выбором счёта
+      await sub();
+      for (const n of ['Первое', 'Второе']) { await p.click('#sheet [data-ask=doc]'); await title('Из документа'); await p.fill('#sheet [name=text]', n); claude.replies = [[[say({ name: n, date: '2026-01-01', terms: [term({ text: n, page: 1, quote: n })], notes: [], plan: { ...plan, name: 'Облако', currency: 'EUR' } })]]]; await go(); await title('Новая подписка'); }
+      await pick(p, 'accountId', 'Решу при оплате'); await pick(p, 'accountId', 'Личный'); assert.equal(await val('currency'), 'EUR');
+      await go(); await title('Проверь правки'); assert.match(await S(p).innerText(), /Первое/); assert.equal(await p.locator('#sheet [data-close]').innerText(), 'Пропустить'); await p.click('#sheet [data-close]');
+      await p.locator('#sheet .rows', { hasText: 'Второе' }).waitFor(); await go(); await S(p).waitFor({ state: 'hidden' }); assert.deepEqual(Object.values(await savedItems(p)).filter((i) => i.type === 'term' && !i.deleted && i.ruleId).map((i) => i.text), ['Второе']);
+      // Gemini искать не умеет, и приложение не притворяется
+      await p.click('.gear'); await p.click('#sheet [data-x=ai]'); await giveKey(p, 'gemini', 'g-key'); await title('Настройки'); await shutAll(p); await sub(); await p.click('#sheet [data-ask=web]'); assert.match(await S(p).innerText(), /умеет только Claude/); await p.click('#sheet [data-close]'); await title('Новая подписка'); await shutAll(p); assert.equal(gemini.asked.length, 0);
+    }
+  },
   'правка перевода с удалённым счётом не меняет остаток': async () => {
     const p = await fresh(); await acc(p, 'Один', '1000'); await acc(p, 'Два', '0');
     await p.click('[data-act=add]'); await p.locator('#sheet .seg span', { hasText: 'Перевод' }).click(); await pick(p, 'accountId', 'Один'); await pick(p, 'toAccountId', 'Два');

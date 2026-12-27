@@ -75,6 +75,15 @@ export const context = (state, today) => ({
 const squash = (s) => String(s ?? '').normalize('NFKC').toLowerCase().replace(/[«»“”„"'’`*]/g, '').replace(/[‐‑‒–—−]/g, '-').replace(/-\s*\n\s*/g, '-').replace(/\s+/g, ' ').trim();
 const MEANT = /%|\b(?:USD|EUR|USDT|USDC|GBP|RUB|ARS|BRL|CHF|BTC|ETH)\b|[$€£₽]|\b(?:days?|hours?|months?|business|días?|horas?|mes(?:es)?|dias?)\b|(?:дн[яей]|день|час|месяц|рубл|доллар|евро|процент)/i;
 
+/** Есть ли цитата в тексте дословно, без учёта кавычек, тире и пробелов. */
+export const inText = (text, quote) => !!squash(quote) && squash(text).includes(squash(quote));
+/** Сверка условий из интернета с текстом страниц, которые открывал ИИ: pages — [{ url, text }], у PDF текста нет. */
+export const verifyPages = (pages, file) => ({ wrong: file.changes.flatMap((c, index) => {
+  const page = c.set?.url && pages.find((p) => p.url === c.set.url);
+  if (!page || inText(page.text, c.set.quote)) return [];
+  return [{ index, text: page.text ? 'такой цитаты на странице нет' : 'цитату сверить не удалось, открой страницу' }];
+}) });
+
 /**
  * Сверяет файл правок с документом. pages — текст по страницам.
  * wrong — цитаты, которых нет в документе или на названной странице; missed — строки с числами, которых нет ни в одной записи.
