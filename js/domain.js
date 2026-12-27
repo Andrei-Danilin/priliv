@@ -44,8 +44,16 @@ export const put = (state, item, now = Date.now()) => {
 };
 export const remove = (state, id, now = Date.now()) => {
   const prev = state.items[id];
-  return prev ? put(state, { id, type: prev.type, deleted: true }, now) : state;
+  if (!prev) return state;
+  const files = prev.type === 'doc' ? filesOf(state, id) : []; // исходники уходят вместе с документом
+  return [prev, ...files].reduce((s, i) => put(s, { id: i.id, type: i.type, deleted: true }, now), state);
 };
+/** Исходники документа: описания, само содержимое лежит отдельно. */
+export const filesOf = (state, docId) => list(state, 'file').filter((f) => f.docId === docId);
+/** Файл пора убрать: удалён сам или его документ (другое устройство могло приложить файл, не зная об удалении). */
+export const fileGone = (state, f) => !!f && !!(f.deleted || state.items[f.docId]?.deleted);
+/** Прикладывает файлы к документу. Тот же файл второй раз не добавляется. */
+export const addFiles = (state, docId, files, now = Date.now()) => files.reduce((s, f) => (filesOf(s, docId).some((x) => x.hash === f.hash) ? s : put(s, { ...f, docId }, now)), state);
 
 /** Документы и условия счёта. Удаляются вместе с ним. */
 export const papersOf = (state, accountId) => ['doc', 'term'].flatMap((t) => list(state, t)).filter((i) => i.accountId === accountId);
@@ -272,9 +280,15 @@ export const declarations = (state, today, to = addDays(today, FILING_DAYS)) => 
 /** Чего не хватает, чтобы подтвердить доход. */
 export const incomeGaps = (tx) => [!tx.origin && 'origin', !tx.proof && 'proof', !tx.declarationIds?.length && 'declarations'].filter(Boolean);
 
+/** Документы о начальном остатке, которые не удалены. */
+export const openingDocs = (state, account) => (account.proofIds ?? []).map((id) => get(state, id)).filter((d) => d?.type === 'doc');
+/** 'proved' — есть документ, 'legal' — только отметка владельца, 'none' — ничего. */
+export const openingState = (state, account) => (account.proof || openingDocs(state, account).length ? 'proved' : account.openingLegal ? 'legal' : 'none');
+
 /**
  * Из каких поступлений состоят деньги: первыми уходят самые ранние.
- * Часть: { from — id дохода или счёта (его начальный остаток), null — неизвестно, amount, confirmed }.
+ * Часть: { from — id дохода или счёта (его начальный остаток), null — неизвестно, amount, confirmed, legal }.
+ * legal — документа нет, но владелец отметил начальный остаток законным.
  */
 const trace = (state, until, wanted) => {
   const lots = {}; const debt = {};
@@ -299,7 +313,8 @@ const trace = (state, until, wanted) => {
   };
   const has = (t) => (lots[t.accountId] ?? []).reduce((s, p) => s + p.amount, 0) >= t.amount - 1e-9;
   for (const a of list(state, 'account')) {
-    if (a.opening > 0) add(a.id, [{ from: a.id, amount: a.opening, confirmed: !!a.proof }]);
+    const proof = openingState(state, a);
+    if (a.opening > 0) add(a.id, [{ from: a.id, amount: a.opening, confirmed: proof === 'proved', ...(proof === 'legal' && { legal: true }) }]);
     else if (a.opening < 0) debt[a.id] = -a.opening;
   }
   const days = {};
@@ -910,6 +925,10 @@ export const risks = (state, today) => {
     if (now.length && told.length && (extra.length || missing.length)) out.push({ kind: 'residency', service, extra, missing });
     const pct = total ? (own.reduce((s, a) => s + worth(a), 0) / total) * 100 : 0;
     if (own.length < accounts.length && pct > set.sharePct && service.kind !== 'cash' && service.kind !== 'wallet') out.push({ kind: 'share', service, pct });
+  }
+  for (const account of accounts) {
+    const proof = openingState(state, account);
+    if (account.opening > 0 && proof !== 'proved') out.push({ kind: 'opening', account, legal: proof === 'legal' });
   }
   const year = addDays(today, -365);
   const bare = list(state, 'tx').filter((t) => t.kind === 'income' && !t.proof && t.date > year && t.date <= today);

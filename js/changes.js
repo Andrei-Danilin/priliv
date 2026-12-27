@@ -138,7 +138,7 @@ export const undoChanges = (state, logId, now = Date.now()) => {
   for (let moved = true; moved;) {
     moved = false;
     for (const c of fresh) {
-      if (Object.values(next.items).some((i) => !i.deleted && i.id !== c.id && holds(i, c.id))) continue;
+      if (Object.values(next.items).some((i) => !i.deleted && i.type !== 'file' && i.id !== c.id && holds(i, c.id))) continue;
       next = remove(next, c.id, now); fresh = fresh.filter((x) => x !== c); moved = true;
     }
   }

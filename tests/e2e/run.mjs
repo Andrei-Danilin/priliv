@@ -10,7 +10,7 @@ const srv = http.createServer((q, r) => { let p = new URL(q.url, 'http://x').pat
 await once(srv, 'listening');
 const U = `http://localhost:${srv.address().port}/`;
 const browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {});
-const gh = { file: null, sha: 0, inbox: null };
+const gh = { file: null, sha: 0, inbox: null, docs: new Map() };
 const gemini = { answer: null, asked: [] };
 const claude = { replies: [], asked: [] }; // replies — [блоки ответа, stop_reason]
 /** Подключить сервис на открытом листе ключа. */
@@ -33,6 +33,13 @@ const mk = async (o = {}) => {
     if (q.headers().authorization !== 'Bearer t0k') return j(r, 401);
     if (q.url().endsWith('/priliv-data')) return j(r, 200, { private: true });
     if (q.url().endsWith('/inbox.enc.json')) { if (q.method() === 'PUT') { gh.inbox = q.postDataJSON().content; return j(r, 200); } return gh.inbox ? j(r, 200, { sha: 'x', content: gh.inbox }) : j(r, 404); }
+    if (q.url().endsWith('/contents/files')) return gh.docs.size ? j(r, 200, [...gh.docs.keys()].map((name) => ({ name, sha: name }))) : j(r, 404);
+    if (q.url().includes('/contents/files/')) {
+      const name = q.url().split('/files/')[1];
+      if (q.method() === 'PUT') { gh.docs.set(name, q.postDataJSON().content); return j(r, 201); }
+      if (q.method() === 'DELETE') { gh.docs.delete(name); return j(r, 200); }
+      return gh.docs.has(name) ? j(r, 200, { sha: name, content: gh.docs.get(name) }) : j(r, 404);
+    }
     if (q.method() === 'PUT') { const b = q.postDataJSON(); if (gh.file && b.sha !== String(gh.sha)) return j(r, 409); gh.file = b.content; gh.sha++; return j(r, 200); }
     return gh.file ? j(r, 200, { sha: String(gh.sha), content: gh.file }) : j(r, 404);
   });
@@ -386,6 +393,59 @@ const CASES = {
     // декларация удалена, доход остался
     await p.click('.gear'); await p.click('#sheet [data-x=laws]'); await p.click('#sheet [data-id]'); await p.click('#sheet [data-del]'); assert.match(await p.locator('#sheet [data-del]').innerText(), /у доходов: 1/); await p.click('#sheet [data-del]'); assert.equal(await p.locator('#sheet [data-id]').count(), 0);
   },
+  'начальный остаток: отметка, документы и риски': async () => {
+    for (const [k, v] of [['light', {}], ['dark', { colorScheme: 'dark' }], ['320', { viewport: { width: 320, height: 640 } }]]) {
+      const p = await fresh(v); await acc(p, 'Один', '500'); await acc(p, 'Два', '0');
+      const open = async () => { await p.locator('main [data-act=account]', { hasText: 'Один' }).click(); }; const btn = p.locator('#sheet [data-opening]');
+      await open(); assert.match(await btn.innerText(), /не подтверждён/); await p.fill('#sheet [name=name]', 'Один <b>'); await btn.click();
+      await p.locator('#sheet .check', { hasText: 'Деньги получены законно' }).click(); await p.fill('#sheet [name=note]', 'Зарплата за прошлые годы'); await p.click('#sheet [type=submit]');
+      // введённое в счёте цело, и сохранение счёта не стирает отметку
+      assert.match(await btn.innerText(), /легален, без документов/); assert.equal(await p.inputValue('#sheet [name=name]'), 'Один <b>'); await save(p);
+      await open(); await p.click('#sheet [data-money]'); assert.match(await S(p).innerText(), /Подтверждено 0%[\s\S]*100% отмечено легальным без документов/);
+      await p.click('#sheet [data-from]'); assert.equal(await p.inputValue('#sheet [name=note]'), 'Зарплата за прошлые годы'); assert.ok(await p.isChecked('#sheet [name=legal]'));
+      // документ добавляется поверх, введённое остаётся, ссылка открывается
+      await p.fill('#sheet [name=note]', 'Продажа'); await p.click('#sheet [data-add]'); await p.fill('#sheet [name=name]', 'Договор <i>'); await p.fill('#sheet [name=date]', '2020-05-01'); await p.fill('#sheet [name=original]', 'https://example.com/doc'); await p.click('#sheet [type=submit]');
+      const doc = p.locator('#sheet .check', { hasText: 'Договор <i>' }); await doc.waitFor(); assert.ok(await doc.locator('input').isChecked()); assert.equal(await p.inputValue('#sheet [name=note]'), 'Продажа'); assert.equal(await p.getAttribute('#sheet [data-docs] a', 'href'), 'https://example.com/doc');
+      assert.ok(await p.evaluate(() => document.querySelector('#sheet').scrollWidth <= innerWidth)); await shot(p, `60-opening-${k}`);
+      await p.click('#sheet [type=submit]'); assert.match(await S(p).innerText(), /Подтверждено 100%/); await shutAll(p);
+      // документ сняли — остаётся только отметка, и об этом говорит лист рисков
+      await open(); assert.match(await btn.innerText(), /есть подтверждение/); await btn.click(); await doc.click(); await p.click('#sheet [type=submit]'); assert.match(await btn.innerText(), /легален, без документов/); await shutAll(p);
+      await p.click('nav [data-go=home]'); await p.locator('[data-act=watch]').first().click(); await p.locator('#sheet [data-opening]', { hasText: 'Один <b>' }).waitFor(); assert.equal(await p.locator('#sheet [data-opening]').count(), 1); await shot(p, `61-opening-risk-${k}`);
+      await p.click('#sheet [data-opening]'); await p.locator('#sheet [name=legal]').waitFor(); await shutAll(p);
+    }
+  },
+  'исходники документов: два устройства, без сети, удаление, выписка': async () => {
+    gh.inbox = null; gh.docs.clear();
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'); const pdf = Buffer.from('%PDF-1.4 секретный договор');
+    const papers = async (p) => { await p.click('nav [data-go=home]'); await p.locator('main [data-act=account]', { hasText: 'Один' }).click(); await p.click('#sheet [data-papers]'); };
+    const one = await fresh(); await acc(one, 'Один', '1000');
+    // до подключения GitHub файл уже хранится и открывается
+    await papers(one); await one.click('#sheet [data-new=doc]'); await one.fill('#sheet [name=name]', 'Договор'); await one.fill('#sheet [name=date]', '2020-05-01');
+    await one.setInputFiles('#sheet [name=files]', { name: 'big.pdf', mimeType: 'application/pdf', buffer: Buffer.alloc(10e6 + 1) }); await one.click('#sheet [type=submit]'); await one.locator('#sheet .err', { hasText: 'больше 10 МБ' }).waitFor(); assert.equal(await one.inputValue('#sheet [name=name]'), 'Договор');
+    await one.setInputFiles('#sheet [name=files]', [{ name: 'фото <b>.png', mimeType: 'image/png', buffer: png }, { name: 'договор.pdf', mimeType: 'application/pdf', buffer: pdf }]); await one.click('#sheet [type=submit]');
+    await one.locator('#sheet [data-doc]', { hasText: 'Договор' }).click(); assert.equal(await one.locator('#sheet [data-file]').count(), 2); await shot(one, '62-doc-files');
+    await one.locator('#sheet [data-file]', { hasText: 'фото <b>.png' }).click(); await one.locator('#sheet img.scan').waitFor(); assert.match(await S(one).innerText(), /только на этом устройстве/); await shot(one, '63-file'); await shutAll(one);
+    // без GitHub стирание предупреждает об исходниках, удалённый файл сразу пропадает с устройства
+    await one.click('.gear'); await one.click('[data-x=wipe]'); await one.locator('[data-x=wipe]', { hasText: 'нет на GitHub: 2' }).waitFor(); await shutAll(one);
+    const blobs = () => one.evaluate(() => new Promise((ok) => { const r = indexedDB.open('priliv'); r.onsuccess = () => { const q = r.result.transaction('kv').objectStore('kv').getAllKeys(); q.onsuccess = () => { r.result.close(); ok(q.result.filter((k) => k.startsWith('file:')).length); }; }; }));
+    await papers(one); await one.click('#sheet [data-doc]'); await one.setInputFiles('#sheet [name=files]', { name: 'лишний.txt', mimeType: 'text/plain', buffer: Buffer.from('x') }); await one.click('#sheet [type=submit]'); await one.locator('#sheet [data-new=doc]').waitFor(); assert.equal(await blobs(), 3);
+    await one.click('#sheet [data-doc]'); await one.locator('#sheet [data-file]', { hasText: 'лишний' }).click(); await one.click('#sheet [data-del]'); await one.click('#sheet [data-del]'); assert.equal(await one.locator('#sheet [data-file]').count(), 2); await one.waitForTimeout(500); assert.equal(await blobs(), 2); await shutAll(one);
+    gh.file = null; await one.click('.gear'); await one.click('[data-x=github]'); await one.fill('#sheet [name=owner]', 'me'); await one.fill('#sheet [name=token]', 't0k'); await save(one);
+    for (let i = 0; gh.docs.size < 2 && i < 100; i++) await one.waitForTimeout(100);
+    assert.equal(gh.docs.size, 2); assert.ok([...gh.docs.values()].every((x) => !Buffer.from(x, 'base64').toString().includes('PDF'))); await one.locator('.sync.ok').waitFor();
+    // второе устройство: файл приходит по запросу, потом открывается и без сети
+    const two = await mk(); await two.goto(U); await two.click('[data-g=join]'); await two.fill('[name=owner]', 'me'); await two.fill('[name=token]', 't0k'); await two.fill('[name=password]', PW); await two.locator('#gate .check span').first().click(); await two.click('#gate [type=submit]'); await two.locator('.sync.ok').waitFor();
+    const look = async () => { await papers(two); await two.locator('#sheet [data-doc]', { hasText: 'Договор' }).click(); await two.locator('#sheet [data-file]', { hasText: 'договор.pdf' }).click(); };
+    await look(); const [got] = await Promise.all([two.waitForEvent('download'), two.click('#sheet [data-save]')]); assert.ok(fs.readFileSync(await got.path()).equals(pdf)); assert.doesNotMatch(await S(two).innerText(), /не отправлен/); await shutAll(two);
+    gh.down = true; await look(); await two.locator('#sheet [data-save]').waitFor(); await shutAll(two);
+    await papers(two); await two.locator('#sheet [data-doc]', { hasText: 'Договор' }).click(); await two.locator('#sheet [data-file]', { hasText: 'фото' }).click(); await two.locator('#sheet .err', { hasText: 'GitHub ответил 500' }).waitFor(); gh.down = false; await shutAll(two);
+    // выписка сохраняет исходник, удаление документа убирает его и на GitHub
+    await papers(one); await one.click('#sheet [data-new=csv]'); await one.setInputFiles('#sheet [name=file]', { name: 'x.csv', mimeType: 'text/csv', buffer: Buffer.from('Date;Amount;Text\n2026-12-20;-5;Кофе\n2026-12-21;-7;Чай\n') }); await one.click('#sheet [type=submit]'); await one.locator('#sheet h2', { hasText: 'Проверь строки' }).waitFor(); await one.click('#sheet [type=submit]');
+    await one.locator('#sheet [data-doc]', { hasText: 'Выписка' }).click(); await one.locator('#sheet [data-file]', { hasText: 'x.csv' }).waitFor(); await one.click('#sheet [data-close]');
+    await one.locator('#sheet [data-doc]', { hasText: 'Договор' }).click(); await one.click('#sheet [data-del]'); await one.click('#sheet [data-del]'); await shutAll(one);
+    for (let i = 0; gh.docs.size !== 1 && i < 150; i++) await one.waitForTimeout(100);
+    assert.equal(gh.docs.size, 1); await one.locator('.sync.ok').waitFor(); gh.file = null; gh.docs.clear();
+  },
   'напоминания: свои, декларация каждый месяц, налог, календарь': async () => {
     const p = await fresh(); await acc(p, 'Один', '1000');
     const bell = async () => { await p.click('.bell'); await p.locator('h1', { hasText: 'Напоминания' }).waitFor(); }; const badge = () => p.locator('.bell b').innerText();
@@ -651,6 +711,7 @@ const CASES = {
       gemini.answer = { name: 'Тарифы <b>', date: '2026-11-01', terms: [{ kind: 'transfer', value: 1.125, unit: 'pct', min: 10, max: null, currency: 'USD', text: 'SWIFT', page: 3, quote: '1,125 %' }, { kind: 'upkeep', value: 5, unit: 'sum', min: null, max: null, currency: null, text: null, page: 1, quote: '5 в месяц' }] };
       await papers(); await read('a.pdf', 'application/pdf'); await go(); await title('Проверь правки'); assert.match(await p.locator('[data-sum]').innerText(), /Отмечено 2 из 3/); assert.match(await S(p).innerText(), /Валюта: не заполнено/); await shot(p, `35-terms-${k}`);
       await go(); await p.locator('#sheet [data-term]').waitFor(); assert.match(await p.locator('#sheet [data-term]').innerText(), /1,125%, не меньше 10 USD/); assert.match(await p.locator('#sheet [data-term]').innerText(), /не проверено/); assert.match(await p.locator('#sheet [data-doc]').innerText(), /Тарифы <b>/);
+      await p.click('#sheet [data-doc]'); await p.locator('#sheet [data-file]', { hasText: 'a.pdf' }).waitFor(); await p.click('#sheet [data-close]'); // исходник остался при документе
       gemini.answer = { opening: 1000, closing: 1100, rows: [{ date: '2026-12-10', text: 'Tienda', amount: -1500, currency: 'USD' }, { date: '2026-12-11', text: 'Cliente', amount: 1500.5, currency: 'USD' }] };
       await read('a.jpg', 'image/jpeg', 'Выписка'); await go(); await title('Проверь строки'); assert.match(await S(p).innerText(), /не сходятся с остатками выписки на 99,5/); assert.match(await p.locator('#sheet [data-list]').innerText(), /−1\s500 USD[\s\S]*\+1\s500,5 USD/); await shot(p, `36-photo-${k}`);
       await go(); await p.locator('#sheet [data-doc]').nth(1).waitFor(); await shutAll(p);
