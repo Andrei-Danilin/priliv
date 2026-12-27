@@ -5,7 +5,8 @@ import { esc, field, num, pct, money, day, dayYear, plural, periodName, countrie
 import { sheet, over, input, select, check, txForm, confirmDue, showIf, uid } from './forms.js';
 import { CHECK } from './catalog.js';
 
-const LAW_FORM = 'name kind country scope currency due every start lag to pay payAfter source checkedOn checkAgain'.split(' ');
+const LAW_FORM = 'name kind country scope currency due every start lag to pay payAfter source checkedOn checkAgain share'.split(' ');
+const share = (i, hint) => check('Агенту можно читать', 'share', i?.share, hint);
 const STATE = { filed: ['', 'подана'], late: ['bad', 'срок прошёл, подача не отмечена'], soon: ['bad', 'срок скоро'], later: ['soft', 'ещё не подана'] };
 const TAX = { paid: '<small>налог оплачен</small>', none: '<small>платить нечего</small>', planned: '<em class="soft">налог в плане</em>', paused: '<em class="soft">платёж на паузе</em>', open: '<em class="soft">сумма налога не указана</em>' };
 const GAP = { origin: 'происхождение', proof: 'подтверждение', declarations: 'декларация' };
@@ -81,13 +82,14 @@ export const filingSheet = (app, { id, year, month }) => {
     body: `<p class="note">За ${periodName(d)}, подать до ${dayYear(d.date)}. ${d.n ? `Отмечено доходов: ${d.n}, на сумму ${esc(sumText(d.sums))}.` : 'Ни один доход не отмечен.'}</p>
       ${input('Когда подана', 'date', filing?.date ?? app.today, 'type="date" required')}
       ${payment}
+      ${share(filing, 'Чат сможет отправить дату подачи в Google. Отметь и саму декларацию, иначе он её не найдёт.')}
       <button type="button" class="btn ghost" data-report>Отчёт за год: PDF и таблица</button>`,
     save: filing ? 'Сохранить' : 'Подана',
     onInput: (v, form) => showIf(form, '[data-tax]', !v.noTax),
     onSave: (v) => {
       const next = readTax(v);
-      const { noTax, ...old } = filing ?? {};
-      const item = fresh({ ...old, id: filing?.id ?? uid(), type: 'filing', lawId: id, year, ...(month && { month, due: d.date }), ...(paid ? noTax && { noTax } : v.noTax && { noTax: true }), ...filled({ date: v.date }) });
+      const { noTax, share: shared, ...old } = filing ?? {};
+      const item = fresh({ ...old, id: filing?.id ?? uid(), type: 'filing', lawId: id, year, ...(month && { month, due: d.date }), ...(paid ? noTax && { noTax } : v.noTax && { noTax: true }), ...filled({ date: v.date, share: v.share && true }) });
       app.commit((x) => {
         const saved = D.put(x, item);
         return next ? D.put(saved, next) : v.noTax && rule ? D.remove(saved, rule.id) : saved;
@@ -110,7 +112,7 @@ export const lawsSheet = (app) => {
   s.form.addEventListener('click', (e) => { const b = e.target.closest('[data-id],[data-new]'); if (b) over(() => lawForm(app, D.get(app.state, b.dataset.id))); });
 };
 const LAGS = [[1, 'Прошлый период'], [0, 'Тот же период, в котором срок'], [2, 'Позапрошлый период']];
-const lawForm = (app, law) => {
+export const lawForm = (app, law) => {
   const l = law ?? { scope: 'income' };
   const due = [...(l.due ?? [])].sort((a, b) => a.year - b.year);
   const following = due.length ? due.at(-1).year + 1 : +app.today.slice(0, 4);
@@ -132,7 +134,8 @@ const lawForm = (app, law) => {
       ${check('После подачи нужно платить налог', 'pay', l.pay, 'Приложение напомнит и о платеже.')}
       <div data-pay>${input('Платёж позже подачи, дней', 'payAfter', l.payAfter ?? '', 'inputmode="numeric" autocomplete="off" placeholder="0"')}</div>
       ${input('Источник', 'source', l.source, 'maxlength="300" autocomplete="off" placeholder="Ссылка или описание"')}
-      <div class="two even">${input('Проверено', 'checkedOn', law ? l.checkedOn ?? '' : app.today, 'type="date"')}${input('Проверить снова', 'checkAgain', l.checkAgain ?? '', 'type="date"')}</div>`,
+      <div class="two even">${input('Проверено', 'checkedOn', law ? l.checkedOn ?? '' : app.today, 'type="date"')}${input('Проверить снова', 'checkAgain', l.checkAgain ?? '', 'type="date"')}</div>
+      ${share(l, 'Чат сможет отправить название, страну и сроки в Google, когда ты о них спросишь.')}`,
     onInput: (v, form) => {
       showIf(form, '[data-yearly]', !v.every); showIf(form, '[data-period]', !!v.every); showIf(form, '[data-pay]', !!v.pay);
       const [d] = v.every && v.start ? D.declarations(D.put(D.emptyState(), { id: 'x', type: 'law', kind: 'declaration', every: v.every, start: v.start, lag: Number(v.lag) }), v.start) : [];
@@ -148,7 +151,7 @@ const lawForm = (app, law) => {
       if (!Number.isInteger(payAfter) || payAfter < 0 || payAfter > 366) throw new Error('Платёж позже подачи: целое число дней от 0 до 366');
       const item = { ...carry(law, LAW_FORM), id: law?.id ?? uid(), type: 'law', kind: 'declaration', due: list,
         ...(v.every && { every: v.every, start: v.start, lag: Number(v.lag) }), ...(v.pay && { pay: true }), ...(payAfter && { payAfter }),
-        ...filled({ name: v.name.trim(), to: v.to, country: v.country, scope: v.scope, currency: v.currency, source: v.source.trim(), checkedOn: v.checkedOn, checkAgain: v.checkAgain }) };
+        ...filled({ name: v.name.trim(), to: v.to, country: v.country, scope: v.scope, currency: v.currency, source: v.source.trim(), checkedOn: v.checkedOn, checkAgain: v.checkAgain, share: v.share && true }) };
       app.commit((s) => D.put(s, fresh(item)), 'Декларация сохранена');
     },
     onDelete: law && (() => app.commit((s) => D.removeLaw(s, law.id), 'Декларация удалена')),

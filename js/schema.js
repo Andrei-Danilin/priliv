@@ -5,6 +5,7 @@
 //   req      true или функция от записи
 //   kinds    поле есть только у записей этих видов (item.kind)
 //   int      только целое число
+//   max      у текста — сколько знаков принимает правка агента
 //   def      начальное значение, если поле пустое
 //   agent    агент обязан заполнить, человек может оставить пустым
 //   owner    ставит только приложение или владелец, правки агента это поле не меняют
@@ -29,6 +30,9 @@ const CHECKED = {
   checkedOn: date('Проверено', { agent: true }),
   checkAgain: date('Проверить снова'),
 };
+/** Разрешение владельца на одну личную запись. Без него её не видят ни чат, ни внешний агент. */
+const SHARE = { share: bool('Агенту можно читать', { owner: true }) };
+export const isShared = (i) => i?.share === true && Object.hasOwn(TYPES[i.type]?.fields ?? {}, 'share');
 const PERIOD = { from: date('Действует с'), to: date('Действует по', { hint: 'Пусто — действует сейчас' }) };
 
 export const TYPES = {
@@ -38,6 +42,7 @@ export const TYPES = {
       kind: pick('Вид', { citizenship: 'Гражданство', residency: 'Налоговое резидентство' }, { req: true }),
       country: country('Страна', { req: true }),
       ...PERIOD, from: date('Действует с', { req: (i) => i.kind === 'residency', hint: 'Обязательно для резидентства' }),
+      ...SHARE,
     },
   },
   service: {
@@ -105,10 +110,21 @@ export const TYPES = {
       serviceId: ref('service', 'Сервис', { kinds: ['limit'] }), routeId: ref('route', 'Способ перевода', { kinds: ['limit'] }),
       amount: num('Сумма', { kinds: ['limit'], req: true, above: 0 }), currency: currency('Валюта', { kinds: ['limit', 'declaration'], req: (i) => i.kind === 'limit', hint: 'У декларации — в какой валюте её подают' }),
       period: pick('Период', { day: 'День', month: 'Месяц', year: 'Год' }, { kinds: ['limit'], req: true }),
-      text: text('Текст', { kinds: ['note'], req: true, hint: 'В расчётах не участвует' }),
-      ...CHECKED,
+      text: text('Текст', { kinds: ['note'], req: true, hint: 'Вид прежних версий. Для новых заметок есть запись note' }),
+      ...CHECKED, share: bool('Чату можно читать', { kinds: ['exchange', 'declaration', 'note'], owner: true, hint: 'Лимиты чат видит всегда' }),
     },
     check: (i) => (i.kind === 'limit' && !i.serviceId && !i.routeId && !i.country ? 'Лимит: укажи сервис, способ перевода или страну' : ''),
+  },
+  note: {
+    label: 'Запись базы знаний', private: true, order: [Object.keys(PERIOD)],
+    fields: {
+      name: text('Заголовок', { req: true }), text: text('Текст', { req: true, max: 4000, hint: 'До 4000 знаков, своими словами или выжимка из документа. В расчётах не участвует' }),
+      topic: text('Тема', { hint: 'Например «Переводы», «Комиссии», «Банк», «Налоги», «ИП», «Гражданство» или своя' }),
+      country: country('Страна'), serviceId: ref('service', 'Сервис'), accountId: ref('account', 'Счёт'),
+      docId: ref('doc', 'Документ'), page: num('Страница', { min: 1 }), quote: text('Цитата', { hint: 'Место в документе, на котором основана запись. Без номеров счетов и документов' }),
+      ...CHECKED, from: date('Верно с'), to: date('Верно до', { hint: 'Последний день, когда это верно' }),
+      ...SHARE,
+    },
   },
   filing: {
     label: 'Подача декларации', private: true,
@@ -116,7 +132,7 @@ export const TYPES = {
       lawId: ref('law', 'Декларация', { req: true }), year: num('За какой год', { req: true, min: 1900, max: 9999 }),
       month: num('Первый месяц периода', { int: true, min: 1, max: 12, hint: 'Только у декларации раз в месяц или квартал' }),
       date: date('Дата подачи', { req: true }), due: date('Какой был срок', { hint: 'Остаётся в истории, если расписание потом изменится' }),
-      noTax: bool('Платить нечего'),
+      noTax: bool('Платить нечего'), ...SHARE,
     },
   },
   reminder: {
