@@ -6,8 +6,9 @@ import { isCurrency } from './schema.js';
 import { restorePlan } from './changes.js';
 import { fetchRates, complete, ARS_SOURCES } from './rates.js';
 import { esc, field, day } from './format.js';
-import { home, plan, forecastView, chartData, operations } from './views.js';
+import { home, plan, forecastView, remindersView, chartData, operations } from './views.js';
 import { incomesSheet, lawsSheet, filingSheet, moneySheet } from './incomes.js';
+import { reminderForm, doneReminder } from './reminders.js';
 import { watchSheet } from './visibility.js';
 import { drawChart } from './chart.js';
 import { sheet, over, shut, input, select, check, txForm, accountForm, ruleForm, confirmDue, dueSheet } from './forms.js';
@@ -18,6 +19,7 @@ import { agentSheet } from './review.js';
 import { modulesSheet, moduleSheet } from './modules.js';
 import { INBOX, settle, waiting } from './inbox.js';
 import { geminiForm } from './reader.js';
+import { chatSheet } from './chat.js';
 import { demoState } from './demo.js';
 
 const $ = (s) => document.querySelector(s);
@@ -38,7 +40,8 @@ const app = {
   offers: () => waiting(app.state, app.inbox),
   /** Решение по предложению агента: отметка уходит на GitHub вместе с данными. */
   settle(id, result) { app.inbox = settle(app.inbox, id, result); render(); scheduleSync(); },
-  saveAi: async (ai) => { app.ai = ai; await saveOwn('ai', ai); },
+  saveAi: async (ai) => { app.ai = ai; await saveOwn('ai', ai); render(); },
+  gemini: (done) => geminiForm(app, done),
   papers: (id) => over(() => papersSheet(app, id)),
   bank: (o) => bankForm(app, o),
   /** Переложить наличные: обычный перевод, счета уже выбраны. */
@@ -56,11 +59,14 @@ const app = {
 };
 
 // ---------- отрисовка ----------
-const VIEWS = { home, plan, ops: operations, forecast: forecastView };
+const VIEWS = { home, plan, ops: operations, forecast: forecastView, reminders: remindersView };
 const render = () => {
   app.today = D.localToday();
   main.innerHTML = VIEWS[app.tab](app);
-  document.querySelectorAll('nav [data-go]').forEach((b) => (b.dataset.go === app.tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
+  document.querySelectorAll('nav [data-go], .top [data-go]').forEach((b) => (b.dataset.go === app.tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
+  const due = D.urgent(D.reminders(app.state, app.today)).length;
+  $('.bell b').textContent = due > 99 ? '99+' : due; $('.bell b').hidden = !due;
+  $('.bell').setAttribute('aria-label', due ? `Напоминания, срочных: ${due}` : 'Напоминания');
   updateChrome();
   const c = $('#chart');
   if (c) drawChart(c, chartData(app));
@@ -233,6 +239,7 @@ const settings = () => {
       <section><h3>Данные</h3>${app.unsaved ? `<p class="err">${esc(app.unsaved)}</p>` : ''}<div class="stack">
         <button type="button" class="btn ghost" data-x="agent">Правки агента</button>
         ${app.demo ? '' : `<button type="button" class="btn ghost" data-x="gemini">${labels().gemini}</button>`}
+        ${app.demo ? '' : '<button type="button" class="btn ghost" data-x="chat">Спросить агента</button>'}
         <button type="button" class="btn ghost" data-x="modules">Отчёты и выгрузки</button>
         ${app.demo ? '<button type="button" class="btn" data-x="exit">Выйти из примера</button>' : `<button type="button" class="btn ghost" data-x="backup">Сохранить зашифрованную копию</button>
         <button type="button" class="btn ghost" data-x="restore">Восстановить из копии</button>
@@ -322,6 +329,7 @@ const settings = () => {
     if (x === 'rates') { b.disabled = true; await loadRates('button'); b.disabled = false; }
     if (x === 'agent') over(() => agentSheet(app));
     if (x === 'gemini') over(() => geminiForm(app));
+    if (x === 'chat') over(() => chatSheet(app));
     if (x === 'modules') over(() => modulesSheet(app));
     if (x === 'backup') download(`priliv-${app.today}.enc.json`, 'application/json', JSON.stringify(await seal(app.vault, app.state)));
     if (x === 'restore') over(() => restoreForm(s.close));
@@ -435,6 +443,7 @@ const startDemo = () => { app.demo = true; app.state = demoState(app.today); ent
 const ACTIONS = {
   settings,
   offers: () => agentSheet(app),
+  chat: () => chatSheet(app),
   account: (d) => accountForm(app, D.get(app.state, d.id)),
   bank: (d) => bankForm(app, { service: D.get(app.state, d.id) }),
   tx: (d) => txForm(app, { tx: D.get(app.state, d.id) }),
@@ -443,7 +452,12 @@ const ACTIONS = {
   subscription: () => ruleForm(app, { preset: { category: D.SUBSCRIPTIONS } }),
   watch: () => watchSheet(app),
   incomes: () => incomesSheet(app),
-  filing: (d) => filingSheet(app, d.id, +d.year),
+  filing: (d) => filingSheet(app, { id: d.id, year: +d.year, month: +d.month || undefined }),
+  remind: (d) => reminderForm(app, d.id),
+  reminded: (d) => doneReminder(app, d.id),
+  laws: () => lawsSheet(app),
+  calendar: () => moduleSheet(app, 'calendar'),
+  dueFilter: (d) => { app.dueFilter = d.k; render(); },
   rule: (d) => ruleForm(app, { rule: D.get(app.state, d.id), kind: d.kind }),
   confirm: (d) => confirmDue(app, D.get(app.state, d.id), d.date),
   due: (d) => dueSheet(app, D.get(app.state, d.id), d.date),

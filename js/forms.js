@@ -105,6 +105,9 @@ export const readRepeat = (v) => {
   if (!Number.isInteger(n) || n < 1 || n > 99) throw new Error('Период: целое число от 1 до 99');
   return v.unit === 'year' ? { freq: 'month', interval: n * 12 } : { freq: v.unit, interval: n };
 };
+/** «Как часто» и свой период. Второе поле видно только при freq = custom, это делает форма. */
+export const repeatInputs = (rep, fits) => `${select('Как часто', 'freq', FREQ.filter(([f]) => fits(f)), rep.freq)}
+      <div class="two even" data-custom>${input('Раз в сколько', 'every', rep.every, 'inputmode="numeric" autocomplete="off" placeholder="4"')}${select('Период', 'unit', UNITS, rep.unit)}</div>`;
 const REPEAT = [['', 'Не повторять'], ...FREQ.filter(([f]) => /\d$/.test(f))];
 /**
  * Запись плана по операции. Начинается с даты самой операции, поэтому та подтверждает первое событие (ruleId + ruleDate).
@@ -501,8 +504,6 @@ export const ruleForm = (app, { rule, kind = 'expense', preset } = {}) => {
   const currency = r.currency ?? D.get(state, accountId)?.currency ?? 'USD';
   const names = { income: 'Доход', expense: 'Расход', transfer: 'Перевод' };
   const sub = D.isSubscription(r);
-  const freqs = FREQ.filter(([f]) => (sub ? f !== 'budget' && f !== 'once' : f !== 'budget' || r.kind === 'expense'));
-  const rep = repeatFields(r);
   const cats = [...new Set([...D.categories(state), ...(r.category ? [r.category] : [])])];
   let curTouched = !!r.currency;
   let catTouched = !!r.category;
@@ -515,8 +516,7 @@ export const ruleForm = (app, { rule, kind = 'expense', preset } = {}) => {
       <p class="note" data-later>В прогнозе сумма уменьшит общий остаток. Счёт выберешь, когда отметишь оплату.</p>
       ${r.kind === 'transfer' ? chips('На счёт', 'toAccountId', accOpts(state), toId) : ''}
       ${r.kind === 'expense' ? select('Категория', 'category', cats.map((c) => [c, c]), r.category ?? (cats.includes('Другое') ? 'Другое' : cats[0])) : ''}
-      ${select('Как часто', 'freq', freqs, rep.freq)}
-      <div class="two even" data-custom>${input('Раз в сколько', 'every', rep.every, 'inputmode="numeric" autocomplete="off" placeholder="4"')}${select('Период', 'unit', UNITS, rep.unit)}</div>
+      ${repeatInputs(repeatFields(r), (f) => (sub ? f !== 'budget' && f !== 'once' : f !== 'budget' || r.kind === 'expense'))}
       <p class="note" data-budget>Для трат без точной даты, например еды. Записанные расходы этой категории уменьшают остаток на месяц.</p>
       ${input('<i data-start></i>', 'start', r.start, 'type="date" required')}
       ${r.kind === 'income' ? input('Может задержаться, дней', 'delay', r.delay || '', 'inputmode="numeric" autocomplete="off" placeholder="0"', 'Прогноз рассчитывает на самую позднюю дату.') : ''}
