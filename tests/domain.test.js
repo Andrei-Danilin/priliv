@@ -291,6 +291,14 @@ test('свои напоминания: пропущенные собираютс
   assert.equal(D.nextOwn(remind({ start: '2030-05-05' }), '2026-12-26'), '2030-05-05'); assert.equal(D.nextOwn(remind({ doneTo: '2027-01-02' }), '2026-12-26'), undefined);
   assert.deepEqual(D.doneReminders(build(remind({ doneTo: '2027-01-02' }), remind({ id: 'n2', freq: 'month', doneTo: '2027-01-02' }))).map((r) => r.id), ['n1']);
 });
+test('напоминание к записи: название с записью, список по записи, удаление записи его не трогает', () => {
+  const music = { id: 'm', type: 'rule', kind: 'expense', name: 'Музыка', amount: 5, currency: 'USD', accountId: 'usd', freq: 'month', interval: 1, start: '2027-01-10', paused: true };
+  const s = build(usd, music, { id: 't', type: 'tx', kind: 'transfer', date: '2026-12-20', accountId: 'usd', amount: 1 }, remind({ ruleId: 'm' }), remind({ id: 'n2', name: 'Проверить музыку', start: '2026-12-30', ruleId: 'm' }), remind({ id: 'n3', txId: 't' }), remind({ id: 'n4', ruleId: 'm', doneTo: '2027-01-02' }));
+  const names = (x) => D.deadlines(x, '2026-12-26', '2027-01-31').map((y) => y.name);
+  assert.deepEqual(names(s), ['Проверить музыку (Музыка)', 'Продлить (Музыка)', 'Продлить (Перевод)']);
+  assert.deepEqual(D.remindersOf(s, { ruleId: 'm' }, '2026-12-26').map((x) => [x.item.id, x.date]), [['n2', '2026-12-30'], ['n1', '2027-01-02']]);
+  assert.deepEqual(names(D.remove(D.remove(s, 'm'), 't')), ['Проверить музыку', 'Продлить', 'Продлить']);
+});
 test('правка напоминания: заметка не сбивает расписание, новая дата начинает его заново', () => {
   const prev = remind({ freq: 'month', start: '2026-10-31', doneTo: '2027-01-31' });
   const form = (o) => D.remindAgain(prev, { ...prev, start: '2027-02-28', ...o }, '2027-02-28');
@@ -368,9 +376,22 @@ test('лимит: сколько отправлено за период', () => 
   assert.equal(at(lim({ serviceId: undefined, country: 'US', currency: 'ARS' }), t('1', '2026-12-01', 2)), 2000); assert.equal(at(lim({ serviceId: undefined, country: 'FR' }), t('1', '2026-12-01', 2)), 0);
   assert.equal(at(lim({ currency: 'SOL' }), t('1', '2026-12-01', 2)), null); // нет курса — неизвестно, а не ноль
 });
+test('начальный остаток: документ подтверждает, отметка владельца — нет', () => {
+  const paper = { id: 'd', type: 'doc', kind: 'other', name: 'Справка', accountId: 'u', date: '2020-01-01' };
+  const see = (a, ...items) => { const s = build({ ...usd, opening: 100, ...a }, ...items); const [p] = D.moneyOf(s, 'u', '2026-12-26'); return [D.openingState(s, D.get(s, 'u')), p.confirmed, !!p.legal, D.risks(s, '2026-12-26').filter((r) => r.kind === 'opening').map((r) => r.legal)]; };
+  assert.deepEqual(see({}), ['none', false, false, [false]]);
+  assert.deepEqual(see({ openingLegal: true }), ['legal', false, true, [true]]); // отметка видна отдельно, но подтверждением не считается
+  assert.deepEqual(see({ proof: 'Папка' }), ['proved', true, false, []]); // записи прежних версий
+  assert.deepEqual(see({ openingLegal: true, proofIds: ['d'] }, paper), ['proved', true, false, []]);
+  assert.deepEqual(see({ proofIds: ['d'] }), ['none', false, false, [false]]); // документ удалили — подтверждения больше нет
+  const move = { id: 't', type: 'tx', kind: 'transfer', date: '2026-02-01', accountId: 'u', toAccountId: 'a', amount: 100, toAmount: 100000 };
+  const moved = build({ ...usd, opening: 100, openingLegal: true }, { ...ars, opening: 0 }, move);
+  assert.deepEqual(D.moneyOf(moved, 'a', '2026-12-26').map((p) => [p.from, p.legal]), [['u', true]]); // отметка идёт за деньгами
+  assert.deepEqual(D.risks(build({ ...usd, opening: 0 }), '2026-12-26'), []); assert.deepEqual(D.risks(build({ ...usd, opening: -5 }), '2026-12-26'), []);
+});
 test('риски: причины по каждому счёту и сервису', () => {
   const day = '2026-12-26';
-  const of = (...items) => D.risks(build(rates, ...items), day).map((r) => r.kind);
+  const of = (...items) => D.risks(build(rates, ...items), day).map((r) => r.kind).filter((k) => k !== 'opening'); // о начальном остатке — отдельный тест
   const linked = { ...usd, serviceId: 'b1' };
   assert.deepEqual(of(linked, bank(), ars), ['share']); // 1000 из 1500 USD в одном сервисе
   assert.deepEqual(of(linked, bank()), []); // счёт один, сравнивать не с чем

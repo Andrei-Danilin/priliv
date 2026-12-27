@@ -1,11 +1,13 @@
 // Правки от агента: загрузка файла, просмотр «было → стало», журнал и отмена. Без подтверждения ничего не меняется.
 import * as D from './domain.js';
 import { TYPES, isObj } from './schema.js';
+import { FILE_LIMIT } from './files.js';
 import { readChanges, prepare, applyChanges, undoChanges, logs } from './changes.js';
 import { esc, dayYear, plural } from './format.js';
 import { sheet, input, check, uid } from './forms.js';
 import { named, inspect, choices, decide, forCompare, withPairs } from './conflicts.js';
-import { askGemini, compareTask, comparePairs } from './gemini.js';
+import { askAi, serviceOf } from './ai.js';
+import { compareTask, comparePairs } from './tasks.js';
 import { guide, context } from './prepare.js';
 
 const LIMIT = 2e6;
@@ -58,7 +60,7 @@ export const agentSheet = (app) => {
         <button type="button" class="btn ghost" data-give="copy">Скопировать</button><button type="button" class="btn ghost" data-give="file">Сохранить файл</button></section>
       <section><h3>Разобрать документ</h3><p class="note">Договор, условия биржи или выжимка из беседы превратятся в записи с источником и цитатой. Скопируй инструкцию в Claude, Gemini или другой чат, приложи документ, а ответ загрузи ниже. Названия твоих сервисов и счетов уйдут в этот чат вместе с инструкцией. Остатков в ней нет.</p>
         <button type="button" class="btn ghost" data-guide="copy">Скопировать инструкцию</button><button type="button" class="btn ghost" data-guide="file">Сохранить инструкцию файлом</button>
-        ${app.demo ? '' : '<button type="button" class="btn ghost" data-read>Разобрать здесь через Gemini</button>'}</section>
+        ${app.demo ? '' : `<button type="button" class="btn ghost" data-read>Разобрать здесь через ${serviceOf(app.ai).name}</button>`}</section>
       <section><h3>Ответ агента</h3><p class="note">Агент предлагает правки файлом или текстом. Сначала ты увидишь их список, без твоего подтверждения ничего не изменится.</p>
       ${input('Файл правок', 'file', '', 'type="file" accept=".json,.txt,application/json,text/plain"')}
       <label class="f"><span>Или вставь текст</span><textarea name="text" rows="4" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea></label></section>
@@ -90,6 +92,11 @@ export const agentSheet = (app) => {
   });
 };
 
+/** Документ принятых правок (новый журнал в next): новый или прежний, на который они ссылаются. */
+const sourceDoc = (state, next) => {
+  const made = logs(next).find((l) => !state.items[l.id]).changes.map((c) => c.after && next.items[c.id]).filter(Boolean);
+  return made.find((x) => x.type === 'doc')?.id ?? made.map((x) => x.docId).find((id) => D.get(next, id));
+};
 const DECLINE = '<button type="button" class="btn ghost" data-decline>Отклонить предложение</button>';
 const onDecline = (app, form, offerId) => { form.querySelector('[data-decline]').onclick = () => { app.settle(offerId, 'declined'); app.toast('Предложение отклонено'); agentSheet(app); }; };
 
@@ -116,6 +123,7 @@ export const reviewSheet = (app, source, done = () => agentSheet(app), offerId, 
   const missed = again.missed ?? [];
   const rivals = rows.flatMap((_, i) => (checks[i].rival ? [i] : []));
   const mind = again.picks ?? [];
+  const ai = serviceOf(app.ai);
   const text = (r, i) => `<span class="main">${head(OPS, r)}${detail({ ...r, set: file.changes[i]?.set }, find)}${r.errors.map((e) => `<em>${esc(e)}</em>`).join('')}${[...wrong(i), ...checks[i].doubts].map((e) => `<em>Сверь с источником. ${esc(e)}</em>`).join('')}`;
   const line = (r, i) => (checks[i].rival
     ? `<li><div class="row pick" data-rival="${i}">${text(r, i)}${rivalBox(r, i, checks[i].rival, find, mind[i])}</span></div></li>`
@@ -125,23 +133,35 @@ export const reviewSheet = (app, source, done = () => agentSheet(app), offerId, 
   const { form, complain } = sheet({
     title: 'Проверь правки', save: 'Принять',
     body: `${typeof file.title === 'string' ? `<h3>${esc(file.title.slice(0, 120))}</h3>` : ''}<p class="note" data-sum role="status"></p>
-      ${added && !app.demo ? `<section data-compare>${again.sent ? `<p class="note">${esc(again.result)}</p><details class="more"><summary>Ушло в Google</summary><pre>${esc(JSON.stringify(again.sent, null, 1))}</pre></details>`
-    : '<button type="button" class="btn ghost" data-ai>Найти противоречия по смыслу</button><p class="note" data-ask>Повторы и разные числа приложение уже поискало само. По смыслу сравнит Gemini: в Google уйдут новые записи и прежние о тех же сервисах и странах. Личное не уходит. Прежние записи базы знаний, декларации и правила обмена уходят, только если ты разрешил агенту их читать.</p>'}</section>` : ''}
+      ${added && !app.demo ? `<section data-compare>${again.sent ? `<p class="note">${esc(again.result)}</p><details class="more"><summary>Ушло в ${esc(again.owner)}</summary><pre>${esc(JSON.stringify(again.sent, null, 1))}</pre></details>`
+    : `<button type="button" class="btn ghost" data-ai>Найти противоречия по смыслу</button><p class="note" data-ask>Повторы и разные числа приложение уже поискало само. По смыслу сравнит ${ai.name}: в ${ai.owner} уйдут новые записи и прежние о тех же сервисах и странах. Личное не уходит. Прежние записи базы знаний, декларации и правила обмена уходят, только если ты разрешил агенту их читать.</p>`}</section>` : ''}
       ${missed.length ? `<details class="more"><summary>В тексте есть числа, которых нет в записях: ${missed.length}</summary>${missed.map((x) => `<p class="note">${esc(x.text)}</p>`).join('')}</details>` : ''}
       <ul class="rows">${rows.map(line).join('')}</ul>${offerId ? DECLINE : ''}`,
     onInput: (v, f) => {
       const p = picks(f); const open = rivals.filter((i) => !p[i]).length;
       f.querySelector('[data-sum]').textContent = `Отмечено ${p.filter((x) => x && x !== 'old').length} из ${rows.length}.${bad ? ` С ошибками: ${bad}, их принять нельзя.` : ''}${rivals.length ? ` Спорных: ${rivals.length}${open ? `, без решения: ${open}` : ', все решены'}.` : ''}`;
     },
-    onSave: () => {
+    onSave: async () => {
       const p = picks(form);
       const open = rivals.find((i) => !p[i]);
       if (open !== undefined) { form.querySelector(`[data-rival="${open}"]`).scrollIntoView({ block: 'center' }); throw new Error('Есть спорные записи без решения. Выбери, что с ними делать'); }
       if (!p.some(Boolean)) throw new Error('Отметь хотя бы одну правку');
       const next = decide(file, rows, checks, p);
       const n = next.changes.length;
-      if (n) app.commit((s) => applyChanges(s, next, { today: app.today, uid, from: offerId }), `${plural(n, 'Принята', 'Приняты', 'Принято')} ${count(n)}`);
-      else app.toast('Прежние записи оставлены без изменений');
+      const { source } = again;
+      const files = n && source && source.bytes.length <= FILE_LIMIT ? await app.keep([source]) : [];
+      if (!form.isConnected) { app.unkeep(files); return false; }
+      if (n) {
+        let docId;
+        try {
+          app.commit((s) => {
+            const x = applyChanges(s, next, { today: app.today, uid, from: offerId });
+            docId = files.length ? sourceDoc(s, x) : undefined;
+            return docId ? D.addFiles(x, docId, files) : x;
+          }, `${plural(n, 'Принята', 'Приняты', 'Принято')} ${count(n)}`);
+        } finally { if (!docId) app.unkeep(files); }
+        if (source && !docId) app.toast(files.length ? 'Исходник не сохранён: документ не принят' : 'Исходник не сохранён: файл больше 10 МБ', 5000);
+      } else app.toast('Прежние записи оставлены без изменений');
       if (offerId) app.settle(offerId, n ? 'accepted' : 'declined');
       done();
       return false;
@@ -151,17 +171,17 @@ export const reviewSheet = (app, source, done = () => agentSheet(app), offerId, 
   const b = form.querySelector('[data-ai]');
   if (b) b.onclick = async () => {
     const back = (more) => reviewSheet(app, source, done, offerId, { ...again, file, picks: picks(form), ...more });
-    if (!app.ai) { app.gemini(() => back()); return; }
+    if (!app.ai) { app.setAi(() => back()); return; }
     const { fresh, old, ids } = forCompare(app.state, rows, app.today);
     if (!fresh.length) { complain(new Error('Сравнивать по смыслу нечего: новых условий, тарифов и правил в файле нет')); return; }
     const note = form.querySelector('[data-ask]');
-    b.disabled = true; note.textContent = `Gemini сравнивает: новых ${fresh.length}, прежних ${old.length}. Это может занять минуту.`;
+    b.disabled = true; note.textContent = `${ai.name} сравнивает: новых ${fresh.length}, прежних ${old.length}. Это может занять минуту.`;
     try {
-      const pairs = comparePairs(await askGemini(app.ai, compareTask(fresh, old), { text: '' }), fresh, old);
+      const pairs = comparePairs(await askAi(app.ai, compareTask(fresh, old), { text: '' }), fresh, old);
       if (!form.isConnected || !form.closest('dialog').open) return;
       const news = pairs.filter((x) => !checks[x.new].rival).length;
-      back({ pairs, ids, sent: { new: fresh, old }, result: `Gemini сравнил новых ${fresh.length} и прежних ${old.length}. ${news ? `Нашёл спорных: ${news}, они отмечены ниже.` : 'Новых противоречий не нашёл.'} Он может ошибиться.` });
-    } catch (e) { b.disabled = false; note.textContent = 'Новые записи могли уйти в Google.'; complain(e); }
+      back({ pairs, ids, owner: ai.owner, sent: { new: fresh, old }, result: `${ai.name} сравнил новых ${fresh.length} и прежних ${old.length}. ${news ? `Нашёл спорных: ${news}, они отмечены ниже.` : 'Новых противоречий не нашёл.'} Он может ошибиться.` });
+    } catch (e) { b.disabled = false; note.textContent = `Новые записи могли уйти в ${ai.owner}.`; complain(e); }
   };
 };
 

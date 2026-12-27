@@ -64,6 +64,9 @@ export const TYPES = {
       serviceId: ref('service', 'Сервис'),
       access: pick('Доступ', { ok: 'Работает', limited: 'Ограничен', blocked: 'Заблокирован' }, { def: 'ok' }),
       proof: text('Подтверждение начального остатка', { private: true, hint: 'Где лежит документ' }),
+      proofIds: list('ref', 'Документы о начальном остатке', { to: 'doc', private: true, owner: true }),
+      openingLegal: bool('Начальный остаток получен законно', { private: true, owner: true, hint: 'Слова владельца. Без документа подтверждением не считается' }),
+      openingNote: text('Откуда начальный остаток', { private: true, max: 500, hint: 'Своими словами: зарплата, продажа, подарок, за какие годы' }),
     },
   },
   route: {
@@ -142,6 +145,8 @@ export const TYPES = {
       freq: pick('Как часто', { once: 'Один раз', week: 'По неделям', month: 'По месяцам' }, { req: true }),
       interval: num('Раз в сколько недель или месяцев', { int: true, min: 1, def: 1 }),
       before: num('Предупредить за, дней', { int: true, max: 366, def: 7 }), note: text('Заметка'),
+      approx: bool('Дата примерная'),
+      ruleId: ref('rule', 'К записи плана'), txId: ref('tx', 'К операции', { hint: 'Если её нет в плане' }),
       doneTo: date('Сделано по', { owner: true, hint: 'Все даты до этой включительно отмечены' }),
     },
   },
@@ -194,11 +199,18 @@ export const TYPES = {
       serviceId: ref('service', 'Сервис'), accountId: ref('account', 'Счёт'),
       date: date('Дата документа', { kinds: ['terms', 'other'], req: true }),
       from: date('Начало периода', { kinds: ['statement'], req: true }), to: date('Конец периода', { kinds: ['statement'], req: true }),
-      original: text('Где лежит оригинал', { private: true, hint: 'Папка или ссылка. Сам файл в приложении не хранится' }),
+      original: text('Где лежит оригинал', { private: true, hint: 'Папка или ссылка. Сам файл прикладывается отдельно, запись file' }),
       hash: text('Отпечаток файла', { owner: true, hint: 'Ставит приложение при загрузке, чтобы не принять файл дважды' }),
       keep: bool('Загрузка не меняла остаток', { kinds: ['statement'], owner: true, hint: 'Начальный остаток счёта сдвинут на сумму операций из выписки' }),
     },
     check: (i) => (!i.serviceId && !i.accountId ? 'Укажи сервис или счёт' : ''),
+  },
+  file: {
+    label: 'Исходник документа', system: true,
+    fields: {
+      docId: ref('doc', 'Документ', { req: true }), name: text('Имя файла', { req: true }), mime: text('Тип файла', { req: true }),
+      size: num('Размер, байт', { req: true, int: true }), hash: text('Отпечаток SHA-256', { req: true }),
+    },
   },
   term: {
     label: 'Условие', order: [Object.keys(PERIOD), ['min', 'max']],

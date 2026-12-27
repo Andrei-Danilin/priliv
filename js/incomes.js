@@ -82,7 +82,7 @@ export const filingSheet = (app, { id, year, month }) => {
     body: `<p class="note">За ${periodName(d)}, подать до ${dayYear(d.date)}. ${d.n ? `Отмечено доходов: ${d.n}, на сумму ${esc(sumText(d.sums))}.` : 'Ни один доход не отмечен.'}</p>
       ${input('Когда подана', 'date', filing?.date ?? app.today, 'type="date" required')}
       ${payment}
-      ${share(filing, 'Чат сможет отправить дату подачи в Google. Отметь и саму декларацию, иначе он её не найдёт.')}
+      ${share(filing, 'Чат сможет отправить дату подачи в выбранный сервис, Claude или Gemini. Отметь и саму декларацию, иначе он её не найдёт.')}
       <button type="button" class="btn ghost" data-report>Отчёт за год: PDF и таблица</button>`,
     save: filing ? 'Сохранить' : 'Подана',
     onInput: (v, form) => showIf(form, '[data-tax]', !v.noTax),
@@ -135,7 +135,7 @@ export const lawForm = (app, law) => {
       <div data-pay>${input('Платёж позже подачи, дней', 'payAfter', l.payAfter ?? '', 'inputmode="numeric" autocomplete="off" placeholder="0"')}</div>
       ${input('Источник', 'source', l.source, 'maxlength="300" autocomplete="off" placeholder="Ссылка или описание"')}
       <div class="two even">${input('Проверено', 'checkedOn', law ? l.checkedOn ?? '' : app.today, 'type="date"')}${input('Проверить снова', 'checkAgain', l.checkAgain ?? '', 'type="date"')}</div>
-      ${share(l, 'Чат сможет отправить название, страну и сроки в Google, когда ты о них спросишь.')}`,
+      ${share(l, 'Чат сможет отправить название, страну и сроки в выбранный сервис, Claude или Gemini, когда ты о них спросишь.')}`,
     onInput: (v, form) => {
       showIf(form, '[data-yearly]', !v.every); showIf(form, '[data-period]', !!v.every); showIf(form, '[data-pay]', !!v.pay);
       const [d] = v.every && v.start ? D.declarations(D.put(D.emptyState(), { id: 'x', type: 'law', kind: 'declaration', every: v.every, start: v.start, lag: Number(v.lag) }), v.start) : [];
@@ -167,21 +167,22 @@ export const moneySheet = (app, { tx, account }) => {
   const currency = D.get(state, tx ? tx.accountId : account.id)?.currency ?? '';
   const total = parts.reduce((s, p) => s + p.amount, 0);
   const sure = parts.filter((p) => p.confirmed).reduce((s, p) => s + p.amount, 0);
+  const legal = parts.filter((p) => p.legal).reduce((s, p) => s + p.amount, 0);
   const row = (p) => {
     const from = D.get(state, p.from);
     const income = from?.type === 'tx';
     const name = !from ? 'Неизвестно' : income ? incomeName(from) : `Начальный остаток: ${from.name}`;
     const small = !from ? 'по записям таких денег на счёте не было' : income ? `${dayYear(from.date)}, ${D.get(state, from.accountId)?.name ?? 'удалённый счёт'}` : '';
-    const inner = `<span class="main">${esc(name)}${small ? `<small>${esc(small)}</small>` : ''}${p.confirmed ? '<small>есть подтверждение</small>' : '<em>нет подтверждения</em>'}</span><span class="amt">${money(p.amount, currency)}<small>${pct((p.amount / total) * 100)}</small></span>`;
+    const inner = `<span class="main">${esc(name)}${small ? `<small>${esc(small)}</small>` : ''}${p.confirmed ? '<small>есть подтверждение</small>' : p.legal ? '<em class="soft">отмечено легальным, документа нет</em>' : '<em>нет подтверждения</em>'}</span><span class="amt">${money(p.amount, currency)}<small>${pct((p.amount / total) * 100)}</small></span>`;
     return from ? `<li><button type="button" class="row" data-from="${esc(from.id)}">${inner}</button></li>` : `<li class="row static">${inner}</li>`;
   };
   const s = sheet({
     title: 'Откуда деньги', back: () => moneySheet(app, { tx, account }),
-    body: parts.length ? `<p class="note">Подтверждено ${pct(total ? (sure / total) * 100 : 0)} суммы.</p><ul class="rows">${parts.map(row).join('')}</ul>
+    body: parts.length ? `<p class="note">Подтверждено ${pct(total ? (sure / total) * 100 : 0)} суммы.${legal ? ` Ещё ${pct((legal / total) * 100)} отмечено легальным без документов.` : ''}</p><ul class="rows">${parts.map(row).join('')}</ul>
       <p class="note">Считается, что первыми уходят самые ранние поступления. Банк или налоговая могут считать иначе.</p>` : '<p class="note">На счёте нет денег, о происхождении которых можно судить по записям.</p>',
   });
   s.form.addEventListener('click', (e) => {
     const item = D.get(app.state, e.target.closest('[data-from]')?.dataset.from);
-    if (item?.type === 'tx') over(() => txForm(app, { tx: item })); else if (item) app.account(item);
+    if (item?.type === 'tx') over(() => txForm(app, { tx: item })); else if (item) app.opening(item.id);
   });
 };

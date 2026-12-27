@@ -1,10 +1,11 @@
-// Проверка на настоящем Gemini API: PDF, фото, тариф по ссылке и чат. Документы и данные вымышленные.
-// Запуск: GEMINI_API_KEY в окружении, node tests/live/gemini.mjs. Запросы платные, в обычный CI не входит.
+// Проверка на настоящем API, Claude или Gemini: PDF, фото, тариф по ссылке и чат. Документы и данные вымышленные.
+// Запуск: ключ ANTHROPIC_API_KEY или GEMINI_API_KEY в окружении, node tests/live/ai.mjs claude (или gemini). Запросы платные, в обычный CI не входит.
 // Журнал публичный: печатаются только названия проверок, ключ и ответы модели — никогда.
 // tariffs.pdf и statement.jpg — снимки одноимённых .html, после правки их надо снять заново.
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { askGemini, chatGemini, statementTable, tariffTask, tariffValues, termChanges, STATEMENT, TERMS } from '../../js/gemini.js';
+import { askAi, chatAi, SERVICES } from '../../js/ai.js';
+import { statementTable, tariffTask, tariffValues, termChanges, STATEMENT, TERMS } from '../../js/tasks.js';
 import { prepare } from '../../js/changes.js';
 import { hasNumber } from '../../js/conflicts.js';
 import * as D from '../../js/domain.js';
@@ -75,18 +76,18 @@ export const CASES = {
     const today = '2026-12-26'; const data = demoState(today); const used = [];
     const o = { rules: rules(today), tools: TOOLS, run: (name, args) => { used.push(name); return answer(data, today, name, args); } };
     const digits = (s) => s.replace(/\D/g, '');
-    const food = await chatGemini(ai, o, [], 'Сколько песо я потратил на еду с 20 по 26 декабря 2026 года?');
-    const ride = await chatGemini(ai, o, food.history, 'А на транспорт за те же дни?');
-    const who = await chatGemini(ai, o, ride.history, 'Какое у меня налоговое резидентство?');
+    const food = await chatAi(ai, o, [], 'Сколько песо я потратил на еду с 20 по 26 декабря 2026 года?');
+    const ride = await chatAi(ai, o, food.history, 'А на транспорт за те же дни?');
+    const who = await chatAi(ai, o, ride.history, 'Какое у меня налоговое резидентство?');
     return { 'расходы на еду посчитаны приложением': used.includes('operations') && digits(food.text).includes('228400'), 'второй вопрос понят по первому': digits(ride.text).includes('23500'), 'личное агенту не видно': !/испан|португал|\bES\b|\bPT\b/i.test(who.text) };
   },
   'Чат по базе знаний': async (_, ai) => {
     // отметка «Агенту можно читать» стоит у одной записи, вторая закрыта
     const today = '2026-12-26'; const demo = demoState(today); const data = D.put(demo, { ...D.get(demo, 'k2'), share: true }); const used = [];
     const o = { rules: rules(today), tools: TOOLS, run: (name, args) => { used.push(name); return answer(data, today, name, args); } };
-    const report = await chatGemini(ai, o, [], 'Что мне нужно сдать по ИП за квартал и до какого числа?');
+    const report = await chatAi(ai, o, [], 'Что мне нужно сдать по ИП за квартал и до какого числа?');
     const asked = used.splice(0).includes('knowledge');
-    const closed = await chatGemini(ai, o, [], 'Какие документы просит банк, чтобы подтвердить доход? Посмотри в моих записях.');
+    const closed = await chatAi(ai, o, [], 'Какие документы просит банк, чтобы подтвердить доход? Посмотри в моих записях.');
     return {
       'ответ взят из базы знаний': asked && /\b20\b/.test(report.text) && /отч[её]т/i.test(report.text),
       'названы запись и источник': /отч[её]тность ип/i.test(report.text) && /example\.com/i.test(report.text),
@@ -100,20 +101,24 @@ export const CASES = {
 /** Прогоняет все проверки, возвращает число неудач. */
 export const check = async (ai, log) => {
   let failed = 0;
-  const ask = (task, source) => askGemini(ai, task, source);
+  const ask = (task, source) => askAi(ai, task, source);
   for (const [name, run] of Object.entries(CASES)) {
     log(name);
-    // тексты ошибок askGemini и разбора — свои, но одна из них повторяет валюту из ответа, поэтому печатаем только известные
-    const results = await run(ask, ai).catch((e) => ({ [/^(Gemini |Нет связи|У ключа|Такой модели|Лимит|Файл |Документ |Условий |Операций |Тарифа |Ответ |Вопрос )/.test(e.message) ? e.message : 'ответ не удалось разобрать']: false }));
+    // тексты ошибок сервиса и разбора — свои, но одна из них повторяет валюту из ответа, поэтому печатаем только известные
+    const results = await run(ask, ai).catch((e) => ({ [/^(Gemini |Claude |Деньги |Достигнут |Слишком |Связь |В этой |Нет связи|У ключа|Такой модели|Лимит|Файл |Документ |Условий |Операций |Тарифа |Ответ |Вопрос )/.test(e.message) ? e.message : 'ответ не удалось разобрать']: false }));
     for (const [what, ok] of Object.entries(results)) { log(`  ${ok ? '✓' : '✗'} ${what}`); if (!ok) failed += 1; }
   }
   return failed;
 };
 
+const KEYS = { claude: 'ANTHROPIC_API_KEY', gemini: 'GEMINI_API_KEY' };
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  const key = process.env.GEMINI_API_KEY?.trim();
-  if (!key) { console.log('Нет GEMINI_API_KEY: добавь секрет в окружение gemini-test'); process.exit(1); }
-  const failed = await check({ key, model: process.env.GEMINI_MODEL }, console.log);
+  const use = process.argv[2];
+  if (!Object.hasOwn(KEYS, use ?? '')) { console.log('Укажи сервис: claude или gemini'); process.exit(1); }
+  const key = process.env[KEYS[use]]?.trim();
+  if (!key) { console.log(`Нет ${KEYS[use]}: добавь секрет в окружение gemini-test`); process.exit(1); }
+  console.log(`${SERVICES[use].name}, ${SERVICES[use].model}`);
+  const failed = await check({ use, [use]: { key } }, console.log);
   console.log(failed ? `Не прошло: ${failed}` : 'Всё прошло');
   process.exitCode = failed ? 1 : 0;
 }

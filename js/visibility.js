@@ -21,6 +21,7 @@ const riskText = (r) => ({
   docs: () => [`${r.service.name}: документы скоро истекут`, dayYear(r.date)],
   residency: () => [`${r.service.name}: резидентство в анкете отличается`, [r.missing.length && `не указано: ${names(r.missing)}`, r.extra.length && `уже не действует: ${names(r.extra)}`].filter(Boolean).join('; ')],
   share: () => [`${r.service.name}: здесь ${pct(r.pct, 0)} всех денег`, 'при блокировке станут недоступны все сразу'],
+  opening: () => [`${r.account.name}: начальный остаток не подтверждён`, r.legal ? 'отмечен легальным, документа нет' : 'не указано, откуда эти деньги'],
   income: () => [`${r.account.name}: нет подтверждения у доходов`, `${r.n} ${plural(r.n, 'доход', 'дохода', 'доходов')} за год`],
 })[r.kind]();
 /** Предупреждение на «Обзоре»: только то, что мешает уже сейчас. */
@@ -48,7 +49,7 @@ export const watchSheet = (app) => {
   const none = !D.residencies(state, today).length;
   const s = sheet({
     title: 'Обмен и риски', back: () => watchSheet(app),
-    body: `<section><h3>На что обратить внимание</h3>${risks.length ? `<ul class="rows">${risks.map((r) => { const [a, b] = riskText(r); return `<li class="row static"><span class="main">${esc(a)}<small>${esc(b)}</small></span></li>`; }).join('')}</ul>` : '<p class="note">По твоим записям причин для беспокойства не видно.</p>'}</section>
+    body: `<section><h3>На что обратить внимание</h3>${risks.length ? `<ul class="rows">${risks.map((r) => { const [a, b] = riskText(r); const inner = `<span class="main">${esc(a)}<small>${esc(b)}</small></span>`; return r.kind === 'opening' ? `<li><button type="button" class="row" data-opening="${esc(r.account.id)}">${inner}</button></li>` : `<li class="row static">${inner}</li>`; }).join('')}</ul>` : '<p class="note">По твоим записям причин для беспокойства не видно.</p>'}</section>
       <section><h3>Кто узнаёт о счетах</h3>${none ? '<p class="note">Добавь налоговое резидентство, и здесь появится, какая страна получает данные о каждом счёте.</p>' : ''}
         ${seen(rows).map((rs) => `<h4>${esc(rs[0].account.name)}<small>${esc(rs[0].service.name)}, ${esc(countryName(rs[0].service.country))}</small></h4><ul class="rows">${rs.map((r) => seeRow(app, r, rows.indexOf(r))).join('')}</ul>`).join('')}
         ${blind.length ? `<p class="note">Страна не указана, обмен неизвестен: ${esc(blind.map((a) => a.name).join(', '))}.</p>` : ''}
@@ -59,8 +60,9 @@ export const watchSheet = (app) => {
         <button type="button" class="btn ghost" data-list="limit">Лимиты: ${count('law', 'limit')}</button></section>`,
   });
   s.form.addEventListener('click', (e) => {
-    const b = e.target.closest('[data-see],[data-list],[data-status]');
-    if (b?.matches('[data-status]')) over(() => statusSheet(app));
+    const b = e.target.closest('[data-see],[data-list],[data-status],[data-opening]');
+    if (b?.dataset.opening) app.opening(b.dataset.opening);
+    else if (b?.matches('[data-status]')) over(() => statusSheet(app));
     else if (b?.dataset.list) over(() => listSheet(app, b.dataset.list));
     else if (b) { const r = rows[b.dataset.see]; over(() => FORMS.exchange(app, r.law ?? null, { country: r.service.country, toCountry: r.to })); }
   });
@@ -109,7 +111,7 @@ const dates = (i, a = 'Действует с', b = 'Действует по') =>
 const checked = (app, item, isNew) => `${input('Источник', 'source', item.source, 'maxlength="300" autocomplete="off" placeholder="Ссылка или описание"')}
   <div class="two even">${input('Проверено', 'checkedOn', isNew ? app.today : item.checkedOn ?? '', 'type="date"')}${input('Проверить снова', 'checkAgain', item.checkAgain ?? '', 'type="date"')}</div>`;
 const checkedOf = (v) => ({ from: v.from, to: v.to, source: v.source.trim(), checkedOn: v.checkedOn, checkAgain: v.checkAgain });
-const share = (i) => check('Агенту можно читать', 'share', i.share, 'Чат сможет отправить эту запись в Google, когда ты о ней спросишь.');
+const share = (i) => check('Агенту можно читать', 'share', i.share, 'Чат сможет отправить эту запись в выбранный сервис, Claude или Gemini, когда ты о ней спросишь.');
 const land = (label, name, value) => select(label, name, [['', 'Выбери'], ...countries()], value ?? '');
 /** Сохранить и удалить одинаково у всех трёх видов. */
 const actions = (app, item, managed, build) => ({

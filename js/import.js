@@ -1,33 +1,34 @@
-// Загрузка выписки CSV: выбор файла, проверка столбцов, список строк. Файл разбирается на устройстве и никуда не уходит.
+// Загрузка выписки CSV: выбор файла, проверка столбцов, список строк. Файл разбирается на устройстве исходник хранится зашифрованным.
 import * as D from './domain.js';
 import { decode, parseCsv, detect, lines, match } from './statement.js';
+import { FILE_LIMIT, readSource, sha } from './files.js';
 import { problems } from './schema.js';
 import { esc, money, num, dayYear, plural } from './format.js';
 import { sheet, input, select, check, showIf, uid } from './forms.js';
 
 const LIMIT = 5e6;
-export const sha = async (bytes) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), (b) => b.toString(16).padStart(2, '0')).join('');
 
 export const importSheet = (app, accountId, done) => {
   const acc = D.get(app.state, accountId);
   sheet({
     title: 'Выписка из банка', save: 'Дальше',
-    body: `<p class="note">Счёт: ${esc(acc.name)}, ${esc(acc.currency)}. Файл разбирается на этом устройстве и никуда не отправляется.</p>
+    body: `<p class="note">Счёт: ${esc(acc.name)}, ${esc(acc.currency)}. Файл разбирается на этом устройстве. Исходник сохранится вместе с документом, зашифрованным.</p>
       ${input('Файл CSV', 'file', '', 'type="file" accept=".csv,.txt,.tsv,text/csv,text/plain"', 'Если банк отдаёт Excel, сохрани файл как CSV.')}`,
     onSave: async (v) => {
       if (!v.file?.size) throw new Error('Выбери файл выписки');
       if (v.file.size > LIMIT) throw new Error('Файл больше 5 МБ. Выгрузи выписку за меньший срок');
-      const bytes = new Uint8Array(await v.file.arrayBuffer());
-      const found = detect(parseCsv(decode(bytes)));
+      const source = await readSource(v.file);
+      const found = detect(parseCsv(decode(source.bytes)));
       if (!found.data.length) throw new Error('Не нашёл в файле строк с датой и суммой. Нужна выписка в формате CSV');
-      reviewStatement(app, accountId, found, await sha(bytes), done);
+      await reviewStatement(app, accountId, found, source, done);
       return false;
     },
   });
 };
 
-/** Проверка строк перед записью. found — таблица из CSV или прочитанная из PDF, note — что о ней сказать. */
-export const reviewStatement = (app, accountId, found, hash, done, note = '') => {
+/** Проверка строк перед записью. found — таблица из CSV или прочитанная из PDF, source — сам файл, note — что о ней сказать. */
+export const reviewStatement = async (app, accountId, found, source, done, note = '') => {
+  const hash = await sha(source.bytes);
   const acc = D.get(app.state, accountId);
   const again = D.list(app.state, 'doc').some((d) => d.hash === hash && d.accountId === accountId);
   const cols = (none) => [...(none ? [['-1', none]] : []), ...found.names.map((n, i) => [String(i), n])];
@@ -45,7 +46,7 @@ export const reviewStatement = (app, accountId, found, hash, done, note = '') =>
 
   const { form } = sheet({
     title: 'Проверь строки', save: 'Добавить',
-    body: `${note ? `<p class="note">${esc(note)}</p>` : ''}${again ? '<p class="note"><b>Этот файл уже загружали.</b> Внесённые строки сняты с отметки.</p>' : ''}
+    body: `${note ? `<p class="note">${esc(note)}</p>` : ''}${source.bytes.length > FILE_LIMIT ? '<p class="note">Файл больше 10 МБ, исходник в приложении не сохранится.</p>' : ''}${again ? '<p class="note"><b>Этот файл уже загружали.</b> Внесённые строки сняты с отметки.</p>' : ''}
       <details class="more" ${lost || found.unsure ? 'open' : ''}><summary>Столбцы файла</summary>
         ${select('Дата', 'date', cols(c.date < 0 && 'Выбери'), c.date)}
         ${select('Порядок в дате', 'order', [['dmy', 'День, месяц, год'], ['mdy', 'Месяц, день, год']], found.order)}
@@ -74,7 +75,7 @@ export const reviewStatement = (app, accountId, found, hash, done, note = '') =>
         fees.length && `Комиссии: ${num(-fees.reduce((s, r) => s + r.amount, 0))} ${acc.currency}.`].filter(Boolean).join(' ');
       f.querySelector('[data-balance]').textContent = `Сейчас ${num(now)} ${acc.currency}, после загрузки будет ${num(v.balance === 'keep' ? now : now + total(list))} ${acc.currency}.`;
     },
-    onSave: (v) => {
+    onSave: async (v) => {
       const list = chosen(form);
       if (!list.length) throw new Error('Отметь хотя бы одну строку');
       const dates = list.map((r) => r.date).sort();
@@ -86,7 +87,9 @@ export const reviewStatement = (app, accountId, found, hash, done, note = '') =>
       }));
       const wrong = [doc, ...txs].flatMap((i) => problems(i))[0];
       if (wrong) throw new Error(wrong.text);
-      app.commit((s) => D.addStatement(s, doc, txs, app.today), `${plural(txs.length, 'Добавлена', 'Добавлены', 'Добавлено')} ${txs.length} ${plural(txs.length, 'операция', 'операции', 'операций')}`);
+      const files = source.bytes.length > FILE_LIMIT ? [] : await app.keep([source]);
+      if (!form.isConnected) { app.unkeep(files); return false; }
+      app.commit((s) => D.addFiles(D.addStatement(s, doc, txs, app.today), doc.id, files), `${plural(txs.length, 'Добавлена', 'Добавлены', 'Добавлено')} ${txs.length} ${plural(txs.length, 'операция', 'операции', 'операций')}`);
       done?.();
       return false;
     },

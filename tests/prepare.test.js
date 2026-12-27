@@ -1,13 +1,13 @@
 import test from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs';
 import { guide, context, verify, RULES } from '../js/prepare.js';
-import { TERMS, comparePairs } from '../js/gemini.js';
+import { TERMS, comparePairs } from '../js/tasks.js';
 import { FORMAT, prepare } from '../js/changes.js';
 import { TYPES } from '../js/schema.js';
 import * as D from '../js/domain.js';
 import { SKILL, skillDoc } from '../tools/build-skill.mjs';
 import { report } from '../tools/check-prepared.mjs';
 
-test('инструкция одна: скил собран из неё, Gemini получает те же правила', () => {
+test('инструкция одна: скил собран из неё, ИИ получает те же правила', () => {
   assert.equal(fs.readFileSync(SKILL, 'utf8'), skillDoc(), 'выполни npm run skill'); assert.ok(skillDoc().includes(guide()));
   for (const r of RULES) { assert.ok(guide().includes(r)); assert.ok(TERMS.prompt.includes(r)); }
 });

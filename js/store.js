@@ -34,4 +34,5 @@ const run = (mode, fn) => attempt(mode, fn).catch(() => attempt(mode, fn));
 export const read = (k) => run('readonly', (s) => s.get(k));
 export const write = (k, v) => run('readwrite', (s) => s.put(v, k));
 export const drop = (k) => run('readwrite', (s) => s.delete(k));
+export const keys = () => run('readonly', (s) => s.getAllKeys());
 export const wipe = () => run('readwrite', (s) => s.clear());

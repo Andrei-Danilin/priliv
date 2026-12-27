@@ -17,7 +17,7 @@ const fold = (line) => {
 const title = ({ kind, name, source }, sums) => {
   if (kind === 'filing') return `Подать: ${name} за ${periodName(source)}`;
   if (kind === 'tax') return `Налог: ${name} за ${periodName(source)}`;
-  return kind === 'rule' && sums ? `${name}, ${num(source.amount)} ${source.rule.currency}` : name;
+  return kind === 'rule' && sums ? `${name}, ${num(source.amount)} ${source.rule.currency}` : kind === 'own' && source.approx ? `${name}, дата примерная` : name;
 };
 const alarm = (name, trigger) => ['BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${name}`, `TRIGGER:${trigger}`, 'END:VALARM'];
 const event = (x, stamp, sums) => {

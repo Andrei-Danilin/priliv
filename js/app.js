@@ -1,7 +1,8 @@
 import * as D from './domain.js';
 import * as store from './store.js';
 import { deriveVault, seal, open } from './crypto.js';
-import { sync, pull, checkRepo } from './sync.js';
+import { sync, pull, checkRepo, syncFiles, pullFile } from './sync.js';
+import { pack, unpack } from './files.js';
 import * as drive from './drive.js';
 import * as google from './google.js';
 import { isCurrency } from './schema.js';
@@ -13,16 +14,18 @@ import { incomesSheet, lawsSheet, lawForm, filingSheet, moneySheet } from './inc
 import { reminderForm, doneReminder } from './reminders.js';
 import { watchSheet, statusSheet, statusLabel, FORMS } from './visibility.js';
 import { drawChart } from './chart.js';
-import { sheet, over, shut, dismiss, input, select, check, txForm, accountForm, ruleForm, confirmDue, dueSheet } from './forms.js';
+import { sheet, over, shut, dismiss, uid, input, select, check, txForm, accountForm, ruleForm, confirmDue, dueSheet } from './forms.js';
 import { bankForm } from './banks.js';
-import { papersSheet, paperForm } from './papers.js';
+import { papersSheet, paperForm, docForm, docsOf, fileSheet, fileButtons } from './papers.js';
+import { openingSheet } from './opening.js';
 import { servicesSheet, tariffsSheet, compareSheet, serviceForm, tariffForm } from './catalog.js';
 import { knowledgeSheet } from './knowledge.js';
 import { agentSheet } from './review.js';
 import { forAgent } from './agent.js';
 import { modulesSheet, moduleSheet } from './modules.js';
 import { INBOX, settle, waiting } from './inbox.js';
-import { geminiForm, readerSheet } from './reader.js';
+import { readAi, serviceOf } from './ai.js';
+import { aiForm, readerSheet } from './reader.js';
 import { chatSheet } from './chat.js';
 import { demoState } from './demo.js';
 
@@ -34,7 +37,7 @@ const local = { // мелкие настройки интерфейса; без 
 };
 
 /** Форма записи по её виду. */
-const OPEN = { service: serviceForm, route: tariffForm, term: paperForm, doc: paperForm, status: FORMS.status, law: (a, l) => (l.kind === 'declaration' ? lawForm : FORMS[l.kind])(a, l) };
+const OPEN = { rule: (a, rule) => ruleForm(a, { rule }), tx: (a, tx) => txForm(a, { tx }), service: serviceForm, route: tariffForm, term: paperForm, doc: paperForm, status: FORMS.status, law: (a, l) => (l.kind === 'declaration' ? lawForm : FORMS[l.kind])(a, l) };
 
 const app = {
   state: D.emptyState(), vault: null, cfg: null, ai: null, inbox: D.emptyState(), demo: false, tab: 'home', today: D.localToday(),
@@ -48,14 +51,46 @@ const app = {
   /** Решение по предложению агента: отметка уходит на GitHub вместе с данными. */
   settle(id, result) { app.inbox = settle(app.inbox, id, result); render(); scheduleSync(); },
   saveAi: async (ai) => { app.ai = ai; await saveOwn('ai', ai); render(); },
-  gemini: (done) => geminiForm(app, done),
+  setAi: (done) => aiForm(app, done),
   read: () => over(() => readerSheet(app, undefined, shut)),
+  /** Шифрует файлы и кладёт на устройство. Возвращает записи, их прикладывает к документу D.addFiles. */
+  keep: async (sources) => {
+    const out = [];
+    for (const x of app.vault ? sources : []) {
+      const { record, body } = await pack(x, uid());
+      await store.write(localFile(record.id), await seal(app.vault, body));
+      out.push(record);
+    }
+    return out;
+  },
+  /** Файлы зашифрованы, но документ не сохранён. */
+  unkeep: (records) => Promise.all(records.map((f) => store.drop(localFile(f.id)))),
+  /** Содержимое файла: с устройства, а если его тут нет — с GitHub. */
+  fileBytes: async (record) => {
+    const key = localFile(record.id);
+    const own = await store.read(key);
+    if (own && own.salt === app.vault.salt) {
+      const bytes = await open(app.vault, own).then((x) => unpack(record, x)).catch(() => null);
+      if (bytes) return bytes; // копия на устройстве повреждена — берём с GitHub
+    }
+    const cfg = onDrive() ? app.cfg.github : app.cfg;
+    const env = cfg ? await pullFile(cfg, record.id) : null;
+    if (!env) throw new Error(app.cfg && !onDrive() ? 'Файла ещё нет на GitHub. Открой приложение на устройстве, где его добавили, и дождись отправки' : 'Файла на этом устройстве нет. Он остался там, где его добавили');
+    if (env.salt !== app.vault.salt) throw new Error('Файл зашифрован другим паролем');
+    const bytes = await unpack(record, await open(app.vault, env));
+    await store.write(key, env).catch(() => {}); // чтобы открывался и без сети
+    return bytes;
+  },
+  /** 'local' — GitHub не подключён, 'wait' — файла там ещё нет, '' — отправлен или пока неизвестно. */
+  fileState: (id) => (!app.cfg || onDrive() ? 'local' : sent && !sent.has(id) ? 'wait' : ''),
+  file: (record) => over(() => fileSheet(app, record)),
   papers: (id) => over(() => papersSheet(app, id)),
   /** Все данные и инструкция для внешнего агента. Не зашифровано, личное — только с priv. */
   exportText: (priv = false) => JSON.stringify(forAgent(app.state, { today: app.today, priv, notes: true })),
   exportAll: (priv) => app.download(`priliv-agent-${app.today}.json`, 'application/json', app.exportText(priv)),
   agent: () => over(() => agentSheet(app)),
   open: (item) => over(() => OPEN[item.type](app, item)),
+  remind: (o) => over(() => reminderForm(app, o)),
   bank: (o) => bankForm(app, o),
   /** Переложить наличные: обычный перевод, счета уже выбраны. */
   move: (a) => txForm(app, { kind: 'transfer', preset: { accountId: a.id, toAccountId: D.cashTargets(app.state, a)[0].id, route: 'Свой счёт' } }),
@@ -63,6 +98,7 @@ const app = {
   rates: () => { const { values = {} } = D.get(app.state, 'rates') ?? {}; if (D.ratedCurrencies(app.state).some((c) => !values[c])) updateRates(true); },
   module: (id, preset) => over(() => moduleSheet(app, id, preset)),
   account: (acc) => accountForm(app, acc),
+  opening: (id) => over(() => openingSheet(app, id, { docsOf, fileButtons, addDoc: (done) => over(() => docForm(app, id, null, { kind: 'other', done })) })),
   money: (what) => over(() => moneySheet(app, what)),
   toast(text, ms = 2200) {
     const t = $('#toast');
@@ -131,7 +167,8 @@ const pickUp = () => store.read('state').then((env) => { if (env) persist(); }, 
 const setSync = (status, text = '') => { app.sync = { status, text }; updateChrome(); };
 let timer; let running = null; let dirty = false;
 const scheduleSync = () => {
-  if (!app.cfg || app.demo) return;
+  if (app.demo || !app.vault) return;
+  if (!app.cfg) { moveFiles(); return; } // удалённые исходники убрать с устройства
   dirty = true;
   if (!running) { if (app.sync.status !== 'login') setSync('wait'); render(); }
   clearTimeout(timer); timer = setTimeout(runSync, 2500);
@@ -166,12 +203,48 @@ const runSync = async () => {
     }
   })();
   await running; running = null;
+  if (app.sync.status === 'ok') moveFiles();
   if (dirty) scheduleSync();
+};
+// ---------- исходники документов ----------
+const FILES = 'file:';
+const localFile = (id) => `${FILES}${id}`;
+const localFiles = async () => (await store.keys()).filter((k) => String(k).startsWith(FILES));
+let sent = null; // id файлов на GitHub; null — ещё не спрашивали
+let moving = false; let again = false;
+/** Файлы идут отдельно от данных: долгая отправка не должна задерживать операции. */
+const moveFiles = async () => {
+  const { cfg, vault } = app;
+  if (moving) { again = true; return; }
+  moving = true; again = false;
+  const gone = (id) => D.fileGone(app.state, app.state.items[id]);
+  const note = 'Отправляются файлы документов.';
+  try {
+    await queue; // сначала удаление записи должно сохраниться
+    const here = (await localFiles()).map((k) => k.slice(FILES.length));
+    for (const id of here.filter(gone)) await store.drop(localFile(id));
+    if (!cfg || onDrive()) return;
+    const isNew = here.some((id) => !gone(id) && !sent?.has(id) && app.state.items[id]);
+    if (isNew) setSync('busy', note);
+    sent = await syncFiles(cfg, app.state, async (id) => { const env = await store.read(localFile(id)); return env?.salt === vault.salt ? env : null; });
+    if (app.sync.text === note) setSync('ok');
+  } catch (e) {
+    if (!cfg) return; // с устройства удалим в следующий раз
+    setSync(e.code === 'OFFLINE' ? 'wait' : 'error', `Файлы документов не отправлены: ${e.message}`);
+  } finally { moving = false; }
+  if (again) moveFiles();
 };
 /** Настройки этого устройства с секретами: на GitHub не уходят, лежат под тем же паролем. */
 const saveOwn = async (name, v) => (v ? store.write(name, await seal(app.vault, v)) : store.drop(name));
 const saveCfg = () => saveOwn('cfg', app.cfg);
 const adoptVault = async (vault) => {
+  // Сначала файлы: если прервётся посередине, повтор пропустит уже перешифрованные
+  for (const key of await localFiles()) {
+    const env = await store.read(key);
+    if (env?.salt !== app.vault.salt) continue;
+    const body = await open(app.vault, env).catch(() => null); // повреждённый файл не должен мешать входу
+    if (body) await store.write(key, await seal(vault, body));
+  }
   const job = queue.then(() => saveState(vault));
   queue = job.catch(() => {});
   await job;
@@ -232,6 +305,7 @@ const driveForm = () => {
   return sheet({
     title: 'Google Drive', save: 'Перейти',
     body: `<p class="note">Перед переходом приложение заберёт с GitHub последние изменения. На Google Drive уйдут все данные, зашифрованные тем же паролем. Файл на GitHub останется, вернуться можно в настройках.</p>
+      <p class="note">Исходники документов хранятся только на GitHub. Уже отправленные будут открываться, а новые останутся на устройстве, где их добавили.</p>
       <p class="note">Переведи на Google Drive и другие свои устройства: оставшись на GitHub, они не увидят новых изменений.</p>
       <p class="note">Агент через MCP работает только с GitHub. После перехода он будет видеть старые данные, а его предложения сюда не придут.</p>`,
     onSave: async () => {
@@ -287,7 +361,7 @@ const settings = () => {
   const rate = (c) => input(`${esc(c)} за 1 USD`, `rate_${esc(c)}`, rateText(r.values[c]?.v), 'inputmode="decimal" autocomplete="off" placeholder="нет курса"', r.values[c]?.manual ? 'Задан вручную. Очисти поле, чтобы снова брать автоматически.' : '');
   // Подписи кнопок, которые меняются в листах, открытых из настроек
   const labels = () => ({ status: statusLabel(app.state), services: `Сервисы: ${D.list(app.state, 'service').length}`, tariffs: `Тарифы переводов: ${D.list(app.state, 'route').length}`,
-    laws: `Декларации: ${D.list(app.state, 'law').filter((l) => l.kind === 'declaration').length}`, gemini: app.ai ? 'Ключ Gemini' : 'Подключить Gemini' });
+    laws: `Декларации: ${D.list(app.state, 'law').filter((l) => l.kind === 'declaration').length}`, ai: app.ai ? `Агент: ${serviceOf(app.ai).name}` : 'Подключить Claude или Gemini' });
   const s = sheet({
     title: 'Настройки',
     back: () => {
@@ -319,13 +393,13 @@ const settings = () => {
         ${area('Категории', 'categories', D.categories(app.state).join('\n'))}</section>
       <section><h3>Данные</h3>${app.unsaved ? `<p class="err">${esc(app.unsaved)}</p>` : ''}<div class="stack">
         <button type="button" class="btn ghost" data-x="agent">Правки агента</button>
-        ${app.demo ? '' : `<button type="button" class="btn ghost" data-x="gemini">${labels().gemini}</button>`}
+        ${app.demo ? '' : `<button type="button" class="btn ghost" data-x="ai">${labels().ai}</button>`}
         ${app.demo ? '' : '<button type="button" class="btn ghost" data-x="chat">Спросить агента</button>'}
         <button type="button" class="btn ghost" data-x="modules">Отчёты и выгрузки</button>
         ${app.demo ? '<button type="button" class="btn" data-x="exit">Выйти из примера</button>' : `<button type="button" class="btn ghost" data-x="backup">Сохранить зашифрованную копию</button>
         <button type="button" class="btn ghost" data-x="restore">Восстановить из копии</button>
         <button type="button" class="btn ghost" data-x="lock">Заблокировать</button>
-        <button type="button" class="btn danger" data-x="wipe">Стереть с этого устройства</button>`}</div></section>`,
+        <button type="button" class="btn danger" data-x="wipe">Стереть с этого устройства</button><p class="note">Исходники документов в копию не входят.</p>`}</div></section>`,
     onSave: (v) => {
       const edits = {}; // только то, что изменили в форме: остальное могла обновить синхронизация
       for (const c of rated) {
@@ -413,7 +487,7 @@ const settings = () => {
     if (x === 'now') { b.disabled = true; await runSync(); settings(); }
     if (x === 'rates') { b.disabled = true; await loadRates('button'); b.disabled = false; }
     if (x === 'agent') over(() => agentSheet(app));
-    if (x === 'gemini') over(() => geminiForm(app));
+    if (x === 'ai') over(() => aiForm(app));
     if (x === 'chat') over(() => chatSheet(app));
     if (x === 'modules') over(() => modulesSheet(app));
     if (x === 'backup') download(`priliv-${app.today}.enc.json`, 'application/json', JSON.stringify(await seal(app.vault, app.state)));
@@ -421,7 +495,8 @@ const settings = () => {
     if (x === 'exit') location.reload();
     if (x === 'lock') { await queue; await store.drop('key'); location.reload(); }
     if (x === 'wipe') {
-      if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = app.cfg && app.sync.status === 'ok' ? `Точно стереть? Копия останется на ${place()}` : onDrive() ? 'Точно стереть? Последние правки не отправлены на Google Drive' : 'Точно стереть? Копии на GitHub нет'; return; }
+      if (!b.dataset.sure) { b.dataset.sure = 1; const only = (await localFiles()).map((k) => k.slice(FILES.length)).filter((id) => D.get(app.state, id) && !sent?.has(id)).length;
+        b.textContent = only ? `Точно стереть? Исходников документов, которых нет на GitHub: ${only}. Они пропадут` : app.cfg && app.sync.status === 'ok' ? `Точно стереть? Копия останется на ${place()}` : onDrive() ? 'Точно стереть? Последние правки не отправлены на Google Drive' : 'Точно стереть? Копии на GitHub нет'; return; }
       await queue; await store.wipe(); location.reload();
     }
   });
@@ -531,7 +606,7 @@ const load = async (vault, env) => {
   app.state = await open(vault, env);
   app.vault = vault;
   const own = async (name) => { const x = await store.read(name); return x ? open(vault, x).catch(() => null) : null; };
-  app.cfg = await own('cfg'); app.ai = await own('ai');
+  app.cfg = await own('cfg'); app.ai = readAi(await own('ai'));
 };
 const startDemo = () => { app.demo = true; app.state = demoState(app.today); enter(); };
 
@@ -551,7 +626,7 @@ const ACTIONS = {
   watch: () => watchSheet(app),
   incomes: () => incomesSheet(app),
   filing: (d) => filingSheet(app, { id: d.id, year: +d.year, month: +d.month || undefined }),
-  remind: (d) => reminderForm(app, d.id),
+  remind: (d) => reminderForm(app, { item: D.get(app.state, d.id) }),
   reminded: (d) => doneReminder(app, d.id),
   laws: () => lawsSheet(app),
   calendar: () => moduleSheet(app, 'calendar'),

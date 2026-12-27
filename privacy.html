@@ -19,6 +19,7 @@
 <ul>
 <li>На твоём устройстве, зашифрованные твоим паролем. Если включить «Не спрашивать пароль», ключ тоже хранится в браузере этого устройства.</li>
 <li>Если ты подключишь синхронизацию, то ещё в твоём репозитории GitHub или на твоём Google Drive. Шифрование происходит на устройстве, до отправки.</li>
+<li>Документы, которые ты загружаешь или прикладываешь, хранятся так же: зашифрованными, на устройстве и в твоём репозитории GitHub. На Google Drive они не отправляются.</li>
 </ul>
 <h2>Google Drive</h2>
 <ul>
@@ -30,7 +31,7 @@
 <h2>Что ещё уходит в сеть</h2>
 <ul>
 <li>Курсы валют запрашиваются у open.er-api.com и dolarapi.com. Твои записи и суммы туда не отправляются.</li>
-<li>Если ты сам подключишь Gemini своим ключом, документы и вопросы, а с ними нужные для ответа записи, уходят в Google Gemini. Без ключа эта функция выключена.</li>
+<li>Если ты сам подключишь Claude или Gemini своим ключом, документы и вопросы, а с ними нужные для ответа записи, уходят тому сервису, который ты выбрал: Anthropic (Claude) или Google (Gemini). Ключ хранится на устройстве зашифрованным. Без ключа эта функция выключена.</li>
 <li>Если ты сам подключишь агента через MCP, он читает твои данные на твоём компьютере и передаёт их сервису, которым ты пользуешься.</li>
 <li>Сайт размещён на GitHub Pages. GitHub и другие названные сервисы, как любой сайт, видят IP-адрес и сведения о браузере.</li>
 </ul>
@@ -38,7 +39,7 @@
 <ul>
 <li>На устройстве: «Настройки» → «Стереть с этого устройства».</li>
 <li>На Google Drive: удали файлы <code>priliv-data-….enc.json</code>. Доступ приложения отзывается в <a href="https://myaccount.google.com/connections">настройках аккаунта Google</a>.</li>
-<li>На GitHub: удали свой репозиторий с данными.</li>
+<li>На GitHub: удали свой репозиторий с данными. Удалённый в приложении документ остаётся зашифрованным в истории репозитория.</li>
 </ul>
 <h2>Вопросы и изменения</h2>
 <p>Вопросы можно задать в <a href="https://github.com/Andrei-Danilin/priliv/issues">репозитории приложения</a>. Он публичный, личные данные туда не пиши. Если политика изменится, новая версия и дата появятся на этой странице.</p>
@@ -51,6 +52,7 @@
 <ul>
 <li>On your device, encrypted with your password. If you choose not to be asked for the password, the key is also kept in that device's browser.</li>
 <li>If you turn on sync, also in your own GitHub repository or your own Google Drive. Data is encrypted on the device before it is sent.</li>
+<li>Documents you import or attach are stored the same way: encrypted, on your device and in your GitHub repository. They are not sent to Google Drive.</li>
 </ul>
 <h2>Google Drive</h2>
 <ul>
@@ -62,7 +64,7 @@
 <h2>What else goes over the network</h2>
 <ul>
 <li>Exchange rates are requested from open.er-api.com and dolarapi.com. Your records and amounts are not sent there.</li>
-<li>If you connect Gemini with your own key, your documents and questions, together with the records needed to answer them, are sent to Google Gemini. Without a key this feature is off.</li>
+<li>If you connect Claude or Gemini with your own key, your documents and questions, together with the records needed to answer them, are sent to the service you selected: Anthropic (Claude) or Google (Gemini). The key is stored encrypted on your device. Without a key this feature is off.</li>
 <li>If you connect an agent through MCP, it reads your data on your computer and passes it to the service you use.</li>
 <li>The site is hosted on GitHub Pages. GitHub and the other services named here can see your IP address and browser details, as any website can.</li>
 </ul>
@@ -70,7 +72,7 @@
 <ul>
 <li>On the device: Settings, then “Стереть с этого устройства”.</li>
 <li>In Google Drive: delete the <code>priliv-data-….enc.json</code> files. You can revoke the app's access in your <a href="https://myaccount.google.com/connections">Google Account settings</a>.</li>
-<li>On GitHub: delete your data repository.</li>
+<li>On GitHub: delete your data repository. A document deleted in the app remains, encrypted, in the repository history.</li>
 </ul>
 <h2>Questions and changes</h2>
 <p>Ask questions in the <a href="https://github.com/Andrei-Danilin/priliv/issues">app's repository</a>. It is public, so do not post personal data there. If this policy changes, the new version and date will appear on this page.</p>
