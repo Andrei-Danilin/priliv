@@ -89,6 +89,10 @@ test('в сравнение по смыслу не уходит личное и 
   const f = file(term({ text: 'Перевод на банковскую карту', kind: 'transfer' })); const [rows, checks] = look(s, f); assert.equal(checks[0].rival, null);
   const { fresh, old, ids } = K.forCompare(s, rows, T); const text = JSON.stringify({ fresh, old });
   assert.doesNotMatch(text, /YY|QQ|сейф|ПОСТОРОННЕЕ|confirmed/); assert.ok(ids.includes('w') && !ids.includes('w2')); assert.match(text, /Биржа Альфа/);
+  const country = { id: 'c1', type: 'law', kind: 'declaration', name: 'ЗАКРЫТО', country: 'ZZ', scope: 'all', due: [{ year: 2026, date: '2027-05-01' }] };
+  const more = [country, { ...country, id: 'c2', name: 'ОТКРЫТО', share: true }, { id: 'c3', type: 'note', name: 'ЗАКРЫТО', text: 'x', country: 'ZZ' }, { id: 'c4', type: 'note', name: 'БЕЗ МЕСТА', text: 'x', share: true }, { id: 'c5', type: 'law', kind: 'limit', name: 'ЛИМИТ', country: 'ZZ', amount: 5, currency: 'USD', period: 'day' }].reduce((x, i) => D.put(x, i, 1), s);
+  const law = file({ type: 'law', set: { kind: 'exchange', name: 'Обмен', country: 'ZZ', toCountry: 'YY', system: 'crs', state: 'active', source: 'x', checkedOn: T } });
+  const sent = JSON.stringify(K.forCompare(more, prepare(more, law), T).old); assert.match(sent, /ОТКРЫТО/); assert.match(sent, /ЛИМИТ/); assert.doesNotMatch(sent, /ЗАКРЫТО|БЕЗ МЕСТА|share/);
   const out = K.withPairs(s, rows, checks, [{ new: 0, with: 'old', n: ids.indexOf('w'), text: 'Противоречие: x' }], ids); assert.equal(out[0].rival.item.id, 'w'); assert.equal(out[0].rival.why, 'Противоречие: x');
   assert.deepEqual(K.choices(rows[0].after, K.withPairs(s, rows, checks, [{ new: 0, with: 'old', n: ids.indexOf('r'), text: '' }], ids)[0].rival), ['old', 'both']); // разного вида
 });

@@ -57,7 +57,7 @@ export const agentSheet = (app) => {
     body: `${offers.length ? `<section><h3>Ждут решения</h3><ul class="rows">${offers.map(offerRow).join('')}</ul></section>` : ''}<section><h3>Данные для агента</h3><p class="note">Записи, остатки и инструкция одним файлом. Он не зашифрован: давай его только агенту, которому доверяешь.</p>
         ${check('Показать личное', 'priv', false, 'Гражданства, резидентства, декларации, где лежат документы.')}
         <button type="button" class="btn ghost" data-give="copy">Скопировать</button><button type="button" class="btn ghost" data-give="file">Сохранить файл</button></section>
-      <section><h3>Разобрать документ</h3><p class="note">Договор, условия биржи или выжимка из беседы превратятся в записи с источником и цитатой. Скопируй инструкцию в Claude, Gemini или другой чат, приложи документ, а ответ загрузи ниже. В инструкции есть названия твоих сервисов и счетов, остатков нет.</p>
+      <section><h3>Разобрать документ</h3><p class="note">Договор, условия биржи или выжимка из беседы превратятся в записи с источником и цитатой. Скопируй инструкцию в Claude, Gemini или другой чат, приложи документ, а ответ загрузи ниже. Названия твоих сервисов и счетов уйдут в этот чат вместе с инструкцией. Остатков в ней нет.</p>
         <button type="button" class="btn ghost" data-guide="copy">Скопировать инструкцию</button><button type="button" class="btn ghost" data-guide="file">Сохранить инструкцию файлом</button>
         ${app.demo ? '' : '<button type="button" class="btn ghost" data-read>Разобрать здесь через Gemini</button>'}</section>
       <section><h3>Ответ агента</h3><p class="note">Агент предлагает правки файлом или текстом. Сначала ты увидишь их список, без твоего подтверждения ничего не изменится.</p>
@@ -126,7 +126,7 @@ export const reviewSheet = (app, source, done = () => agentSheet(app), offerId, 
     title: 'Проверь правки', save: 'Принять',
     body: `${typeof file.title === 'string' ? `<h3>${esc(file.title.slice(0, 120))}</h3>` : ''}<p class="note" data-sum role="status"></p>
       ${added && !app.demo ? `<section data-compare>${again.sent ? `<p class="note">${esc(again.result)}</p><details class="more"><summary>Ушло в Google</summary><pre>${esc(JSON.stringify(again.sent, null, 1))}</pre></details>`
-    : '<button type="button" class="btn ghost" data-ai>Найти противоречия по смыслу</button><p class="note" data-ask>Повторы и разные числа приложение уже поискало само. По смыслу сравнит Gemini: в Google уйдут новые записи и прежние о тех же сервисах и странах. Личное и закрытые записи не уходят.</p>'}</section>` : ''}
+    : '<button type="button" class="btn ghost" data-ai>Найти противоречия по смыслу</button><p class="note" data-ask>Повторы и разные числа приложение уже поискало само. По смыслу сравнит Gemini: в Google уйдут новые записи и прежние о тех же сервисах и странах. Личное не уходит. Прежние записи базы знаний, декларации и правила обмена уходят, только если ты разрешил агенту их читать.</p>'}</section>` : ''}
       ${missed.length ? `<details class="more"><summary>В тексте есть числа, которых нет в записях: ${missed.length}</summary>${missed.map((x) => `<p class="note">${esc(x.text)}</p>`).join('')}</details>` : ''}
       <ul class="rows">${rows.map(line).join('')}</ul>${offerId ? DECLINE : ''}`,
     onInput: (v, f) => {

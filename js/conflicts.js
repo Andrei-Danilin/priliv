@@ -149,7 +149,7 @@ export const inspect = (state, rows, today) => {
 
 // ---------- сравнение по смыслу ----------
 const COMPARED = ['term', 'route', 'law', 'note'];
-const HIDE = ['id', 'type', 'updatedAt', 'docId', 'page', 'quote', 'source', 'checkedOn', 'checkAgain', 'confirmed'];
+const HIDE = ['id', 'type', 'updatedAt', 'docId', 'page', 'quote', 'source', 'checkedOn', 'checkAgain', 'confirmed', 'share'];
 /**
  * Что уйдёт в Gemini для сравнения: { fresh, old }, записи с номерами n. Прежние берутся из снимка без личного
  * и только те, что касаются тех же сервисов и стран, что и новые.
@@ -164,9 +164,9 @@ export const forCompare = (state, rows, today) => {
   const added = rows.map((r, n) => ({ r, n })).filter(({ r }) => r.op === 'add' && !r.errors.length && COMPARED.includes(r.type));
   const places = new Set(added.flatMap(({ r }) => place(r.after)));
   const touched = new Set(rows.filter((r) => r.before).map((r) => r.id));
-  // Вид note личный: прежняя запись уходит, только если владелец отметил, что её можно читать агенту
-  const open = list(state, 'note').filter((x) => x.share === true);
-  const kept = [...COMPARED.filter((t) => t !== 'note').flatMap((t) => list(seen, t)), ...open].filter((x) => !touched.has(x.id) && !(x.to < today)).filter((x) => { const p = place(x); return !p.length || p.some((v) => places.has(v)); });
+  // Прежние записи базы знаний и правила государств уходят, только если владелец отметил, что агенту можно их читать. Лимиты видны всегда
+  const mayRead = (x) => x.share === true || (x.type !== 'note' && x.type !== 'law') || x.kind === 'limit';
+  const kept = COMPARED.flatMap((t) => list(state, t)).filter(mayRead).filter((x) => !touched.has(x.id) && !(x.to < today)).filter((x) => { const p = place(x); return p.length ? p.some((v) => places.has(v)) : x.type !== 'law' && x.type !== 'note'; });
   return { fresh: added.map(({ r, n }) => show(r.after, n)), old: kept.map(show), ids: kept.map((x) => x.id) };
 };
 /** Пары из ответа добавляются только там, где приложение само ничего не нашло. */
