@@ -26,10 +26,10 @@ test('понятные ошибки, ключа в них нет', async () => {
   for (const [status, body, re] of bad) await assert.rejects(mock(status, body, () => askGemini({ key: 'SECRET' }, TERMS, file)), (e) => re.test(e.message) && !e.message.includes('SECRET'));
 });
 test('тарифы превращаются в правки, неполные помечаются ошибкой', () => {
-  const f = termChanges({ name: 'Тарифы', date: '2026-01-01', terms: [term(), term({ value: 0, unit: 'sum', min: null }), term({ kind: 'restriction', value: null, unit: null, min: null, currency: null }), term({ quote: null }), term({ kind: 'transfer', value: null, unit: null })] }, { accountId: 'a', today });
+  const f = termChanges({ name: 'Тарифы', date: '2026-01-01', terms: [term(), term({ value: 0, unit: 'sum', min: null }), term({ kind: 'restriction', value: null, unit: null, min: null, currency: null }), term({ quote: null }), term({ kind: 'transfer', value: null, unit: null })] }, { place: { accountId: 'a' }, today });
   const rows = prepare(state, f); assert.deepEqual(rows.map((r) => r.errors.length > 0), [false, false, false, false, true, true]);
   assert.match(rows[4].errors.join(), /Цитата/); assert.equal(rows[1].after.confirmed, undefined);
-  assert.match(termChanges({ terms: [term()] }, { accountId: 'a', today }).title, /сегодняшняя/); assert.throws(() => termChanges({}, { accountId: 'a', today }), /не нашлось/);
+  assert.match(termChanges({ terms: [term()] }, { place: { accountId: 'a' }, today }).title, /сегодняшняя/); assert.throws(() => termChanges({}, { place: { accountId: 'a' }, today }), /не нашлось/);
 });
 test('выписка: суммы не искажаются, остатки сверяются', () => {
   const rows = [{ date: '2026-12-01', text: 'A', amount: -1500, currency: 'USD' }, { date: '2026-12-02', text: null, amount: 0.12345678, currency: null }, { date: '2026-12-03', text: 'B', amount: 1.005, currency: 'USD' }, { date: 'x', text: 'C', amount: 5, currency: null }];

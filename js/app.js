@@ -20,7 +20,7 @@ import { agentSheet } from './review.js';
 import { forAgent } from './agent.js';
 import { modulesSheet, moduleSheet } from './modules.js';
 import { INBOX, settle, waiting } from './inbox.js';
-import { geminiForm } from './reader.js';
+import { geminiForm, readerSheet } from './reader.js';
 import { chatSheet } from './chat.js';
 import { demoState } from './demo.js';
 
@@ -47,6 +47,7 @@ const app = {
   settle(id, result) { app.inbox = settle(app.inbox, id, result); render(); scheduleSync(); },
   saveAi: async (ai) => { app.ai = ai; await saveOwn('ai', ai); render(); },
   gemini: (done) => geminiForm(app, done),
+  read: () => over(() => readerSheet(app, undefined, shut)),
   papers: (id) => over(() => papersSheet(app, id)),
   /** Все данные и инструкция для внешнего агента. Не зашифровано, личное — только с priv. */
   exportText: (priv = false) => JSON.stringify(forAgent(app.state, { today: app.today, priv, notes: true })),

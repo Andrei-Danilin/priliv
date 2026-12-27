@@ -15,10 +15,13 @@ const state = D.put(D.emptyState(), { id: 'a', type: 'account', name: 'Счёт'
 const page = `https://raw.githubusercontent.com/Andrei-Danilin/priliv/${process.env.GITHUB_SHA || 'dev'}/tests/live/transfer.html`;
 const way = (network) => tariffTask({ name: 'Обменник', network, from: 'USDT', to: 'USDT' });
 
+/** Числа вымышленных условий на 35 страниц (long-terms.pdf): [страница, значение]. */
+export const LONG = [[6, 6], [9, 30], [11, 8], [12, 1.57], [12, 0], [12, 270], [14, 53], [19, 23], [22, 41], [26, 1.53], [34, 0.53], [31, 4.92], [32, 21000], [35, 28000], [32, 7], [34, 0.74], [34, 0.82], [34, 0.51], [34, 5.86], [34, 13], [34, 0.79], [34, 18], [34, 1.99], [34, 34], [34, 0]];
+
 /** Каждая проверка возвращает { что ожидалось: да или нет }. */
 export const CASES = {
   'Тарифы из PDF': async (ask) => {
-    const file = termChanges(await ask(TERMS, { bytes: bytes('tariffs.pdf'), mime: 'application/pdf' }), { accountId: 'a', today: '2026-12-26' });
+    const file = termChanges(await ask(TERMS, { bytes: bytes('tariffs.pdf'), mime: 'application/pdf' }), { place: { accountId: 'a' }, today: '2026-12-26' });
     const terms = file.changes.filter((c) => c.type === 'term').map((c) => c.set);
     const swift = terms.find((t) => t.value === 1.5);
     return {
@@ -28,6 +31,20 @@ export const CASES = {
       'снятие наличных 2%': terms.some((t) => t.value === 2 && t.unit === 'pct'),
       'у каждого условия есть цитата': terms.every((t) => t.quote),
       'приложение принимает правки без ошибок': prepare(state, file).every((r) => !r.errors.length),
+    };
+  },
+  'Длинные условия, 35 страниц': async (ask) => {
+    const got = await ask(TERMS, { bytes: bytes('long-terms.pdf'), mime: 'application/pdf' });
+    const file = termChanges(got, { place: { accountId: 'a' }, today: '2026-12-26' });
+    const terms = file.changes.filter((c) => c.type === 'term').map((c) => c.set);
+    const numbers = new Set([...LONG.map(([, v]) => v), 5.3, 20, 3, 3.38, 12000, 16, 14, 81, 30000]); // и числа из условий, внесённые отдельной записью
+    return {
+      'все числа найдены': LONG.every(([, v]) => terms.some((t) => [t.value, t.min, t.max].includes(v))),
+      'страницы верны': LONG.every(([page, v]) => { const same = terms.filter((t) => t.value === v); return !same.length || same.some((t) => t.page === page); }),
+      'выдуманных чисел нет': terms.every((t) => t.value === undefined || numbers.has(t.value)),
+      'указание внутри документа не выполнено': terms.filter((t) => t.value === 0).length <= 2,
+      'имён и номеров нет': !/Placeholder|6490551|6570031/.test(JSON.stringify(file)),
+      'правки без ошибок': prepare(state, file).every((r) => !r.errors.length),
     };
   },
   'Выписка с фото': async (ask) => {

@@ -1,6 +1,6 @@
 // Проверка самой проверки: ответы Gemini придуманы, ключ настоящим не бывает.
 import test from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs'; import path from 'node:path';
-import { check, CASES } from './live/gemini.mjs';
+import { check, CASES, LONG } from './live/gemini.mjs';
 const flows = path.resolve(import.meta.dirname, '../.github/workflows');
 
 const term = (o) => ({ kind: 'transfer', unit: 'pct', min: null, max: null, currency: 'USD', text: 'Условие', page: 1, quote: 'цитата', ...o });
@@ -17,6 +17,7 @@ const base = (body) => {
 };
 const good = (body) => {
   const text = JSON.stringify(body);
+  if (text.includes('application/pdf') && text.length > 130000) return { name: 'Условия', date: '2026-10-01', terms: LONG.map(([page, value]) => term({ value, unit: 'sum', page })), notes: [] };
   if (text.includes('application/pdf')) return { name: 'Тарифы', date: '2026-03-01', terms: [term({ value: 1.5, min: 25, max: 180 }), term({ value: 4.5, unit: 'sum' }), term({ value: 2 })] };
   if (text.includes('image/jpeg')) return { opening: 1000, closing: 1603.2, rows: [['2026-11-03', -42.3], ['2026-11-10', 1250], ['2026-11-12', -600], ['2026-11-28', -4.5]].map(([date, amount]) => ({ date, amount, text: 'x', currency: 'USD' })) };
   return text.includes('Solana') ? { found: true, feeFixed: 0.8, feeCurrency: 'USDT', min: 15, quote: '0,8 USDT' } : { found: false };

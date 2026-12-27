@@ -4,6 +4,9 @@ import { TYPES, isObj } from './schema.js';
 import { readChanges, prepare, applyChanges, undoChanges, logs } from './changes.js';
 import { esc, dayYear, plural } from './format.js';
 import { sheet, input, check, uid } from './forms.js';
+import { named, inspect, choices, decide, forCompare, withPairs } from './conflicts.js';
+import { askGemini, compareTask, comparePairs } from './gemini.js';
+import { guide, context } from './prepare.js';
 
 const LIMIT = 2e6;
 const OPS = { add: 'Добавить', edit: 'Изменить', remove: 'Удалить' };
@@ -49,10 +52,13 @@ export const agentSheet = (app) => {
   const offerRow = (o) => `<li><button type="button" class="row" data-offer="${esc(o.id)}"><span class="main">${esc(o.undo ? `Отменить: ${D.get(app.state, o.undo).title}` : String(o.file?.title ?? 'Правки'))}<small>${esc(o.by ?? 'Агент')}, ${dayYear(o.date)}</small></span></button></li>`;
   const row = (l) => `<li><button type="button" class="row ${l.undone ? 'off' : ''}" data-log="${esc(l.id)}"><span class="main">${esc(l.title)}<small>${dayYear(l.date)}, ${count(l.changes.length)}${l.by ? `, ${esc(l.by)}` : ''}</small>${l.undone ? '<em class="soft">отменено</em>' : ''}</span></button></li>`;
   const s = sheet({
-    title: 'Правки агента', save: 'Дальше',
+    title: 'Правки агента', save: 'Дальше', back: () => agentSheet(app),
     body: `${offers.length ? `<section><h3>Ждут решения</h3><ul class="rows">${offers.map(offerRow).join('')}</ul></section>` : ''}<section><h3>Данные для агента</h3><p class="note">Все записи с базой знаний, остатки и инструкция одним файлом. Он не зашифрован: давай его только агенту, которому доверяешь.</p>
         ${check('Показать личное', 'priv', false, 'Гражданства, резидентства, декларации, где лежат документы. Записи базы знаний входят всегда.')}
         <button type="button" class="btn ghost" data-give="copy">Скопировать</button><button type="button" class="btn ghost" data-give="file">Сохранить файл</button></section>
+      <section><h3>Разобрать документ</h3><p class="note">Договор, условия биржи или выжимка из беседы превратятся в записи с источником и цитатой. Скопируй инструкцию в Claude, Gemini или другой чат, приложи документ, а ответ загрузи ниже. Названия твоих сервисов и счетов уйдут в этот чат вместе с инструкцией. Остатков в ней нет.</p>
+        <button type="button" class="btn ghost" data-guide="copy">Скопировать инструкцию</button><button type="button" class="btn ghost" data-guide="file">Сохранить инструкцию файлом</button>
+        ${app.demo ? '' : '<button type="button" class="btn ghost" data-read>Разобрать здесь через Gemini</button>'}</section>
       <section><h3>Ответ агента</h3><p class="note">Агент предлагает правки файлом или текстом. Сначала ты увидишь их список, без твоего подтверждения ничего не изменится.</p>
       ${input('Файл правок', 'file', '', 'type="file" accept=".json,.txt,application/json,text/plain"')}
       <label class="f"><span>Или вставь текст</span><textarea name="text" rows="4" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea></label></section>
@@ -66,7 +72,7 @@ export const agentSheet = (app) => {
     },
   });
   s.form.addEventListener('click', (e) => {
-    const b = e.target.closest('[data-log],[data-give],[data-offer]');
+    const b = e.target.closest('[data-log],[data-give],[data-offer],[data-guide],[data-read]');
     if (!b) return;
     if (b.dataset.log) { logSheet(app, b.dataset.log); return; }
     if (b.dataset.offer) {
@@ -74,42 +80,89 @@ export const agentSheet = (app) => {
       try { if (o.undo) logSheet(app, o.undo, o.id); else reviewSheet(app, readChanges(JSON.stringify(o.file)), undefined, o.id); } catch (x) { app.settle(o.id, 'declined'); s.complain(new Error(`${x.message}. Предложение отклонено`)); }
       return;
     }
+    if (b.dataset.read !== undefined) { app.read(); return; }
     const priv = s.form.elements.priv.checked;
+    const how = b.dataset.guide;
     if (b.dataset.give === 'file') { app.exportAll(priv); return; }
-    navigator.clipboard.writeText(app.exportText(priv)).then(() => { b.textContent = 'Скопировано'; }, () => s.complain(new Error('Браузер не дал скопировать. Сохрани файл')));
+    const text = how ? guide(context(app.state, app.today)) : app.exportText(priv);
+    if (how === 'file') { app.download('priliv-instrukciya.txt', 'text/plain', text); return; }
+    navigator.clipboard.writeText(text).then(() => { b.textContent = 'Скопировано'; }, () => s.complain(new Error('Браузер не дал скопировать. Сохрани файл')));
   });
 };
 
 const DECLINE = '<button type="button" class="btn ghost" data-decline>Отклонить предложение</button>';
 const onDecline = (app, form, offerId) => { form.querySelector('[data-decline]').onclick = () => { app.settle(offerId, 'declined'); app.toast('Предложение отклонено'); agentSheet(app); }; };
 
-/** Список правок с отметками. Принимаются только отмеченные. */
-export const reviewSheet = (app, file, done = () => agentSheet(app), offerId) => {
+const PICKS = { old: 'Оставить прежнюю', new: 'Заменить прежнюю новой', both: 'Оставить обе' };
+/** Похожая запись рядом с новой и выбор владельца. Расхождения показаны полями, решение не подставлено, кроме точного повтора. */
+const rivalBox = (r, i, rival, find, picked) => {
+  const say = (k) => { const f = TYPES[r.type].fields[k]; return `${f.label}: ${show(rival.item[k], f, find)} → ${show(r.after[k], f, find)}`; };
+  const why = rival.why ?? (rival.exact ? 'Такая запись уже есть' : rival.fields.length ? `Расходится. ${rival.fields.map(say).join('. ')}` : 'Похоже на уже внесённое');
+  const label = (c) => (rival.row !== undefined && c !== 'both' ? { old: 'Оставить первую', new: 'Оставить эту' }[c] : c === 'close' ? `Прежняя до ${dayYear(D.addDays(r.after.from, -1))}, дальше новая` : PICKS[c]);
+  return `<div class="rival"><p><em>${esc(why)}</em></p><p><b>${rival.row === undefined ? 'Прежняя запись' : 'В этом же файле'}</b> ${esc(nameOf(rival.item))}${rival.exact ? '' : detail({ op: 'add', after: rival.item }, find)}${rival.more ? `<small>Похожих записей ещё: ${rival.more}</small>` : ''}</p>
+    <div class="chips">${choices(r.after, rival).map((c) => `<label><input type="radio" name="pick-${i}" value="${c}" ${(picked ?? (rival.exact ? 'old' : '')) === c ? 'checked' : ''}><span>${esc(label(c))}</span></label>`).join('')}</div></div>`;
+};
+
+/** Список правок с отметками. Принимаются только отмеченные, спорные — по выбору владельца. again — то, что уже выбрано, при повторной отрисовке. */
+export const reviewSheet = (app, source, done = () => agentSheet(app), offerId, again = {}) => {
+  const file = again.file ?? named(source);
   const rows = prepare(app.state, file);
-  const made = new Map(rows.filter((r) => r.after && r.id).map((r) => [r.id, r.after]));
+  const found = inspect(app.state, rows, app.today);
+  const checks = again.pairs ? withPairs(app.state, rows, found, again.pairs, again.ids) : found;
+  const made = new Map(rows.filter((r) => r.after).map((r) => [r.id, r.after]));
   const find = (id) => made.get(id) ?? D.get(app.state, id);
-  const ready = rows.filter((r) => !r.errors.length).length;
-  const line = (r, i) => `<li><label class="row pick"><input type="checkbox" name="row" value="${i}" ${r.errors.length ? 'disabled' : 'checked'}><span class="main">${head(OPS, r)}${detail({ ...r, set: file.changes[i]?.set }, find)}${r.errors.map((e) => `<em>${esc(e)}</em>`).join('')}</span></label></li>`;
-  const picked = (form) => [...form.querySelectorAll('[name=row]:checked')].map((x) => Number(x.value));
-  const { form } = sheet({
+  const bad = rows.filter((r) => r.errors.length).length;
+  const wrong = (i) => (again.wrong ?? []).filter((x) => x.index === i).map((x) => x.text);
+  const missed = again.missed ?? [];
+  const rivals = rows.flatMap((_, i) => (checks[i].rival ? [i] : []));
+  const mind = again.picks ?? [];
+  const text = (r, i) => `<span class="main">${head(OPS, r)}${detail({ ...r, set: file.changes[i]?.set }, find)}${r.errors.map((e) => `<em>${esc(e)}</em>`).join('')}${[...wrong(i), ...checks[i].doubts].map((e) => `<em>Сверь с источником. ${esc(e)}</em>`).join('')}`;
+  const line = (r, i) => (checks[i].rival
+    ? `<li><div class="row pick" data-rival="${i}">${text(r, i)}${rivalBox(r, i, checks[i].rival, find, mind[i])}</span></div></li>`
+    : `<li><label class="row pick"><input type="checkbox" name="row" value="${i}" ${r.errors.length ? 'disabled' : mind[i] === false ? '' : 'checked'}>${text(r, i)}</span></label></li>`);
+  const picks = (form) => rows.map((r, i) => (checks[i].rival ? form.querySelector(`[name="pick-${i}"]:checked`)?.value : form.querySelector(`[name=row][value="${i}"]`).checked));
+  const added = rows.some((r) => r.op === 'add' && !r.errors.length);
+  const { form, complain } = sheet({
     title: 'Проверь правки', save: 'Принять',
-    body: `${typeof file.title === 'string' ? `<h3>${esc(file.title.slice(0, 120))}</h3>` : ''}<p class="note" data-sum></p>
+    body: `${typeof file.title === 'string' ? `<h3>${esc(file.title.slice(0, 120))}</h3>` : ''}<p class="note" data-sum role="status"></p>
+      ${added && !app.demo ? `<section data-compare>${again.sent ? `<p class="note">${esc(again.result)}</p><details class="more"><summary>Ушло в Google</summary><pre>${esc(JSON.stringify(again.sent, null, 1))}</pre></details>`
+    : '<button type="button" class="btn ghost" data-ai>Найти противоречия по смыслу</button><p class="note" data-ask>Повторы и разные числа приложение уже поискало само. По смыслу сравнит Gemini: в Google уйдут новые записи и прежние о тех же сервисах и странах. Личное не уходит. Прежние записи базы знаний, декларации и правила обмена уходят, только если ты разрешил агенту их читать.</p>'}</section>` : ''}
+      ${missed.length ? `<details class="more"><summary>В тексте есть числа, которых нет в записях: ${missed.length}</summary>${missed.map((x) => `<p class="note">${esc(x.text)}</p>`).join('')}</details>` : ''}
       <ul class="rows">${rows.map(line).join('')}</ul>${offerId ? DECLINE : ''}`,
     onInput: (v, f) => {
-      f.querySelector('[data-sum]').textContent = `Отмечено ${picked(f).length} из ${rows.length}.${ready < rows.length ? ` С ошибками: ${rows.length - ready}, их принять нельзя.` : ''}`;
+      const p = picks(f); const open = rivals.filter((i) => !p[i]).length;
+      f.querySelector('[data-sum]').textContent = `Отмечено ${p.filter((x) => x && x !== 'old').length} из ${rows.length}.${bad ? ` С ошибками: ${bad}, их принять нельзя.` : ''}${rivals.length ? ` Спорных: ${rivals.length}${open ? `, без решения: ${open}` : ', все решены'}.` : ''}`;
     },
     onSave: () => {
-      const take = picked(form);
-      if (!take.length) throw new Error('Отметь хотя бы одну правку');
-      // Принимаем ровно то, что показано: если запись успела измениться, правка не пройдёт
-      const changes = take.map((i) => ({ ...file.changes[i], ...(rows[i].before && { base: rows[i].before.updatedAt }) }));
-      app.commit((s) => applyChanges(s, { ...file, changes }, { today: app.today, uid, from: offerId }), `${plural(take.length, 'Принята', 'Приняты', 'Принято')} ${count(take.length)}`);
-      if (offerId) app.settle(offerId, 'accepted');
+      const p = picks(form);
+      const open = rivals.find((i) => !p[i]);
+      if (open !== undefined) { form.querySelector(`[data-rival="${open}"]`).scrollIntoView({ block: 'center' }); throw new Error('Есть спорные записи без решения. Выбери, что с ними делать'); }
+      if (!p.some(Boolean)) throw new Error('Отметь хотя бы одну правку');
+      const next = decide(file, rows, checks, p);
+      const n = next.changes.length;
+      if (n) app.commit((s) => applyChanges(s, next, { today: app.today, uid, from: offerId }), `${plural(n, 'Принята', 'Приняты', 'Принято')} ${count(n)}`);
+      else app.toast('Прежние записи оставлены без изменений');
+      if (offerId) app.settle(offerId, n ? 'accepted' : 'declined');
       done();
       return false;
     },
   });
   if (offerId) onDecline(app, form, offerId);
+  const b = form.querySelector('[data-ai]');
+  if (b) b.onclick = async () => {
+    const back = (more) => reviewSheet(app, source, done, offerId, { ...again, file, picks: picks(form), ...more });
+    if (!app.ai) { app.gemini(() => back()); return; }
+    const { fresh, old, ids } = forCompare(app.state, rows, app.today);
+    if (!fresh.length) { complain(new Error('Сравнивать по смыслу нечего: новых условий, тарифов и правил в файле нет')); return; }
+    const note = form.querySelector('[data-ask]');
+    b.disabled = true; note.textContent = `Gemini сравнивает: новых ${fresh.length}, прежних ${old.length}. Это может занять минуту.`;
+    try {
+      const pairs = comparePairs(await askGemini(app.ai, compareTask(fresh, old), { text: '' }), fresh, old);
+      if (!form.isConnected || !form.closest('dialog').open) return;
+      const news = pairs.filter((x) => !checks[x.new].rival).length;
+      back({ pairs, ids, sent: { new: fresh, old }, result: `Gemini сравнил новых ${fresh.length} и прежних ${old.length}. ${news ? `Нашёл спорных: ${news}, они отмечены ниже.` : 'Новых противоречий не нашёл.'} Он может ошибиться.` });
+    } catch (e) { b.disabled = false; note.textContent = 'Новые записи могли уйти в Google.'; complain(e); }
+  };
 };
 
 const logSheet = (app, id, offerId) => {
