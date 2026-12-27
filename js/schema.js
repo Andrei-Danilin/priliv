@@ -185,10 +185,25 @@ export const TYPES = {
       start: date('Ближайшая дата', { req: true }), end: date('Последняя дата'), paused: bool('На паузе'),
       from: date('Расписание действует с', { hint: 'Ставит приложение при смене расписания' }), skips: list('date', 'Пропущенные даты'),
       category: text('Категория', { kinds: ['expense'], hint: 'Регулярные расходы с категорией «Подписки» приложение показывает отдельным списком' }),
+      approx: bool('Сумма примерная', { kinds: ['expense'], hint: 'Подарки, отпуск: точной суммы нет. Трат по такой записи может быть несколько, каждая уменьшает остаток суммы' }),
       url: url('Адрес сервиса', { kinds: ['expense'], hint: 'Полный адрес с https://, без логина и пароля' }), note: text('Заметка'),
       delay: num('Может задержаться, дней', { kinds: ['income'] }),
       loss: num('Потери на переводе, %', { kinds: ['transfer'], max: 99 }),
       index: { t: 'index', label: 'Индексация', hint: '{ pct, every, next }: рост в %, раз в сколько месяцев, ближайшее повышение' },
+    },
+  },
+  goal: {
+    label: 'Цель',
+    fields: {
+      name: NAME, amount: num('Сколько нужно', { above: 0, hint: 'Пусто — сумма пока неизвестна' }), currency: currency('Валюта', { req: true }),
+      date: date('К какой дате'), note: text('Комментарий', { max: 500 }),
+    },
+  },
+  reserve: {
+    label: 'Отложено на цель',
+    fields: {
+      goalId: ref('goal', 'Цель', { req: true }), accountId: ref('account', 'Счёт', { req: true }),
+      amount: num('Сумма', { req: true, above: 0, hint: 'В валюте счёта. Деньги остаются на счёте, но в общую сумму, «доступно» и прогноз не входят' }),
     },
   },
   doc: {
