@@ -1007,6 +1007,11 @@ const CASES = {
       await send({ id: 'o2', undo: log.id }); await p.click('[data-act=offers]'); await p.click('#sheet [data-offer]'); assert.match(await S(p).innerText(), /предлагает отменить/); await shot(p, `40-offer-undo-${k}`);
       await p.click('#sheet [data-undo]'); await p.click('#sheet [data-undo]'); assert.match(await p.locator('#sheet [data-log]').innerText(), /отменено/); await shutAll(p); assert.equal((await settled('o2')).result, 'accepted');
       await send({ id: 'o3', file: add('Ещё сервис') }); await p.click('[data-act=offers]'); await p.click('#sheet [data-offer]'); await p.click('#sheet [data-decline]'); await shutAll(p); assert.equal((await settled('o3')).result, 'declined'); assert.equal(await p.locator('[data-act=offers]').count(), 0);
+      if (k === 'light') { // без связи: решение остаётся на устройстве и после перезапуска, на GitHub уходит позже
+        await send({ id: 'o4', file: add('Без связи') }); gh.down = true; await p.click('[data-act=offers]'); await p.click('#sheet [data-offer]'); await p.click('#sheet [data-decline]'); await shutAll(p);
+        await p.reload(); await p.locator('.now').waitFor(); assert.equal(await p.locator('[data-act=offers]').count(), 0); assert.equal((await inbox()).items.o4.result, undefined);
+        gh.down = false; await p.evaluate(() => window.dispatchEvent(new Event('online'))); assert.equal((await settled('o4')).result, 'declined');
+      }
     }
     gh.file = null; gh.inbox = null;
   },
