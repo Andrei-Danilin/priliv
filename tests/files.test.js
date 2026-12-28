@@ -21,7 +21,9 @@ const github = (fail = []) => {
   globalThis.fetch = async (url, { method = 'GET', body }) => {
     const reply = (status, x) => new Response(JSON.stringify(x ?? {}), { status });
     const name = url.split('/contents/files/')[1]; const b = body && JSON.parse(body);
-    if (/\/contents\/files$/.test(url)) return g.files.size ? reply(200, [...g.files].map(([k, f]) => ({ name: k, sha: f.sha }))) : reply(404);
+    if (/\/contents\/files$/.test(url)) return g.files.size ? reply(200, [...g.files].slice(0, 1000).map(([k, f]) => ({ name: k, sha: f.sha }))) : reply(404); // как GitHub: не больше 1000
+    if (/\/contents$/.test(url)) return reply(200, [{ name: 'data.enc.json', type: 'file', sha: 'd' }, { name: 'files', type: 'dir', sha: 'tree1' }]);
+    if (/\/git\/trees\/tree1$/.test(url)) { g.log.push('TREE'); return reply(200, { truncated: !!g.cut, tree: [...g.files].map(([k, f]) => ({ path: k, sha: f.sha, type: 'blob' })) }); }
     if (/\/git\/blobs\//.test(url)) return reply(200, { content: [...g.files.values()].find((f) => f.sha === url.split('/').at(-1)).content });
     if (method !== 'GET') { g.log.push(`${method} ${name}`); if (fail.length) return reply(fail.shift()); }
     if (method === 'PUT') { if (g.files.has(name)) return reply(422); g.files.set(name, { sha: `s${++g.n}`, content: b.content }); return reply(201); }
@@ -79,4 +81,16 @@ test('вставленные и брошенные файлы: вид, коли�
   assert.deepEqual(chosen([xls], { accept: '' }), [xls]);
   assert.throws(() => chosen([png, xls], { accept, multiple: true }), /«a\.xls» сюда не подходит. Нужен \.pdf, \.png/);
   assert.throws(() => chosen([png, pdf], { accept }), /только один файл/);
+});
+test('в папке 1000 файлов и больше: список берётся целиком, отправленное не отправляется снова', async () => {
+  const g = github();
+  for (let i = 0; i < 1000; i++) g.files.set(`x${i}.enc.json`, { sha: `x${i}`, content: '' });
+  g.files.set('f1.enc.json', { sha: 'last', content: '' }); // 1001-й: в коротком списке папки его нет
+  const record = { id: 'f1', type: 'file', name: 'a.pdf', mime: 'application/pdf', size: 1, hash: 'h' }; const env = { v: 1 };
+  const s = D.addFiles(build(doc), 'd', [record]);
+  const there = await syncFiles(cfg, s, async () => env);
+  assert.ok(there.has('f1')); assert.equal(there.size, 1001); assert.deepEqual(g.log, ['TREE']);
+  // удаление берёт sha из того же списка
+  await syncFiles(cfg, D.remove(s, 'd'), async () => env); assert.ok(!g.files.has('f1.enc.json')); assert.equal(g.files.size, 1000);
+  g.cut = true; await assert.rejects(syncFiles(cfg, s, async () => env), { code: 'HTTP' });
 });

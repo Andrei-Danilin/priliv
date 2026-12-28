@@ -51,7 +51,7 @@ const app = {
   },
   offers: () => waiting(app.state, app.inbox),
   /** Решение по предложению агента: отметка уходит на GitHub вместе с данными. */
-  settle(id, result) { app.inbox = settle(app.inbox, id, result); render(); scheduleSync(); },
+  settle(id, result) { app.inbox = settle(app.inbox, id, result); saveInbox(); render(); scheduleSync(); },
   saveAi: async (ai) => { app.ai = ai; await saveOwn('ai', ai); render(); },
   setAi: (done) => aiForm(app, done),
   /** Документ и проверка в интернете из формы плана: лист поверх формы, введённое в ней остаётся. */
@@ -115,11 +115,18 @@ const app = {
 
 // ---------- отрисовка ----------
 const VIEWS = { home, plan, ops: operations, forecast: forecastView, reminders: remindersView };
+/** Экран и число срочных напоминаний. Сбой расчёта не закрывает настройки: оттуда отменяют правки агента и сохраняют копию. */
+const draw = () => {
+  try { return { html: VIEWS[app.tab](app), due: D.urgent(D.reminders(app.state, app.today)).length }; } catch (e) {
+    return { due: 0, html: `<section><h2>Этот экран не удалось показать</h2><p class="err">${esc(e.message)}</p>
+      <p class="note">Данные на месте. Если это началось после правок агента, отмени их: настройки, вкладка «Данные», «Правки агента», «Журнал». Там же можно сохранить зашифрованную копию.</p></section>` };
+  }
+};
 const render = () => {
   app.today = D.localToday();
-  main.innerHTML = VIEWS[app.tab](app);
+  const { html, due } = draw();
+  main.innerHTML = html;
   document.querySelectorAll('nav [data-go], .top [data-go]').forEach((b) => (b.dataset.go === app.tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
-  const due = D.urgent(D.reminders(app.state, app.today)).length;
   $('.bell b').textContent = due > 99 ? '99+' : due; $('.bell b').hidden = !due;
   $('.bell').setAttribute('aria-label', due ? `Напоминания, срочных: ${due}` : 'Напоминания');
   updateChrome();
@@ -176,7 +183,7 @@ const scheduleSync = () => {
   if (app.demo || !app.vault) return;
   if (!app.cfg) { moveFiles(); return; } // удалённые исходники убрать с устройства
   dirty = true;
-  if (!running) { if (app.sync.status !== 'login') setSync('wait'); render(); }
+  if (!running && app.sync.status !== 'login') setSync('wait'); // экран уже перерисовал тот, кто изменил данные
   clearTimeout(timer); timer = setTimeout(runSync, 2500);
 };
 const runSync = async () => {
@@ -200,7 +207,9 @@ const runSync = async () => {
       const before = app.offers().length;
       // Те же токен и репозиторий, что у данных. Не вышло — попробуем при следующей синхронизации
       const inbox = await sync(cfg, app.vault, app.inbox, INBOX).catch(() => app.inbox);
+      const had = app.inbox;
       app.inbox = D.merge(app.inbox, inbox);
+      if (!D.sameState(app.inbox, had)) saveInbox();
       if (app.offers().length !== before) render();
     } catch (e) {
       setSync({ OFFLINE: 'wait', LOGIN: 'login' }[e.code] ?? 'error', e.message);
@@ -243,6 +252,8 @@ const moveFiles = async () => {
 /** Настройки этого устройства с секретами: на GitHub не уходят, лежат под тем же паролем. */
 const saveOwn = async (name, v) => (v ? store.write(name, await seal(app.vault, v)) : store.drop(name));
 const saveCfg = () => saveOwn('cfg', app.cfg);
+/** Предложения агента и решения по ним: без связи решение не должно потеряться после перезапуска. Не вышло — придут с GitHub заново. */
+const saveInbox = () => saveOwn('inbox', app.inbox).catch(() => {});
 const adoptVault = async (vault) => {
   // Сначала файлы: если прервётся посередине, повтор пропустит уже перешифрованные
   for (const key of await localFiles()) {
@@ -255,7 +266,7 @@ const adoptVault = async (vault) => {
   queue = job.catch(() => {});
   await job;
   if (await store.read('key')) await store.write('key', vault);
-  await saveCfg(); await saveOwn('ai', app.ai);
+  await saveCfg(); await saveOwn('ai', app.ai); await saveOwn('inbox', app.inbox);
 };
 const askRemotePassword = (env) => sheet({
   title: 'Пароль от данных', save: 'Открыть',
@@ -614,7 +625,7 @@ const load = async (vault, env) => {
   app.state = await open(vault, env);
   app.vault = vault;
   const own = async (name) => { const x = await store.read(name); return x ? open(vault, x).catch(() => null) : null; };
-  app.cfg = await own('cfg'); app.ai = readAi(await own('ai'));
+  app.cfg = await own('cfg'); app.ai = readAi(await own('ai')); app.inbox = (await own('inbox')) ?? app.inbox;
 };
 const startDemo = () => { app.demo = true; app.state = demoState(app.today); enter(); };
 

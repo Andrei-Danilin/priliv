@@ -592,7 +592,7 @@ const budgetSpend = (state, rule, month, today) => {
   for (const tx of list(state, 'tx')) {
     if (tx.kind !== 'expense' || tx.ruleId || tx.category !== rule.category || tx.date < from || tx.date > to) continue;
     const acc = state.items[tx.accountId];
-    if (!acc) continue;
+    if (!acc?.currency) continue; // счёт удалён, от него осталась только метка: валюта траты неизвестна
     const v = convert(tx.amount, acc.currency, rule.currency, rates);
     if (v === null) missing.add(rates[acc.currency] ? rule.currency : acc.currency);
     if (tx.date > today) ahead += v ?? 0; else spent += v ?? 0;

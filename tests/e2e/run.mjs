@@ -1007,6 +1007,11 @@ const CASES = {
       await send({ id: 'o2', undo: log.id }); await p.click('[data-act=offers]'); await p.click('#sheet [data-offer]'); assert.match(await S(p).innerText(), /предлагает отменить/); await shot(p, `40-offer-undo-${k}`);
       await p.click('#sheet [data-undo]'); await p.click('#sheet [data-undo]'); assert.match(await p.locator('#sheet [data-log]').innerText(), /отменено/); await shutAll(p); assert.equal((await settled('o2')).result, 'accepted');
       await send({ id: 'o3', file: add('Ещё сервис') }); await p.click('[data-act=offers]'); await p.click('#sheet [data-offer]'); await p.click('#sheet [data-decline]'); await shutAll(p); assert.equal((await settled('o3')).result, 'declined'); assert.equal(await p.locator('[data-act=offers]').count(), 0);
+      if (k === 'light') { // без связи: решение остаётся на устройстве и после перезапуска, на GitHub уходит позже
+        await send({ id: 'o4', file: add('Без связи') }); gh.down = true; await p.click('[data-act=offers]'); await p.click('#sheet [data-offer]'); await p.click('#sheet [data-decline]'); await shutAll(p);
+        await p.reload(); await p.locator('.now').waitFor(); assert.equal(await p.locator('[data-act=offers]').count(), 0); assert.equal((await inbox()).items.o4.result, undefined);
+        gh.down = false; await p.evaluate(() => window.dispatchEvent(new Event('online'))); assert.equal((await settled('o4')).result, 'declined');
+      }
     }
     gh.file = null; gh.inbox = null;
   },
@@ -1157,6 +1162,18 @@ Object.assign(CASES, {
     // настройки: введённое на скрытой вкладке сохраняется
     await p.click('.gear'); await tab(p, 'lists'); await p.fill('#sheet [name=routes]', 'Курьер'); await p.locator('#sheet [data-tab=data]').click(); assert.ok(await p.locator('#sheet [name=routes]').isHidden()); await save(p);
     await p.click('.gear'); assert.equal(await p.locator('#sheet [data-tab=data]').getAttribute('aria-pressed'), 'true'); assert.equal(await p.inputValue('#sheet [name=routes]'), 'Курьер'); await shutAll(p);
+  },
+});
+Object.assign(CASES, {
+  'сбой расчёта: экран сообщает о нём, настройки и копия доступны': async () => {
+    const p = await fresh(); await acc(p, 'Банк', '9000');
+    // такой период приложение само не запишет, он возможен только в старой или чужой копии
+    await restore(p, [{ id: 'r1', type: 'rule', kind: 'expense', name: 'Сбой', amount: 10, currency: 'USD', freq: 'week', interval: 1e15, start: '2027-01-05' }]);
+    assert.match(await main(p), /Этот экран не удалось показать[\s\S]*Данные на месте/);
+    assert.ok((await savedItems(p)).r1, 'копия сохраняется');
+    await p.click('.gear'); await p.click('#sheet [data-x=agent]'); await S(p).locator('h2', { hasText: 'Правки агента' }).waitFor(); await shutAll(p);
+    await p.reload(); await p.locator('main h2', { hasText: 'не удалось показать' }).waitFor(); // после перезапуска приложение открывается, а не остаётся пустым
+    await p.click('nav [data-go=ops]'); await p.click('.gear'); await S(p).locator('[data-x=backup]').waitFor(); await shutAll(p);
   },
 });
 const failed = [];

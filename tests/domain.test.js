@@ -490,6 +490,15 @@ test('обмен: удаляется вместе с оплатой, чужой 
   const moved = D.put(s, { ...ex, toAccountId: 'r' }); assert.equal(D.exchangeOf(moved, pay), null); assert.ok(D.get(D.removeTx(moved, 'p'), 'x'));
   assert.equal(D.exchangeOf(D.remove(s, 'x'), pay), null);
 });
+test('бюджет: трата с удалённого счёта не выдаётся за валюту без курса', () => {
+  const b = rule({ id: 'b', kind: 'expense', name: 'Еда', accountId: 'u', amount: 310, freq: 'budget', start: '2026-12-01', category: 'Еда' });
+  const eur = { id: 'e', type: 'account', name: 'Евро', currency: 'EUR', opening: 500 };
+  const s = D.removeAccount(build(usd, eur, b, { id: 't', type: 'tx', kind: 'expense', date: '2026-12-20', accountId: 'e', amount: 50, category: 'Еда' }), 'e');
+  // валюта удалённого счёта неизвестна: трата не считается, но и «нет курса» о ней не пишем
+  const m = D.budgetMonth(s, b, '2026-12', '2026-12-26');
+  assert.deepEqual(m.missing, []); near(m.spent, 0);
+  assert.deepEqual(D.forecast(s, '2026-12-26', 1).missing, []);
+});
 test('бюджет: внесённая трата с будущей датой не считается дважды', () => {
   const b = rule({ id: 'b', kind: 'expense', name: 'Еда', category: 'Еда', accountId: 'u', amount: 310, freq: 'budget', start: '2027-01-01' });
   const s = build(rates, usd, b, { id: 't', type: 'tx', kind: 'expense', category: 'Еда', date: '2027-01-10', accountId: 'u', amount: 100 });
