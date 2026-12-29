@@ -16,7 +16,7 @@ import { goalForm } from './goals.js';
 import { reminderForm, doneReminder } from './reminders.js';
 import { watchSheet, statusSheet, statusLabel, FORMS } from './visibility.js';
 import { drawChart } from './chart.js';
-import { sheet, over, shut, dismiss, watchFiles, uid, input, fileInput, select, check, txForm, accountForm, ruleForm, confirmDue, dueSheet } from './forms.js';
+import { sheet, over, shut, dismiss, watchFiles, uid, input, fileInput, select, check, txForm, accountForm, ruleForm, confirmDue, dueSheet, aheadSheet } from './forms.js';
 import { bankForm } from './banks.js';
 import { papersSheet, paperForm, docForm, docsOf, fileSheet, fileButtons } from './papers.js';
 import { openingSheet } from './opening.js';
@@ -639,6 +639,7 @@ const ACTIONS = {
   bank: (d) => bankForm(app, { service: D.get(app.state, d.id) }),
   tx: (d) => txForm(app, { tx: D.get(app.state, d.id) }),
   add: () => txForm(app),
+  ahead: () => aheadSheet(app),
   compare: () => compareSheet(app),
   subscription: () => ruleForm(app, { preset: { category: D.SUBSCRIPTIONS } }),
   approx: () => ruleForm(app, { preset: { approx: true, interval: 12 } }),

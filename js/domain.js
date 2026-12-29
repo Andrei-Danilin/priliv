@@ -578,7 +578,12 @@ export const budgetTwins = (state, today) => {
   return [...out].map(([category, rs]) => ({ category, rules: rs.sort(budgetOrder) }));
 };
 
-/** План и траты категории за месяц без оглядки на другие бюджеты. ahead — уже внесённые траты с будущей датой. */
+/** Ещё не оплаченные разовые траты плана, которые владелец считает частью бюджета категории (rule.inBudget). */
+const budgetedAhead = (state, today, to) => (list(state, 'rule').some((r) => r.inBudget && r.freq === 'once') ? pending(state, today, to).filter((p) => p.rule.inBudget && p.rule.freq === 'once') : []);
+/**
+ * План и траты категории за месяц без оглядки на другие бюджеты. Оплата по плану в бюджет входит, только если так отмечена (tx.inBudget).
+ * ahead — ещё не потраченное, у чего в прогнозе есть своя дата: внесённые будущей датой операции и разовые траты плана из этого бюджета.
+ */
 const budgetSpend = (state, rule, month, today) => {
   const first = `${month}-01`;
   const last = endOfMonth(first);
@@ -590,18 +595,23 @@ const budgetSpend = (state, rule, month, today) => {
   let [spent, ahead] = [0, 0];
   const missing = new Set(); // траты без курса: остаток бюджета завышен, об этом нельзя молчать
   for (const tx of list(state, 'tx')) {
-    if (tx.kind !== 'expense' || tx.ruleId || tx.category !== rule.category || tx.date < from || tx.date > to) continue;
+    if (tx.kind !== 'expense' || (tx.ruleId && !tx.inBudget) || tx.category !== rule.category || tx.date < from || tx.date > to) continue;
     const acc = state.items[tx.accountId];
     if (!acc?.currency) continue; // счёт удалён, от него осталась только метка: валюта траты неизвестна
     const v = convert(tx.amount, acc.currency, rule.currency, rates);
     if (v === null) missing.add(rates[acc.currency] ? rule.currency : acc.currency);
     if (tx.date > today) ahead += v ?? 0; else spent += v ?? 0;
   }
+  for (const p of budgetedAhead(state, today, to)) {
+    if (p.rule.category !== rule.category || p.when < from || p.when > to) continue;
+    const v = convert(p.amount, p.rule.currency, rule.currency, rates);
+    if (v === null) missing.add(rates[p.rule.currency] ? rule.currency : p.rule.currency); else ahead += v;
+  }
   return { planned, spent, ahead, from, to, missing: [...missing] };
 };
 /**
  * Бюджет («понемногу весь месяц»): сколько запланировано, потрачено и осталось в месяце.
- * left — остаток на сегодня. open — сколько прогнозу ещё размазать по дням: без трат с будущей датой, они входят в прогноз своей датой.
+ * left — остаток на сегодня. open — сколько прогнозу ещё размазать по дням: без ahead, оно входит в прогноз своей датой.
  * Если на категорию заведено несколько бюджетов, трата вычитается один раз: сначала из раннего, остаток из следующего.
  */
 export const budgetMonth = (state, rule, month, today) => {
@@ -892,6 +902,77 @@ export const removeTx = (state, id, now = Date.now()) => {
   const x = exchangeOf(state, get(state, id));
   return remove(x ? remove(state, x.id, now) : state, id, now);
 };
+/** Удобнее ли читать курс пары наоборот: «1 480 ARS за 1 USDT», а не «0,0007 USDT за 1 ARS». */
+export const flipped = (from, to, rates) => { const fair = convert(1, from, to, rates); return fair !== null && fair < 1; };
+/** Курс самой сделки, без отдельной комиссии: { rate, cur, per } — сколько cur за 1 per. null — валюта одна или неизвестна. */
+export const dealRate = (sent, from, got, to, rates) => {
+  if (!from || !to || from === to || !(sent > 0 && got > 0)) return null;
+  const market = convert(1, from, to, rates);
+  const flip = market === null ? got < sent : flipped(from, to, rates);
+  return flip ? { rate: sent / got, cur: from, per: to } : { rate: got / sent, cur: to, per: from };
+};
+
+// ---------- будущее уходит в план ----------
+// Операция — то, что уже случилось. Операция с будущей датой становится разовой записью плана.
+/** Чего нет среди полей плана: ждёт оплаты в rule.draft и подставляется в операцию. */
+export const DRAFT = ['origin', 'proof', 'declarationIds', 'withheld', 'taxRates', 'route', 'fee', 'feeCurrency', 'feeAccountId'];
+export const draftOf = (tx, keys = DRAFT) => {
+  const kept = Object.fromEntries(keys.filter((k) => tx[k] !== undefined).map((k) => [k, tx[k]]));
+  return Object.keys(kept).length ? { draft: kept } : {};
+};
+/** Есть ли у категории действующий на эту дату бюджет. */
+export const hasBudget = (state, category, date) => list(state, 'rule').some((r) => r.kind === 'expense' && r.freq === 'budget' && !r.paused && r.category === category && r.start <= date && !(r.end && r.end < date));
+/** Операции, внесённые будущей датой. Строки выписки остаются как есть: их дал банк. Без счёта валюта неизвестна, такие переносить некуда. */
+export const aheadTxs = (state, today) => list(state, 'tx').filter((t) => t.date > today && !t.docId && get(state, t.accountId) && (t.kind !== 'transfer' || get(state, t.toAccountId)))
+  .sort((a, b) => a.date.localeCompare(b.date));
+/** Запись плана, в которую перейдёт операция. id вычисляется: два устройства, перенёсшие одно и то же, не создадут двух записей. */
+export const planId = (state, tx) => {
+  const rule = tx.ruleId && get(state, tx.ruleId);
+  return rule && (rule.freq === 'once' || isApprox(rule)) ? rule.id : `plan-${tx.id}`;
+};
+/**
+ * Переносит операцию с будущей датой в план. Самой операции в состоянии может ещё не быть: её только что ввели.
+ * Документы, условия, заметки и напоминания переходят вместе с ней.
+ */
+export const toPlan = (state, tx, now = Date.now()) => {
+  const rule = tx.ruleId && get(state, tx.ruleId);
+  const id = planId(state, tx);
+  let next = state;
+  // Трата по примерной записи просто возвращается в её остаток
+  if (!isApprox(rule)) {
+    const { currency } = get(state, tx.accountId);
+    const own = { id, type: 'rule', kind: tx.kind, name: rule?.name || tx.note || tx.category || { income: 'Доход', expense: 'Расход', transfer: 'Перевод' }[tx.kind], amount: tx.amount, currency, accountId: tx.accountId, freq: 'once', interval: 1, start: tx.date, ...draftOf(tx) };
+    if (tx.category) own.category = tx.category;
+    if (tx.kind === 'expense' && (tx.ruleId ? tx.inBudget : hasBudget(state, tx.category, tx.date))) own.inBudget = true;
+    if (tx.kind === 'transfer') {
+      const fair = convert(tx.amount, currency, get(state, tx.toAccountId).currency, ratesOf(state));
+      own.toAccountId = tx.toAccountId;
+      own.loss = fair ? Math.round(Math.min(99, Math.max(0, (1 - tx.toAmount / fair) * 100)) * 1e6) / 1e6 : 0;
+      // Курс, о котором договорились: при оплате «Пришло» посчитается по нему, а не по курсу того дня. Без loss сумму подставило приложение
+      if (tx.loss !== undefined || !fair) own.draft = { ...own.draft, accountId: tx.accountId, toAccountId: tx.toAccountId, amount: tx.amount, toAmount: tx.toAmount, loss: own.loss };
+    }
+    if (rule?.freq === 'once') { // та же разовая запись, но с новой датой и суммой
+      const { paused, end, skips, from, index, inBudget, draft, ...kept } = rule;
+      next = put(next, { ...kept, ...own }, now);
+    } else {
+      // Это событие расписания заменяет отдельная запись, остальные даты остаются
+      if (rule && tx.ruleDate) next = put(next, { ...rule, skips: [...new Set([...(rule.skips ?? []), tx.ruleDate])] }, now);
+      next = put(next, own, now);
+    }
+  }
+  if (!get(state, tx.id)) return next;
+  for (const { txId, ...i } of ['doc', 'term', 'note', 'reminder'].flatMap((t) => list(next, t)).filter((i) => i.txId === tx.id)) next = put(next, { ...i, ruleId: id }, now);
+  return remove(next, tx.id, now);
+};
+/** Сколько придёт за amount по курсу, вписанному заранее. undefined — его не было или счета, валюту или потери в плане потом изменили. */
+export const agreedGot = (state, rule, amount) => {
+  const { draft: d } = rule;
+  const same = d?.toAmount > 0 && d.amount > 0 && ['accountId', 'toAccountId', 'loss'].every((k) => d[k] === rule[k]) && get(state, rule.accountId)?.currency === rule.currency;
+  return same ? d.toAmount * (amount / d.amount) : undefined;
+};
+/** Переносит всё сразу. */
+export const planAhead = (state, today, now = Date.now()) => aheadTxs(state, today).reduce((s, t) => toPlan(s, t, now), state);
+
 /**
  * Связывает три числа обмена: отдал × курс = получил. changed — что только что ввели, typed — введённое руками раньше.
  * Пока «отдал» и «получил» не введены, обмен ровно на сумму оплаты pay, без сдачи. Посчитанное не округлено.
