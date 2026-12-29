@@ -5,7 +5,7 @@ const RECENT = 90; // дней: давние привычки не подска�
 const same = (s) => (s ?? '').trim().toLowerCase();
 const newest = (a, b) => b.date.localeCompare(a.date) || b.updatedAt - a.updatedAt;
 /** Введённое руками: у события плана и строки выписки заметка не выбор владельца. */
-const typed = (state, kind) => D.list(state, 'tx').filter((t) => t.kind === kind && !t.ruleId && !t.docId && same(t.note)).sort(newest);
+const typed = (state, kind) => D.list(state, 'tx').filter((t) => t.kind === kind && !t.ruleId && !t.docId && !t.adjust && same(t.note)).sort(newest);
 
 /** Последняя такая же операция: по ней заполняются категория и счёт. */
 export const lastLike = (state, kind, note) => (same(note) ? typed(state, kind).find((t) => same(t.note) === same(note)) ?? null : null);
