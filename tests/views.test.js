@@ -26,3 +26,11 @@ test('id записи в разметке экранируется', () => {
   const html = V.home({ state: s, today: '2026-12-26', months: 2, offers: () => [] }) + V.operations({ state: s, today: '2026-12-26' }) + V.forecastView({ state: s, today: '2026-12-26', months: 2 });
   assert.doesNotMatch(html, /"><i x="|"><b>/); assert.match(html, /data-id="a&quot;&gt;&lt;i x=&quot;"/);
 });
+
+test('план: порядок по ближайшей дате, неотмеченная разовая трата не гаснет', () => {
+  const r = (id, name, start, o = {}) => ({ id, type: 'rule', kind: 'expense', name, amount: 10, currency: 'USD', accountId: 'u', freq: 'month', interval: 1, start, category: 'Дом', ...o });
+  const s = build(usd, r('a', 'Восьмое', '2027-01-08'), r('b', 'Тридцатое', '2026-12-30', { freq: 'once' }), r('c', 'Вчерашнее', '2026-12-25', { freq: 'once' }), r('d', 'Оплачено', '2026-12-20', { freq: 'once' }),
+    { id: 't', type: 'tx', kind: 'expense', date: '2026-12-20', accountId: 'u', amount: 10, category: 'Дом', ruleId: 'd', ruleDate: '2026-12-20' });
+  const html = plan({ state: s, today }); const at = ['Вчерашнее', 'Тридцатое', 'Восьмое', 'Оплачено'].map((n) => html.indexOf(n));
+  assert.deepEqual(at, [...at].sort((x, y) => x - y)); assert.deepEqual([...html.matchAll(/class="row off"[^>]*data-id="(\w)"/g)].map((m) => m[1]), ['d']);
+});

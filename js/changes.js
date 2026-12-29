@@ -72,14 +72,15 @@ const draft = (state, c) => {
   return { op, type, id, before, after, errors };
 };
 
-/** Проверяет правки все вместе: [{ op, type, id, before, after, errors }]. Правка с errors применена не будет. */
-export const prepare = (state, file) => {
+/** Проверяет правки все вместе: [{ op, type, id, before, after, errors }]. Правка с errors применена не будет. today — чтобы не принять операцию из будущего. */
+export const prepare = (state, file, today) => {
   const rows = file.changes.map((c) => draft(state, c));
   const final = new Map(Object.values(state.items).filter((i) => !i.deleted).map((i) => [i.id, i]));
   const seen = new Set();
   for (const r of rows) {
     if (r.id && seen.has(r.id)) r.errors.push('Эта запись уже есть в другой правке');
     seen.add(r.id);
+    if (today && r.type === 'tx' && r.after?.date > today && r.after.date !== r.before?.date) r.errors.push('Дата операции ещё не наступила. Будущее вносится в план: rule с freq once');
     if (r.errors.length) continue;
     if (r.op === 'remove') final.delete(r.id); else if (r.id) final.set(r.id, r.after);
   }
@@ -105,7 +106,7 @@ const relink = (item, ids) => {
 
 /** Применяет правки целиком или бросает ошибку. Прежний вид записей остаётся в журнале. */
 export const applyChanges = (state, file, { today, uid, from, now = Date.now() }) => {
-  const rows = prepare(state, file);
+  const rows = prepare(state, file, today);
   const wrong = rows.find((r) => r.errors.length);
   if (wrong) throw new Error(wrong.errors[0]);
   const ids = new Map(rows.filter((r) => r.op === 'add' && r.id).map((r) => [r.id, uid()]));

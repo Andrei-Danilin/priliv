@@ -893,6 +893,10 @@ const CASES = {
       await p.fill('#sheet [name=toAmount]', '160000'); assert.equal(await val('rate'), '1600'); await p.fill('#sheet [name=rate]', '1650'); assert.equal(await got(), '165 000'); await p.fill('#sheet [name=rate]', ''); assert.equal(await got(), ''); await p.fill('#sheet [name=rate]', '1650');
       await pick(p, 'accountId', 'Super Pago'); await pick(p, 'toAccountId', 'Example биржа'); assert.deepEqual([await got(), await val('rate')], ['', '']); await p.fill('#sheet [name=amount]', '165000'); await p.fill('#sheet [name=rate]', '1650'); assert.equal(await got(), '100');
       await pick(p, 'toAccountId', 'Личный счёт'); await pick(p, 'accountId', 'Example биржа'); await p.fill('#sheet [name=rate]', '0,98'); await p.fill('#sheet [name=amount]', '100'); assert.equal(await got(), '98'); await save(p); assert.match(Object.values(await savedItems(p)).filter((i) => i.type === 'tx').map((i) => i.toAmount).join(), /98/);
+      // будущий перевод: вписанный курс ждёт в плане и подставляется при оплате
+      await p.click('[data-act=add]'); await kind('Перевод'); await pick(p, 'accountId', 'Example биржа'); await pick(p, 'toAccountId', 'Super Pago'); await p.fill('#sheet [name=amount]', '10'); await p.fill('#sheet [name=rate]', '1650'); assert.equal(await got(), '16 500');
+      await p.fill('#sheet [name=note]', 'Обмен заранее'); await p.fill('#sheet [name=date]', '2027-01-03'); assert.equal(await p.locator('#sheet [type=submit]').innerText(), 'Запланировать'); await save(p);
+      await p.click('nav [data-go=home]'); await p.locator('main .due', { hasText: 'Обмен заранее' }).locator('.tick-btn').click(); assert.deepEqual([await got(), await val('rate')], ['16 500', '1650']); await shutAll(p);
       // обмен прочитали как доход: сумма не ставится, есть подсказка
       await p.click('[data-act=add]'); await kind('Доход'); await read({ name: 'Обмен', amount: 400000, currency: 'ARS', date: null, exchange: true, quote: null }); assert.equal(await val('amount'), ''); assert.match(await S(p).innerText(), /Похоже на обмен/); await shutAll(p);
     }
@@ -1206,6 +1210,29 @@ Object.assign(CASES, {
     await p.click('.gear'); await p.click('#sheet [data-x=agent]'); await S(p).locator('h2', { hasText: 'Правки агента' }).waitFor(); await shutAll(p);
     await p.reload(); await p.locator('main h2', { hasText: 'не удалось показать' }).waitFor(); // после перезапуска приложение открывается, а не остаётся пустым
     await p.click('nav [data-go=ops]'); await p.click('.gear'); await S(p).locator('[data-x=backup]').waitFor(); await shutAll(p);
+  },
+});
+Object.assign(CASES, {
+  'будущие траты: форма пишет в план, прежние операции переносятся кнопкой': async () => {
+    for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
+      const p = await fresh(o); await acc(p, 'Банк', '1000');
+      const button = () => p.locator('#sheet [type=submit]').innerText();
+      await p.click('[data-act=add]'); assert.equal(await button(), 'Сохранить');
+      await p.fill('#sheet [name=amount]', '35'); await p.fill('#sheet [name=note]', 'Поездка <b>'); await p.locator('#sheet [name=category] + span', { hasText: 'Транспорт' }).click();
+      await p.fill('#sheet [name=date]', '2027-01-03'); assert.equal(await button(), 'Запланировать'); assert.match(await p.locator('#sheet [data-ahead]').innerText(), /уйдёт в план/);
+      assert.ok(await p.locator('#sheet [data-x]').first().isHidden()); assert.ok(await p.evaluate(() => { const [h, b] = ['h2', '[type=submit]'].map((q) => document.querySelector(`#sheet header ${q}`).getBoundingClientRect()); return h.right <= b.left; })); await p.locator('#sheet [data-ahead]').scrollIntoViewIfNeeded(); await narrow(p, `80-ahead-form-${k}`); await save(p);
+      assert.match(await p.locator('#toast').innerText(), /Запланировано на 3 янв/);
+      assert.match(await p.locator('main .due').innerText(), /3 янв[\s\S]*Поездка <b>/); assert.match((await p.locator('.now h1').innerText()).replace(/\s/g, ''), /^1000USD/);
+      await p.click('nav [data-go=plan]'); assert.match(await main(p), /Поездка <b>\s*один раз, 3 янв/);
+      await p.click('nav [data-go=ops]'); assert.match(await main(p), /Операций пока нет/);
+      // прежние версии писали такие траты операциями
+      await restore(p, [{ id: 'old', type: 'tx', kind: 'expense', date: '2027-01-04', accountId: Object.values(await savedItems(p)).find((i) => i.type === 'account').id, amount: 50, category: 'Досуг', note: 'Билеты' }]);
+      await p.click('nav [data-go=home]'); await p.locator('main [data-act=ahead]').click(); assert.match(await S(p).innerText(), /4 янв[\s\S]*Билеты[\s\S]*50 USD/); await narrow(p, `81-ahead-move-${k}`); await save(p);
+      assert.equal(await p.locator('main [data-act=ahead]').count(), 0); assert.equal(await p.locator('main .due').count(), 2); await shot(p, `82-ahead-home-${k}`, true);
+      // оплата: только теперь появляется операция и меняется остаток
+      await p.locator('main .due', { hasText: 'Поездка' }).locator('.tick-btn').click(); assert.equal(await button(), 'Сохранить'); assert.equal(await p.inputValue('#sheet [name=amount]'), '35'); await save(p);
+      assert.match((await p.locator('.now h1').innerText()).replace(/\s/g, ''), /^965USD/); await p.click('nav [data-go=ops]'); assert.match(await main(p), /Поездка <b>/);
+    }
   },
 });
 const failed = [];
