@@ -52,7 +52,7 @@ export const aboutOf = (state, item) => {
   return of(item) ?? (doc && of(doc)) ?? null;
 };
 
-const low = (s) => s.toLowerCase().replaceAll('ё', 'е');
+export const low = (s) => s.toLowerCase().replaceAll('ё', 'е');
 const BANKS = 'Банки и счета';
 const LOOSE = 'По темам';
 const NO_TOPIC = 'Без темы';
@@ -105,14 +105,16 @@ export const grouped = (list, { ranked = false } = {}) => {
 // Грубая основа слова: «комиссия» находит «комиссии». Короткие слова не режем
 const ENDING = /(ами|ями|ов|ев|ей|ам|ям|ах|ях|ом|ем|[аеиоуыэюяйь]{1,2})$/;
 const stem = (w) => (w.length > 4 ? w.replace(ENDING, '') : w);
+/** Слова запроса без окончаний. */
+export const words = (q) => low(q).split(/[^\p{L}\p{N}]+/u).filter(Boolean).map(stem);
 /** Записи, где есть все слова запроса. Совпавшие заголовком — выше. any: если таких нет, подойдут и с частью слов. */
 export const search = (list, { q = '', topic = '', any = false } = {}) => {
-  const words = low(q).split(/[^\p{L}\p{N}]+/u).filter(Boolean).map(stem);
+  const asked = words(q);
   const mine = list.filter((e) => !topic || low(e.topic) === low(topic));
-  const found = mine.filter((e) => words.every((w) => e.text.includes(w)));
-  if (!words.length) return found;
-  const hits = (e) => words.filter((w) => e.text.includes(w)).length;
+  const found = mine.filter((e) => asked.every((w) => e.text.includes(w)));
+  if (!asked.length) return found;
+  const hits = (e) => asked.filter((w) => e.text.includes(w)).length;
   if (any && !found.length) return mine.filter(hits).sort((a, b) => hits(b) - hits(a));
-  const inTitle = (e) => words.every((w) => e.name.includes(w));
+  const inTitle = (e) => asked.every((w) => e.name.includes(w));
   return [...found.filter(inTitle), ...found.filter((e) => !inTitle(e))];
 };
