@@ -42,7 +42,7 @@ export const callTool = async (session, name, args, by) => {
   const add = async (item) => { const id = crypto.randomUUID(); await send(offer(inbox, { ...item, id, by, date: today })); return { offer_id: id, status: 'Отправлено. Владелец увидит предложение в приложении после синхронизации и решит сам.' }; };
   if (name === 'propose_changes') {
     const file = readChanges(JSON.stringify({ format: FORMAT, v: 1, title: args.title, by, changes: args.changes }));
-    const errors = prepare(state, file).flatMap((r, index) => {
+    const errors = prepare(state, file, today).flatMap((r, index) => {
       const texts = [...r.errors, ...(r.before && file.changes[index].base === undefined ? ['Нет base: укажи updatedAt записи из read_data'] : [])];
       return texts.length ? [{ index, errors: texts }] : [];
     });

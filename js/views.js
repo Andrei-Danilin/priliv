@@ -20,6 +20,12 @@ const orphanNote = (state, today) => {
   return `<button class="alert warn" data-go="plan" data-part="plan:${partOf(rs[0])}"><b>${rs.length} ${plural(rs.length, 'запись', 'записи', 'записей')} плана без счёта</b><span>Счёт удалён, эти суммы не вошли в прогноз. Открой план и выбери другой счёт.</span></button>`;
 };
 
+/** Операции с будущей датой остались с прошлых версий. */
+const aheadNote = (state, today) => {
+  const n = D.aheadTxs(state, today).length;
+  return n ? `<button class="alert warn" data-act="ahead"><b>${n} ${plural(n, 'операция', 'операции', 'операций')} с будущей датой</b><span>Будущее теперь живёт в плане. Посмотреть и перенести</span></button>` : '';
+};
+
 /** Два бюджета на одну категорию остались с прошлых версий: показываем, а не убираем сами. */
 const twinNote = (state, today) => D.budgetTwins(state, today).map(({ category, rules: [first, ...rest] }) => `<button class="alert warn" data-act="rule" data-id="${esc(rest[0].id)}"><b>Несколько бюджетов на категорию «${esc(category)}»</b><span>Траты вычитаются сначала из «${esc(first.name)}», остаток из «${esc(rest[0].name)}». Оставь один: второй удали или закончи.</span></button>`).join('');
 
@@ -101,7 +107,7 @@ export const home = ({ state, today, months, offers, ai }) => {
       ${f.reserved ? `<p>На цели отложено ещё ${about(f.reserved, f.base)}, вместе ${about(f.startTotal + f.reserved, f.base)}</p>` : ''}
       ${ai ? '<button class="btn ghost" data-act="chat">Спросить агента</button>' : ''}
     </section>
-    ${offersNote(offers())}${missingNote(f.missing)}${orphanNote(state, today)}${twinNote(state, today)}${overAlerts(state, f, bal, today)}${topupAlerts(state, f, bal, D.addDays(today, 31))}${lackNote(f)}${dueAlerts(state, today)}${riskAlert(state, today)}
+    ${offersNote(offers())}${aheadNote(state, today)}${missingNote(f.missing)}${orphanNote(state, today)}${twinNote(state, today)}${overAlerts(state, f, bal, today)}${topupAlerts(state, f, bal, D.addDays(today, 31))}${lackNote(f)}${dueAlerts(state, today)}${riskAlert(state, today)}
     <section>
       <h2>Ближайшие 30 дней</h2>
       ${next.length ? rows('next', next.map((p) => row(state, p, today)), { must: next.map((p) => p.late) }) : empty('Ничего не ожидается', 'Добавь в план зарплату, аренду и другие регулярные суммы.', '<button class="btn ghost" data-go="plan">Открыть план</button>')}
@@ -184,18 +190,22 @@ const subsGroup = (state, today, orphans) => {
 };
 export const plan = ({ state, today }) => {
   const rules = D.list(state, 'rule');
-  const active = (r) => !r.paused && !(r.end && r.end < today) && !(r.freq === 'once' && r.start < today);
   const orphans = new Set(D.orphanRules(state, today).map((r) => r.id));
+  const due = D.pending(state, today, D.addMonths(today, 12));
+  const next = Object.fromEntries(due.map((p) => [p.rule.id, p.date]).reverse()); // ближайшая неотмеченная дата
+  // Разовая запись действует, пока её не отметили, даже если день уже прошёл
+  const active = (r) => !r.paused && !(r.end && r.end < today) && (r.freq !== 'once' || r.start > today || !!next[r.id] || orphans.has(r.id));
+  const when = (r) => next[r.id] ?? '9';
   const total = (kind) => D.monthlyTotal(state, rules.filter((r) => r.kind === kind && active(r)), today);
-  const partly = Object.fromEntries(D.pending(state, today, D.addMonths(today, 12)).filter((p) => p.spent).map((p) => [p.rule.id, p]));
+  const partly = Object.fromEntries(due.filter((p) => p.spent).map((p) => [p.rule.id, p]));
   const group = (kind, hint, rough = false) => {
-    const rs = rules.filter((r) => r.kind === kind && !D.isSubscription(r) && D.isApprox(r) === rough).sort((a, b) => active(b) - active(a) || a.start.slice(8).localeCompare(b.start.slice(8)));
+    const rs = rules.filter((r) => r.kind === kind && !D.isSubscription(r) && D.isApprox(r) === rough).sort((a, b) => active(b) - active(a) || when(a).localeCompare(when(b)) || a.name.localeCompare(b.name));
     return { n: rs.length, body: `<section>
       ${rs.length ? rows(`plan-${kind}${rough}`, rs.map((r) => {
     const b = r.freq === 'budget' && active(r) ? D.budgetMonth(state, r, D.monthOf(today), today) : null;
     const link = siteLink(r);
     return `<li${link ? ' class="linked"' : ''}><button class="row ${active(r) ? '' : 'off'}" data-act="rule" data-id="${esc(r.id)}"><span class="main">${esc(r.name)}<small>${freqText(r)}, ${kind === 'transfer' ? `${accName(state, r.accountId)} → ${accName(state, r.toAccountId)}` : payFrom(state, r)}${r.paused ? ', на паузе' : ''}</small>${orphans.has(r.id) ? '<em>не в прогнозе, выбери счёт</em>' : ''}${b ? `<small>потрачено ${num(b.spent)} из ${num(b.planned)} ${esc(r.currency)}</small><progress max="${b.planned}" value="${Math.min(b.spent, b.planned)}" class="${b.spent > b.planned ? 'over' : ''}">${pct(b.spent / b.planned * 100)}</progress>` : ''}${partly[r.id] ? `<small>потрачено ${num(partly[r.id].spent)} ${esc(r.currency)}, осталось ≈ ${num(partly[r.id].amount)}</small>` : ''}${rough && r.note ? `<small>${esc(r.note)}</small>` : ''}</span><span class="amt ${kind}">${rough ? '≈ ' : sign[kind]}${money(D.amountAt(r, today), r.currency)}</span></button>${link}</li>`;
-  }), { must: rs.map((r) => orphans.has(r.id)) }) : `<p class="note">${hint}</p>`}
+  }), { must: rs.map((r) => orphans.has(r.id) || next[r.id] < today) }) : `<p class="note">${hint}</p>`}
       <button class="btn ghost" ${rough ? 'data-act="approx"' : `data-act="rule" data-kind="${kind}"`}>Добавить ${rough ? 'примерную трату' : { income: 'доход', expense: 'расход', transfer: 'перевод' }[kind]}</button></section>` };
   };
   if (!D.list(state, 'account').length) return `<h1 class="title">План</h1>${empty('Сначала нужны счета', 'Доходы и расходы привязаны к счёту, на который они приходят.', '<button class="btn" data-act="account">Добавить счёт</button>')}`;
@@ -258,7 +268,7 @@ export const operations = ({ state, today, filter = '', limit = OPS }) => {
   const seg = `<div class="seg" role="group" aria-label="Фильтр">${[['', 'Все'], ['expense', 'Расходы'], ['income', 'Доходы'], ['transfer', 'Переводы']].map(([k, t]) => `<button data-act="filter" data-k="${k}" aria-pressed="${k === filter}">${t}</button>`).join('')}</div>`;
   const stats = filter === 'transfer' ? D.routeStats(state) : [];
   const groups = Object.entries(all.slice(0, limit).reduce((g, t) => { (g[t.date] ??= []).push(t); return g; }, {}));
-  return `<h1 class="title">Операции</h1>${seg}
+  return `<h1 class="title">Операции</h1>${seg}${aheadNote(state, today)}
     ${stats.length ? `<section><h2>Потери по маршрутам</h2>${rows('routes', stats.map((s) => `<li class="row static"><span class="main">${esc(s.route)}<small>${s.from} → ${s.to}, ${s.n} ${plural(s.n, 'перевод', 'перевода', 'переводов')}</small></span><span class="amt num">${pct(s.avg)}</span></li>`))}</section>` : ''}
     ${filter === 'transfer' && D.list(state, 'account').length > 1 ? '<button class="btn ghost" data-act="compare">Сравнить способы перевода</button>' : ''}
     ${filter === 'income' ? '<button class="btn ghost" data-act="incomes">Доходы и декларации</button>' : ''}

@@ -132,7 +132,7 @@ const rivalBox = (r, i, rival, find, picked) => {
 /** Список правок с отметками. Принимаются только отмеченные, спорные — по выбору владельца. again — то, что уже выбрано, при повторной отрисовке. */
 export const reviewSheet = (app, source, done = () => agentSheet(app), offerId, again = {}) => {
   const file = again.file ?? named(source);
-  const rows = prepare(app.state, file);
+  const rows = prepare(app.state, file, app.today);
   const found = inspect(app.state, rows, app.today);
   const checks = again.pairs ? withPairs(app.state, rows, found, again.pairs, again.ids) : found;
   const made = new Map(rows.filter((r) => r.after).map((r) => [r.id, r.after]));
