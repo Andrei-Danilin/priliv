@@ -894,12 +894,12 @@ export const removeTx = (state, id, now = Date.now()) => {
 };
 /** Удобнее ли читать курс пары наоборот: «1 480 ARS за 1 USDT», а не «0,0007 USDT за 1 ARS». */
 export const flipped = (from, to, rates) => { const fair = convert(1, from, to, rates); return fair !== null && fair < 1; };
-/** Курс самой сделки, без отдельной комиссии: { rate, cur, per } — сколько cur за 1 per, fair — то же по курсу приложения или null. null — валюта одна или неизвестна. */
+/** Курс самой сделки, без отдельной комиссии: { rate, cur, per } — сколько cur за 1 per. null — валюта одна или неизвестна. */
 export const dealRate = (sent, from, got, to, rates) => {
   if (!from || !to || from === to || !(sent > 0 && got > 0)) return null;
   const market = convert(1, from, to, rates);
   const flip = market === null ? got < sent : flipped(from, to, rates);
-  return flip ? { rate: sent / got, cur: from, per: to, fair: market && 1 / market } : { rate: got / sent, cur: to, per: from, fair: market };
+  return flip ? { rate: sent / got, cur: from, per: to } : { rate: got / sent, cur: to, per: from };
 };
 
 /**

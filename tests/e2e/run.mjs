@@ -877,7 +877,7 @@ const CASES = {
       const read = async (what) => { await p.click('#sheet [data-ask=doc]'); if (!claude.asked.length) { await title('Ключ агента'); await giveKey(p, 'claude', 'c-key'); } await title('Из документа'); await p.setInputFiles('#sheet [name=file]', { name: 'обмен.png', mimeType: 'image/png', buffer: Buffer.from('снимок') }); claude.replies = [[[{ type: 'text', text: JSON.stringify({ name: 'Обмен', date: null, terms: [], notes: [], plan: what }) }]]]; await go(); await title('Новая операция'); };
       await p.click('[data-act=add]'); await kind('Перевод'); await read(plan);
       assert.deepEqual([await at('accountId'), await at('toAccountId'), await at('route')].map((x) => x.split('\n')[0].trim()), ['Example биржа', 'Super Pago', 'P2P']); assert.deepEqual([await val('amount'), (await val('toAmount')).replace(/\s/g, ' '), await val('date')], ['250', '400 000', '2026-12-20']);
-      assert.match(await p.locator('#sheet [data-deal]').innerText(), /1\s600 ARS за 1 USDT, по курсу приложения 1\s\d{3}/); await narrow(p, `84-exchange-filled-${k}`); await p.locator('#sheet [data-deal]').scrollIntoViewIfNeeded(); await shot(p, `85-exchange-rate-${k}`);
+      assert.equal(await val('rate'), '1600'); assert.match(await p.locator('#sheet [data-rate]').innerText(), /Курс, ARS за 1 USDT[\s\S]*По курсу приложения 1\s744 ARS за 1 USDT/); await narrow(p, `84-exchange-filled-${k}`); await p.locator('#sheet [data-rate]').scrollIntoViewIfNeeded(); await shot(p, `85-exchange-rate-${k}`);
       assert.ok(!/Super Pago|биржа|Личный/.test(JSON.stringify(claude.asked))); // свои счета агенту не уходят
       // счёт в другой валюте: сумма из снимка не остаётся на нём, при возврате встаёт снова
       await pick(p, 'toAccountId', 'Личный счёт'); assert.equal(await val('toAmount'), ''); await pick(p, 'toAccountId', 'Super Pago'); assert.equal((await val('toAmount')).replace(/\s/g, ' '), '400 000');
@@ -886,6 +886,13 @@ const CASES = {
       await p.click('nav [data-go=ops]'); assert.match(await main(p), /P2P, курс 1\s600 ARS за 1 USDT, потери/); await shot(p, `86-exchange-list-${k}`);
       // выбранный руками счёт не меняется, предложенный берётся кнопкой вместе с суммой
       await p.click('nav [data-go=home]'); await p.click('[data-act=add]'); await kind('Перевод'); await pick(p, 'accountId', 'Super Pago'); await pick(p, 'accountId', 'Личный счёт'); await read(plan); assert.equal(await val('amount'), ''); await p.click('#sheet [data-take]'); assert.match(await at('accountId'), /Example биржа/); assert.equal(await val('amount'), '250'); await shutAll(p);
+      // курс руками: «Пришло» считается по нему и следит за суммой, при другой паре валют курс стирается
+      const got = async () => (await val('toAmount')).replace(/\s/g, ' ');
+      await p.click('[data-act=add]'); await kind('Перевод'); await pick(p, 'accountId', 'Example биржа'); await pick(p, 'toAccountId', 'Super Pago'); await p.fill('#sheet [name=rate]', '1700,5'); assert.equal(await got(), '');
+      await p.fill('#sheet [name=amount]', '10'); assert.equal(await got(), '17 005'); await p.fill('#sheet [name=amount]', '100'); assert.deepEqual([await got(), await val('rate')], ['170 050', '1700,5']); await narrow(p, `87-rate-typed-${k}`);
+      await p.fill('#sheet [name=toAmount]', '160000'); assert.equal(await val('rate'), '1600'); await p.fill('#sheet [name=rate]', '1650'); assert.equal(await got(), '165 000'); await p.fill('#sheet [name=rate]', ''); assert.equal(await got(), ''); await p.fill('#sheet [name=rate]', '1650');
+      await pick(p, 'accountId', 'Super Pago'); await pick(p, 'toAccountId', 'Example биржа'); assert.deepEqual([await got(), await val('rate')], ['', '']); await p.fill('#sheet [name=amount]', '165000'); await p.fill('#sheet [name=rate]', '1650'); assert.equal(await got(), '100');
+      await pick(p, 'toAccountId', 'Личный счёт'); await pick(p, 'accountId', 'Example биржа'); await p.fill('#sheet [name=rate]', '0,98'); await p.fill('#sheet [name=amount]', '100'); assert.equal(await got(), '98'); await save(p); assert.match(Object.values(await savedItems(p)).filter((i) => i.type === 'tx').map((i) => i.toAmount).join(), /98/);
       // обмен прочитали как доход: сумма не ставится, есть подсказка
       await p.click('[data-act=add]'); await kind('Доход'); await read({ name: 'Обмен', amount: 400000, currency: 'ARS', date: null, exchange: true, quote: null }); assert.equal(await val('amount'), ''); assert.match(await S(p).innerText(), /Похоже на обмен/); await shutAll(p);
     }

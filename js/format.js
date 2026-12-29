@@ -19,7 +19,6 @@ export const about = (v, cur) => `<span class="num">${round(v)}</span> <span cla
 const rateNum = (v) => nf(v >= 100 ? 2 : 4).format(v);
 /** Курс сделки из D.dealRate(): «1 600 ARS за 1 USDT». */
 export const rateLine = (r) => `${rateNum(r.rate)} ${r.cur} за 1 ${r.per}`;
-export const fairLine = (r) => (r.fair ? `, по курсу приложения ${rateNum(r.fair)}` : '');
 /** Сумма для записи: копейки, а у суммы меньше единицы — до 8 знаков (доли монеты). */
 export const tidy = (v) => { const k = Math.abs(v) < 1 ? 1e8 : 100; return Math.round(v * k) / k; };
 /** Для подстановки в поле ввода. До 8 знаков: иначе правка заметки округлила бы 0,00012 до нуля. */

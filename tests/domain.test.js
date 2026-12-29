@@ -539,11 +539,11 @@ test('бюджет: второй на ту же категорию находи�
   assert.deepEqual(D.budgetTwins(build(...rules.map((r) => ({ ...r }))), '2027-01-05'), []);
 });
 
-test('курс сделки: удобное направление, курс приложения рядом, без справочного курса тоже виден', () => {
+test('курс сделки: удобное направление, без справочного курса тоже виден', () => {
   const r = D.ratesOf(D.put(D.emptyState(), { id: 'rates', type: 'rates', values: { ARS: { v: 1000 }, EUR: { v: 0.5 } } }, 1));
-  assert.deepEqual(D.dealRate(250, 'USDT', 400000, 'ARS', r), { rate: 1600, cur: 'ARS', per: 'USDT', fair: 1000 });
-  assert.deepEqual(D.dealRate(400000, 'ARS', 250, 'USDT', r), { rate: 1600, cur: 'ARS', per: 'USDT', fair: 1000 });
-  assert.deepEqual(D.dealRate(100, 'USD', 40, 'EUR', r), { rate: 2.5, cur: 'USD', per: 'EUR', fair: 2 });
-  assert.deepEqual(D.dealRate(10, 'GEL', 5, 'USD', r), { rate: 2, cur: 'GEL', per: 'USD', fair: null });
+  assert.deepEqual(D.dealRate(250, 'USDT', 400000, 'ARS', r), { rate: 1600, cur: 'ARS', per: 'USDT' });
+  assert.deepEqual(D.dealRate(400000, 'ARS', 250, 'USDT', r), { rate: 1600, cur: 'ARS', per: 'USDT' });
+  assert.deepEqual(D.dealRate(100, 'USD', 40, 'EUR', r), { rate: 2.5, cur: 'USD', per: 'EUR' });
+  assert.deepEqual(D.dealRate(10, 'GEL', 5, 'USD', r), { rate: 2, cur: 'GEL', per: 'USD' });
   for (const a of [[1, 'USD', 1, 'USD'], [1, undefined, 1, 'USD'], [0, 'USD', 1, 'EUR'], [1, 'USD', NaN, 'EUR']]) assert.equal(D.dealRate(...a, r), null);
 });
