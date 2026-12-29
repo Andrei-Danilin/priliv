@@ -55,7 +55,7 @@ const plan = (state, { until }, today) => {
 const goals = (state, _, today) => ({ goals: D.goals(state, today).map((g) => filled({ name: g.goal.name, need: g.goal.amount, currency: g.goal.currency, until: g.goal.date, comment: g.goal.note, saved: sumUp(g.saved), left: sumUp(g.left), perMonth: sumUp(g.monthly), noRate: g.missing.length ? g.missing : null,
   where: g.parts.map((p) => ({ account: p.account.name, amount: sumUp(p.amount), currency: p.account.currency })) })) });
 
-const GROUPS = { month: (t) => D.monthOf(t.date), category: (t) => t.category ?? 'без категории', account: (t, s) => nameOf(s, t.accountId) };
+const GROUPS = { month: (t) => D.monthOf(t.date), category: (t) => t.category ?? (t.adjust ? D.ADJUST : 'без категории'), account: (t, s) => nameOf(s, t.accountId) };
 const operations = (state, a) => {
   const [from, to] = [day(a.from, 'from'), day(a.to, 'to')];
   const acc = a.account ? account(state, a.account) : null;
@@ -77,7 +77,7 @@ const operations = (state, a) => {
   const split = (list, key) => { const m = new Map(); for (const t of list) { const k = key(t); m.set(k, [...(m.get(k) ?? []), t]); } return [...m]; };
   const group = Object.hasOwn(GROUPS, a.group ?? '') ? GROUPS[a.group] : null;
   return { base: cur, from, to, totals: split(found, (t) => t.kind).map(([kind, list]) => ({ kind, ...total(list), ...(group && { groups: split(list, (t) => group(t, state)).map(([name, l]) => ({ name, ...total(l) })) }) })),
-    ...(!group && { shown: Math.min(found.length, ROWS), rows: found.slice(0, ROWS).map((t) => filled({ date: t.date, kind: t.kind, amount: t.amount, currency: D.get(state, t.accountId)?.currency, account: nameOf(state, t.accountId), toAccount: nameOf(state, t.toAccountId), received: t.toAmount, toCurrency: D.get(state, t.toAccountId)?.currency, way: t.route, lostPct: sumUp(t.loss), category: t.category, note: t.note })) }) };
+    ...(!group && { shown: Math.min(found.length, ROWS), rows: found.slice(0, ROWS).map((t) => filled({ date: t.date, kind: t.kind, amount: t.amount, currency: D.get(state, t.accountId)?.currency, account: nameOf(state, t.accountId), toAccount: nameOf(state, t.toAccountId), received: t.toAmount, toCurrency: D.get(state, t.toAccountId)?.currency, way: t.route, lostPct: sumUp(t.loss), category: t.category, note: t.note, adjustment: t.adjust })) }) };
 };
 
 const ways = (state, { from, to, amount }) => {
@@ -121,7 +121,7 @@ const LIST = [
   fn('forecast', 'Прогноз', 'Прогноз по месяцам: доход, расход (в том числе примерный, approximateExpense), остаток на конец без отложенного на цели. Какие счета, когда и на сколько пополнить (topUp).', { months: { type: 'integer', description: 'На сколько месяцев вперёд, 0–12' } }, forecast),
   fn('plan', 'План и просроченное', 'Ожидаемые доходы, платежи и переводы по плану, что опаздывает, месячные бюджеты.', { until: str('До какой даты, ГГГГ-ММ-ДД. Без неё 60 дней, не дальше года') }, plan),
   fn('goals', 'Цели', 'На что владелец копит, сколько уже отложено, на каких счетах и сколько осталось.', {}, goals),
-  fn('operations', 'Операции', `Прошлые операции: итоги по видам и до ${ROWS} последних записей. Нужны только итоги — укажи group, тогда самих записей не будет. Это лучше, если записи не нужны для ответа.`, {
+  fn('operations', 'Операции', `Прошлые операции: итоги по видам и до ${ROWS} последних записей. Нужны только итоги — укажи group, тогда самих записей не будет. Это лучше, если записи не нужны для ответа. adjustment и категория «${D.ADJUST}» — разница, когда владелец поправил остаток счёта: на что ушли или откуда пришли деньги, неизвестно.`, {
     kind: str('Вид', { enum: ['income', 'expense', 'transfer'] }), from: str('С даты, ГГГГ-ММ-ДД'), to: str('По дату, ГГГГ-ММ-ДД'), category: str('Категория расхода, точно'), account: str('Название счёта'), text: str('Часть заметки'),
     group: str('Разбить итоги', { enum: Object.keys(GROUPS) }) }, operations),
   fn('transfer_ways', 'Способы перевода', 'Чем дешевле перевести сумму между двумя счетами: цена по тарифам и средние потери прошлых переводов.', { from: str('Счёт отправки'), to: str('Счёт получения'), amount: { type: 'number', description: 'Сумма в валюте счёта отправки' } }, ways, ['from', 'to', 'amount']),

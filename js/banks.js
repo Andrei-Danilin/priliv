@@ -2,7 +2,7 @@
 import * as D from './domain.js';
 import { TYPES, fresh, filled } from './schema.js';
 import { esc, field, countries, currencyName, currencyCodes, inBank } from './format.js';
-import { sheet, input, select, check, seg, showIf, uid, readBalance, movedOpening } from './forms.js';
+import { sheet, input, select, check, seg, showIf, uid, readBalance, movedBalance, adjustBox, showMoved } from './forms.js';
 
 const BALANCE = 'inputmode="text" autocomplete="off" data-num placeholder="0"';
 // Кошельку и наличным не нужна страна, поэтому вид выбирается первым
@@ -40,6 +40,7 @@ export const bankForm = (app, { service: asked, account } = {}) => {
     body: `${service ? '' : `<div data-place>${seg('place', PLACES, 'bank')}</div>`}${input('Название', 'name', service?.name ?? (account ? bare(account) : ''), `required maxlength="40" autocomplete="off" placeholder="${HINT[service?.kind] ?? HINT.bank}"`)}
       ${isNew && services.length ? select('Добавить в', 'serviceId', [['', 'Новое место'], ...services.map((x) => [x.id, x.name])], '') : ''}
       ${mine.map((a, i) => input(esc([...new Set([service ? inBank(service, a) : currencyName(a.currency), a.currency])].join(', ')), `bal${i}`, field(bal[a.id]), BALANCE)).join('')}
+      ${mine.length ? adjustBox : ''}
       <div data-rows>${count ? moneyRow(state, 0, isNew ? 'USD' : '') : ''}</div>
       <button type="button" class="btn ghost" data-more>Ещё валюта</button>
       ${service ? '' : `<div data-about>${select('Вид', 'kind', KINDS, 'bank')}${select('Страна, где открыт счёт', 'country', [['', 'Выбери'], ...countries()], '')}</div>`}
@@ -47,6 +48,7 @@ export const bankForm = (app, { service: asked, account } = {}) => {
       ${loose.length ? `<details class="more" ${loose.some(alike) ? 'open' : ''}><summary>Присоединить внесённые счета</summary><p class="note">Операции и остатки не изменятся.</p>${loose.map((a, i) => check(esc(`${a.name}, ${a.currency}`), `join${i}`, alike(a))).join('')}</details>` : ''}
       ${isNew ? check('Деньги трудно вывести', 'locked', false, 'Счёт войдёт в общую сумму, но не в «доступно».') : ''}`,
     onInput: (v, form, target) => {
+      if (mine.length) showMoved(form, mine.map((a, i) => ({ text: v[`bal${i}`], now: bal[a.id], currency: a.currency })), v.opening);
       // Название уже внесённого банка: новая валюта попадёт в него
       if (isNew && target?.name === 'name' && services.length) form.elements.serviceId.value = services.find((x) => x.name.toLowerCase() === v.name.trim().toLowerCase())?.id ?? '';
       if (service) return;
@@ -69,10 +71,10 @@ export const bankForm = (app, { service: asked, account } = {}) => {
       const bank = known ? { ...known, name: isNew ? known.name : name }
         : fresh({ id: uid(), type: 'service', ...(place === 'bank' ? filled({ name, kind: v.kind, country: v.country }) : { name, kind: place }) });
       const join = [...(service ? [] : mine), ...loose.filter((_, i) => v[`join${i}`])].map((a) => a.id);
-      const openings = mine.flatMap((a, i) => { const by = movedOpening(v[`bal${i}`], bal[a.id]); return by ? [[a.id, by]] : []; });
-      const change = (x) => D.saveBank(openings.reduce((y, [id, by]) => { const a = D.get(y, id); return a ? D.put(y, { ...a, opening: (a.opening || 0) + by }) : y; }, x), { service: bank, name: name.toLowerCase() === bank.name.toLowerCase() ? bank.name : name, join, add });
+      const moves = mine.map((a, i) => [a.id, movedBalance(v[`bal${i}`], bal[a.id])]).filter(([, by]) => by);
+      const change = (x) => D.saveBank(moves.reduce((y, [id, by]) => D.moveBalance(y, id, by, { today: app.today, opening: !!v.opening }), x), { service: bank, name: name.toLowerCase() === bank.name.toLowerCase() ? bank.name : name, join, add });
       change(app.state); // ошибка должна остаться в форме, до записи
-      app.commit(change, 'Сохранено');
+      app.commit(change, moves.length && !v.opening ? 'Сохранено, разница записана в операции' : 'Сохранено');
       app.rates();
     },
   });

@@ -1,5 +1,5 @@
 // Отчёт за год по декларации: PDF и таблица CSV на выбранном языке.
-import { list } from '../../js/domain.js';
+import { list, isIncome } from '../../js/domain.js';
 import { num, day, plural } from '../../js/format.js';
 import { stateOf } from '../../js/snapshot.js';
 import { LANGS, yearReport, reportDoc, reportCsv } from './report.js';
@@ -17,7 +17,7 @@ export default {
     const state = stateOf(data);
     const own = laws(state);
     const now = +data.today.slice(0, 4);
-    const years = [...new Set([now, ...own.flatMap((l) => (l.due ?? []).map((d) => d.year)), ...list(state, 'tx').filter((t) => t.kind === 'income').map((t) => +t.date.slice(0, 4))])].sort((a, b) => b - a);
+    const years = [...new Set([now, ...own.flatMap((l) => (l.due ?? []).map((d) => d.year)), ...list(state, 'tx').filter(isIncome).map((t) => +t.date.slice(0, 4))])].sort((a, b) => b - a);
     return [
       { name: 'law', label: 'Декларация', options: own.length ? own.map((l) => [l.id, l.name]) : [['', 'Деклараций нет']], value: own[0]?.id ?? '' },
       { name: 'year', label: 'Год', options: years.map((y) => [String(y), String(y)]), value: String(now) },

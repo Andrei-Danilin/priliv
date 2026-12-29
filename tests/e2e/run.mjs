@@ -1275,6 +1275,41 @@ Object.assign(CASES, {
     }
   },
 });
+Object.assign(CASES, {
+  'выравнивание: правка остатка пишет операцию с пометкой': async () => {
+    for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
+      const p = await fresh(o); await acc(p, 'Банк <b>', '1000');
+      const txs = async () => Object.values(await savedItems(p)).filter((i) => i.type === 'tx' && !i.deleted);
+      const total = async () => (await p.locator('.now h1').innerText()).replace(/\s/g, '');
+      const open = async () => { await p.click('nav [data-go=home]'); await p.locator('main [data-act=account]', { hasText: 'Банк <b>' }).click(); };
+      await p.click('nav [data-go=ops]'); assert.equal(await p.locator('main [data-k=adjust]').count(), 0);
+      // опечатка при заведении счёта: операции нет
+      await open(); assert.ok(await p.locator('#sheet [data-moved]').isHidden()); await p.fill('#sheet [name=balance]', '900'); assert.match(await p.locator('#sheet [data-moved] p').innerText(), /запишется выравнивание: −100 USD/);
+      await p.locator('#sheet [data-moved] .check').click(); assert.match(await p.locator('#sheet [data-moved] p').innerText(), /Начальный остаток изменится: −100 USD/); await save(p); assert.equal(await total(), '900USD'); assert.deepEqual(await txs(), []);
+      // обычная правка: расход, вторая правка в тот же день меняет его же
+      await open(); await p.fill('#sheet [name=balance]', '850'); await p.locator('#sheet [data-moved]').scrollIntoViewIfNeeded(); await narrow(p, `83-adjust-account-${k}`); await save(p); assert.match(await p.locator('#toast').innerText(), /разница записана/); assert.equal(await total(), '850USD');
+      await open(); await p.fill('#sheet [name=balance]', '780'); await save(p); assert.equal(await total(), '780USD');
+      assert.deepEqual((await txs()).map((t) => [t.kind, t.amount, t.adjust, t.category, t.date]), [['expense', 120, true, 'Выравнивание', '2026-12-26']]);
+      // обычная трата рядом: в списке выравниваний её нет
+      await p.click('[data-act=add]'); await p.fill('#sheet [name=amount]', '5'); await p.fill('#sheet [name=note]', 'Кофе'); await save(p);
+      await p.click('nav [data-go=ops]'); assert.match(await main(p), /Выравнивание[\s\S]*без подробностей/); await shot(p, `84-adjust-ops-${k}`); await p.setViewportSize({ width: 320, height: 700 }); assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('main .seg button')].every((x) => x.scrollWidth <= x.clientWidth))); await p.setViewportSize({ width: 390, height: 844 });
+      await p.locator('main [data-k=adjust]').click(); assert.match(await main(p), /без записи прошло: −120 USD/); assert.equal(await p.locator('main [data-act=tx]').count(), 1);
+      // вспомнил часть: категория вписана, пометка осталась; следующая правка остатка эту запись не трогает
+      await p.locator('main [data-act=tx]').click(); await p.locator('#sheet [data-adjust]').scrollIntoViewIfNeeded(); await narrow(p, `85-adjust-form-${k}`);
+      await p.locator('#sheet [data-adjust] .check').click(); await p.click('#sheet [type=submit]'); await p.locator('#sheet .err:not([hidden])').waitFor(); assert.match(await p.locator('#sheet .err').innerText(), /Выбери категорию/); await p.locator('#sheet [data-adjust] .check').click();
+      await pick(p, 'category', 'Еда'); await save(p); assert.match(await main(p), /Еда[\s\S]*выравнивание/);
+      await open(); await p.fill('#sheet [name=balance]', '800'); await save(p); assert.equal(await total(), '800USD');
+      await p.click('nav [data-go=ops]'); assert.match(await main(p), /−120 USD, \+25 USD/); await shot(p, `86-adjust-list-${k}`);
+      // доход-выравнивание не просит происхождения и деклараций, но станет обычным доходом, если снять отметку
+      await p.locator('main [data-act=tx]', { hasText: '+25' }).click(); assert.ok(await p.locator('#sheet [data-i]').isHidden()); await p.locator('#sheet [data-adjust] .check').click(); assert.ok(await p.locator('#sheet [data-i]').isVisible()); await save(p);
+      assert.equal(await p.locator('main [data-act=tx]').count(), 1); assert.equal((await txs()).find((t) => t.kind === 'income').adjust, undefined);
+      // банк с несколькими валютами: то же самое из общей формы
+      await open(); await p.click('#sheet [data-bank]'); await p.selectOption('#sheet [name=currency]', 'EUR'); await p.fill('#sheet [name=balance]', '10'); await p.selectOption('#sheet [name=country]', 'US'); assert.ok(await p.locator('#sheet [data-moved]').isHidden()); await save(p); await shutAll(p);
+      await p.click('main [data-act=bank]'); await p.fill('#sheet [name=bal0]', '790'); await p.fill('#sheet [name=bal1]', '12'); assert.match(await p.locator('#sheet [data-moved] p').innerText(), /−10 USD, \+2 EUR/); await shot(p, `87-adjust-bank-${k}`); await save(p);
+      assert.equal((await txs()).filter((t) => t.adjust).length, 3);
+    }
+  },
+});
 const failed = [];
 for (const [name, run] of Object.entries(CASES).filter(([n]) => !only || n.includes(only))) try { await run(); console.log('✓', name); } catch (e) { failed.push(name); console.log('✗', name, '\n ', e.message.split('\n').slice(0, 6).join('\n  ')); }
 assert.deepEqual(failed, []);

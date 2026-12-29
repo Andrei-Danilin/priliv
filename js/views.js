@@ -303,19 +303,24 @@ export const remindersView = (app) => {
 /** Строка операции. dated — дата в самой строке: в группе по неделям или месяцам дней несколько. */
 const opRow = (state, t, rates, dated) => {
   const a = D.get(state, t.accountId); const b = D.get(state, t.toAccountId);
-  const title = t.kind === 'transfer' ? `${accName(state, t.accountId)} → ${accName(state, t.toAccountId)}` : esc(t.note || t.category || (t.kind === 'income' ? 'Доход' : 'Расход'));
+  const title = t.kind === 'transfer' ? `${accName(state, t.accountId)} → ${accName(state, t.toAccountId)}` : esc(D.itemName(t));
   const deal = t.kind === 'transfer' && D.dealRate(t.amount, a?.currency, t.toAmount, b?.currency, rates);
   const sub = t.kind === 'transfer' ? [t.route, deal && `курс ${rateLine(deal)}`, t.loss != null ? `потери ${pct(t.loss)}` : '', t.fee ? `комиссия ${fine(t.fee)} ${t.feeCurrency ?? a?.currency ?? ''}` : '', t.note].filter(Boolean).map(esc).join(', ') : `${t.note && t.category ? `${esc(t.category)}, ` : ''}${accName(state, t.accountId)}${D.exchangeOf(state, t) ? ', через обмен' : ''}`;
-  return `<li><button class="row" data-act="tx" data-id="${esc(t.id)}">${dated ? `<time>${day(t.date)}</time>` : ''}<span class="main">${title}<small>${sub}</small></span><span class="amt ${t.kind}">${sign[t.kind]}${money(t.amount, a?.currency ?? '')}${t.kind === 'transfer' ? `<small>${money(t.toAmount, b?.currency ?? '')}</small>` : ''}</span></button></li>`;
+  return `<li><button class="row" data-act="tx" data-id="${esc(t.id)}">${dated ? `<time>${day(t.date)}</time>` : ''}<span class="main">${title}<small>${sub}</small>${t.adjust ? `<em class="warn">${D.itemName(t) === D.ADJUST ? 'без подробностей' : 'выравнивание'}</em>` : ''}</span><span class="amt ${t.kind}">${sign[t.kind]}${money(t.amount, a?.currency ?? '')}${t.kind === 'transfer' ? `<small>${money(t.toAmount, b?.currency ?? '')}</small>` : ''}</span></button></li>`;
 };
 /** Сколько операций видно сразу. Лента по дням на вкладки не делится. */
 export const OPS = 15;
+const adjustNote = (state, today) => {
+  const sums = D.adjusted(state, D.monthOf(today)).flatMap((x) => [x.spent && `−${money(x.spent, x.currency)}`, x.got && `+${money(x.got, x.currency)}`]).filter(Boolean);
+  return `<p class="note">${sums.length ? `В этом месяце без записи прошло: ${sums.join(', ')}. ` : ''}Вспомнил, что это было? Нажми на строку и впиши категорию или заметку.</p>`;
+};
 export const operations = (app) => {
   const { state, today, filter = '', limit = OPS, find, by = '' } = app;
-  const kinds = D.list(state, 'tx').filter((t) => !filter || t.kind === filter);
+  const kinds = D.list(state, 'tx').filter((t) => !filter || (filter === 'adjust' ? t.adjust : t.kind === filter));
   const fits = finder(state, find, today);
   const all = kinds.filter((t) => fits(t)).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : b.updatedAt - a.updatedAt));
-  const seg = `<div class="seg" role="group" aria-label="Фильтр">${[['', 'Все'], ['expense', 'Расходы'], ['income', 'Доходы'], ['transfer', 'Переводы']].map(([k, t]) => `<button data-act="filter" data-k="${k}" aria-pressed="${k === filter}">${t}</button>`).join('')}</div>`;
+  const views = [['', 'Все'], ['expense', 'Расходы'], ['income', 'Доходы'], ['transfer', 'Переводы'], ...(filter === 'adjust' || D.list(state, 'tx').some((t) => t.adjust) ? [['adjust', 'Выравнивания']] : [])];
+  const seg = `<div class="seg ${views.length > 4 ? 'many' : ''}" role="group" aria-label="Фильтр">${views.map(([k, t]) => `<button data-act="filter" data-k="${k}" aria-pressed="${k === filter}">${t}</button>`).join('')}</div>`;
   const rates = D.ratesOf(state);
   const stats = filter === 'transfer' ? D.routeStats(state) : [];
   const line = (t) => opRow(state, t, rates, !!by);
@@ -324,6 +329,7 @@ export const operations = (app) => {
     ${stats.length ? `<section><h2>Потери по маршрутам</h2>${rows('routes', stats.map((s) => `<li class="row static"><span class="main">${esc(s.route)}<small>${s.from} → ${s.to}, ${s.n} ${plural(s.n, 'перевод', 'перевода', 'переводов')}</small></span><span class="amt num">${pct(s.avg)}</span></li>`))}</section>` : ''}
     ${filter === 'transfer' && D.list(state, 'account').length > 1 ? '<button class="btn ghost" data-act="compare">Сравнить способы перевода</button>' : ''}
     ${filter === 'income' ? '<button class="btn ghost" data-act="incomes">Доходы и декларации</button>' : ''}
-    ${groups.map(([d, ts]) => `<section class="day"><h2>${dayHuman(d)}${d > today ? ', запланировано' : ''}</h2><ul class="rows">${ts.map(line).join('')}</ul></section>`).join('') || (by && all.length ? `<section>${byPeriod('ops', app, all.map((t) => ({ date: t.date, kind: t.kind, amount: t.amount, currency: D.get(state, t.accountId)?.currency, html: line(t) })))}<p class="note">Суммы пересчитаны по сегодняшнему курсу. Переводы между своими счетами в них не входят.</p></section>` : '') || (isFinding(find) ? nothing : '') || empty('Операций пока нет', 'Нажми «плюс» внизу, чтобы записать расход, доход или перевод.')}
+    ${filter === 'adjust' ? adjustNote(state, today) : ''}
+    ${groups.map(([d, ts]) => `<section class="day"><h2>${dayHuman(d)}${d > today ? ', запланировано' : ''}</h2><ul class="rows">${ts.map(line).join('')}</ul></section>`).join('') || (by && all.length ? `<section>${byPeriod('ops', app, all.map((t) => ({ date: t.date, kind: t.kind, amount: t.amount, currency: D.get(state, t.accountId)?.currency, html: line(t) })))}<p class="note">Суммы пересчитаны по сегодняшнему курсу. Переводы между своими счетами в них не входят.</p></section>` : '') || (isFinding(find) ? nothing : '') || (filter === 'adjust' ? empty('Выравниваний нет', 'Они появляются, когда ты правишь остаток счёта.') : empty('Операций пока нет', 'Нажми «плюс» внизу, чтобы записать расход, доход или перевод.'))}
     ${!by && all.length > limit ? '<button class="btn ghost" data-act="more">Показать ещё</button>' : ''}`;
 };

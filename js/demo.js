@@ -63,6 +63,7 @@ export const demoState = (today) => {
     tx('x5', 'expense', ago(2), 'ar', 23500, { category: 'Транспорт' }),
     tx('x6', 'expense', ago(4), 'ar', 142000, { category: 'Еда' }),
     tx('x7', 'expense', ago(5), 'us', 20, { category: 'Подписки', note: 'Облако' }),
+    tx('x8', 'expense', ago(6), 'ar', 38000, { category: 'Выравнивание', adjust: true }),
   ];
   return items.reduce((s, i, n) => put(s, i, n + 1), emptyState());
 };

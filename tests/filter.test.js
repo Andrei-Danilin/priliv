@@ -43,3 +43,8 @@ test('экраны показывают найденное, примерная �
   const ops = operations({ state, today, filter: 'expense', find: { max: '10' } }); assert.match(ops, /Ёлка/); assert.doesNotMatch(ops, /Аптека/);
   const due = remindersView({ state, today, find: { min: '1000' } }); assert.match(due, /Отпуск/); assert.doesNotMatch(due, /Аренда|Паспорт/);
 });
+test('выравнивание находится по слову и ложится под фильтр в своём разделе', () => {
+  const s = D.put(state, { id: 'j', type: 'tx', kind: 'income', date: today, accountId: 'u', amount: 3, note: 'Возврат', adjust: true }, 1);
+  assert.ok(finder(s, { q: 'выравнивание' }, today)(D.get(s, 'j')));
+  assert.match(operations({ state: s, today, filter: 'adjust', by: 'month' }), /Возврат[\s\S]*выравнивание/); assert.match(operations({ state: s, today, filter: 'adjust', find: { min: '9' } }), /Ничего не нашлось/);
+});

@@ -15,7 +15,7 @@ export const isFinding = (find) => active(find).words.length + extras(find) > 0;
 const NAMES = { income: 'Доход', expense: 'Расход', transfer: 'Перевод' };
 /** Что известно о записи: тексты, суммы в своих валютах, счета. */
 const FACTS = {
-  tx: (state, t) => ({ texts: [NAMES[t.kind], D.itemName(t), t.note, t.category, t.route], accounts: [t.accountId, t.toAccountId],
+  tx: (state, t) => ({ texts: [NAMES[t.kind], D.itemName(t), t.note, t.category, t.route, t.adjust && D.ADJUST], accounts: [t.accountId, t.toAccountId],
     sums: [[t.amount, D.get(state, t.accountId)?.currency], ...(t.kind === 'transfer' ? [[t.toAmount, D.get(state, t.toAccountId)?.currency]] : [])] }),
   rule: (state, r, today) => ({ texts: [NAMES[r.kind], r.name, r.note, r.category], accounts: [r.accountId, r.toAccountId], sums: [[D.amountAt(r, today), r.currency]] }),
   goal: (state, g, today) => { const { parts, saved } = D.goals(state, today).find((x) => x.goal.id === g.id); return { texts: [g.name, g.note], accounts: parts.map((p) => p.account.id), sums: [[g.amount ?? saved, g.currency]] }; },
