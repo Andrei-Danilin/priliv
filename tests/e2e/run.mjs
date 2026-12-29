@@ -523,7 +523,7 @@ const CASES = {
     await p.click('nav [data-go=ops]'); await p.locator('[data-k=income]').click(); await p.click('main [data-act=incomes]'); assert.match(await p.locator('#sheet [data-decl]', { hasText: 'ноябрь' }).innerText(), /подана 26 дек 2026[\s\S]*налог оплачен/);
     await p.locator('#sheet [data-decl]', { hasText: 'ноябрь' }).click(); assert.match(await S(p).innerText(), /Оплачен 26 дек 2026: 120 USD/); await shutAll(p);
     // файл для календаря
-    await bell(); await p.locator('main [data-k=""]').click(); await p.click('main [data-act=calendar]'); const [f] = await Promise.all([p.waitForEvent('download'), p.click('#sheet [data-run]')]); assert.equal(f.suggestedFilename(), 'priliv-2026-12-26.ics'); assert.match(fs.readFileSync(await f.path(), 'utf8'), /BEGIN:VCALENDAR[\s\S]*Документ <b>[\s\S]*END:VCALENDAR/); await shutAll(p);
+    await bell(); await p.locator('main [data-act=dueFilter][data-k=""]').click(); await p.click('main [data-act=calendar]'); const [f] = await Promise.all([p.waitForEvent('download'), p.click('#sheet [data-run]')]); assert.equal(f.suggestedFilename(), 'priliv-2026-12-26.ics'); assert.match(fs.readFileSync(await f.path(), 'utf8'), /BEGIN:VCALENDAR[\s\S]*Документ <b>[\s\S]*END:VCALENDAR/); await shutAll(p);
     await p.locator('main .due', { hasText: 'Анкета' }).locator('.row').click(); await p.click('#sheet [data-del]'); await p.click('#sheet [data-del]'); await S(p).waitFor({ state: 'hidden' }); assert.doesNotMatch(await main(p), /Анкета/);
   },
   'напоминание из форм: подписка, операция, подтверждение, отмена': async () => {
@@ -1232,7 +1232,7 @@ Object.assign(CASES, {
       await p.click('[data-act=findClear]'); await p.click('nav [data-go=ops]'); await p.click('[data-act=by][data-k=month]'); const head = () => p.locator('main summary').first().innerText();
       assert.match(await head(), /Декабрь\s*этот месяц, 22 записи\s*−4\d\d USD/); assert.equal(await p.locator('main .inner li:visible').count(), 5); await look(`94-by-ops-${k}`);
       await q.fill('рынок'); assert.match(await head(), /2 записи\s*−8\d USD/); await q.fill('');
-      await p.click('nav [data-go=plan]'); assert.equal(await p.locator('[data-act=by][data-k=month]').getAttribute('aria-pressed'), 'true'); assert.match(await head(), /Январь 2027\s*10 записей\s*−\d+ USD/); await look(`95-by-plan-${k}`);
+      await p.click('nav [data-go=plan]'); assert.equal(await p.locator('[data-act=by][data-k=month]').getAttribute('aria-pressed'), 'true'); assert.match(await head(), /Январь 2027\s*10 записей\s*≈ −\d+ USD/); await look(`95-by-plan-${k}`);
       await p.click('[data-act=by][data-k=week]'); assert.match(await head(), /28 дек – 3 янв 2027/); await p.locator('main summary:visible').nth(1).click(); await p.locator('main .panel:not([hidden]) details[open]').nth(1).waitFor();
       await p.locator('main .panel:not([hidden]) details').nth(1).locator('.inner .row').first().click(); await p.fill('#sheet [name=amount]', '77'); await save(p); assert.equal(await p.locator('main .panel:not([hidden]) details').nth(1).getAttribute('open'), ''); assert.match(await main(p), /77 USD/); await look(`96-by-plan-week-${k}`);
       await p.click('.bell'); assert.match(await main(p), /28 дек – 3 янв 2027[\s\S]*Кружок 1/); await look(`97-by-reminders-${k}`); await p.click('[data-act=by][data-k=""]'); assert.match(await main(p), /Ближайшие 30 дней/);
