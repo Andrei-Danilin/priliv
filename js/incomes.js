@@ -23,7 +23,7 @@ const declRow = (d) => {
 };
 export const incomesSheet = (app, year) => {
   const { state, today } = app;
-  const incomes = D.list(state, 'tx').filter((t) => t.kind === 'income' && t.date <= today).sort((a, b) => (a.date < b.date ? 1 : -1));
+  const incomes = D.list(state, 'tx').filter((t) => D.isIncome(t) && t.date <= today).sort((a, b) => (a.date < b.date ? 1 : -1));
   const all = D.declarations(state, today);
   const years = [...new Set([+today.slice(0, 4), ...incomes.map((t) => +t.date.slice(0, 4)), ...all.map((d) => d.year)])].sort((a, b) => b - a);
   const y = years.includes(+year) ? +year : +today.slice(0, 4);
@@ -172,7 +172,7 @@ export const moneySheet = (app, { tx, account }) => {
     const from = D.get(state, p.from);
     const income = from?.type === 'tx';
     const name = !from ? 'Неизвестно' : income ? incomeName(from) : `Начальный остаток: ${from.name}`;
-    const small = !from ? 'по записям таких денег на счёте не было' : income ? `${dayYear(from.date)}, ${D.get(state, from.accountId)?.name ?? 'удалённый счёт'}` : '';
+    const small = !from ? 'нет записи, откуда пришли эти деньги' : income ? `${dayYear(from.date)}, ${D.get(state, from.accountId)?.name ?? 'удалённый счёт'}` : '';
     const inner = `<span class="main">${esc(name)}${small ? `<small>${esc(small)}</small>` : ''}${p.confirmed ? '<small>есть подтверждение</small>' : p.legal ? '<em class="soft">отмечено легальным, документа нет</em>' : '<em>нет подтверждения</em>'}</span><span class="amt">${money(p.amount, currency)}<small>${pct((p.amount / total) * 100)}</small></span>`;
     return from ? `<li><button type="button" class="row" data-from="${esc(from.id)}">${inner}</button></li>` : `<li class="row static">${inner}</li>`;
   };

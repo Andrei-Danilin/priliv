@@ -1,5 +1,5 @@
 // Отчёт за год по декларации: расчёт, содержание на выбранном языке, таблица CSV и документ, из которого оболочка делает PDF.
-import { get, list, balances, csvCell } from '../../js/domain.js';
+import { get, list, balances, csvCell, isIncome } from '../../js/domain.js';
 
 /**
  * Данные отчёта. Доход до налога = пришло + удержано. Курс — единиц валюты декларации за единицу валюты дохода,
@@ -10,7 +10,7 @@ export const yearReport = (state, lawId, year, today) => {
   if (law?.kind !== 'declaration') return null;
   const currency = law.currency ?? null;
   const countryOf = (accountId) => get(state, get(state, accountId)?.serviceId)?.country;
-  const rows = list(state, 'tx').filter((t) => t.kind === 'income' && t.declarationIds?.includes(lawId) && t.date.startsWith(`${year}-`) && t.date <= today)
+  const rows = list(state, 'tx').filter((t) => isIncome(t) && t.declarationIds?.includes(lawId) && t.date.startsWith(`${year}-`) && t.date <= today)
     .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.id < b.id ? -1 : 1)).map((tx) => {
       const own = get(state, tx.accountId)?.currency ?? '';
       const gross = tx.amount + (tx.withheld ?? 0);
