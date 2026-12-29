@@ -1,7 +1,7 @@
 // Проверка на настоящем API, Claude или Gemini: PDF, фото, тариф по ссылке и чат. Документы и данные вымышленные.
 // Запуск: ключ ANTHROPIC_API_KEY или GEMINI_API_KEY в окружении, node tests/live/ai.mjs claude (или gemini). Запросы платные, в обычный CI не входит.
 // Журнал публичный: печатаются только названия проверок, ключ и ответы модели — никогда.
-// tariffs.pdf, statement.jpg и screen.png — снимки одноимённых .html, после правки их надо снять заново.
+// tariffs.pdf, statement.jpg, screen.png и exchange.png — снимки одноимённых .html, после правки их надо снять заново.
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { askAi, canSearch, chatAi, searchAi, SERVICES } from '../../js/ai.js';
@@ -113,6 +113,14 @@ export const CASES = {
     const { plan, terms, notes } = await ask(planTask('paid'), { text: 'EXAMPLE STORE\nReceipt 000. Dec 20, 2026\nKettle 30.00\nCups 6.00\nSubtotal 36.00\nTax 4.00\nTOTAL USD 40.00\nReturns accepted within 30 days with this receipt.\nThank you!' });
     return { 'итог с налогом 40 USD': plan.amount === 40 && plan.currency === 'USD', 'дата 20 декабря 2026': plan.date === '2026-12-20', 'состав покупки не переписан': terms.length + notes.length <= 1 };
   },
+  'Обмен со снимка': async (ask) => {
+    const { plan, terms, notes } = await ask(planTask('transfer'), { bytes: bytes('exchange.png'), mime: 'image/png' });
+    return {
+      'отдано 250 USDT, получено 400 000 ARS': plan.sent === 250 && plan.sentCurrency === 'USDT' && plan.got === 400000 && plan.gotCurrency === 'ARS', 'курс 1600, комиссии нет': plan.rate === 1600 && !plan.fee,
+      'дата 20 декабря 2026': plan.date === '2026-12-20', 'откуда и куда': /example/i.test(plan.from) && /superpago/i.test(plan.to), 'способ P2P': plan.way === 'P2P', 'лишнего не выписано': terms.length + notes.length <= 1,
+    };
+  },
+  'Обмен, прочитанный как доход': async (ask) => ({ 'узнан обмен': (await ask(planTask('received'), { bytes: bytes('exchange.png'), mime: 'image/png' })).plan.exchange === true }),
   'Подписка из текста': async (ask) => {
     const { plan, terms } = await ask(planTask('expense'), { text: 'Example Music, Family plan. USD 11.99 per month, billed on the 5th. Next payment: January 5, 2027. The subscription renews automatically unless cancelled at least 24 hours before renewal. Support is available by email.' });
     return { 'сумма, повтор и дата': plan.amount === 11.99 && plan.currency === 'USD' && plan.freq === 'month' && (plan.interval ?? 1) === 1 && plan.start === '2027-01-05', 'автопродление отмечено как важное': terms.some((t) => t.warn && /24/.test(`${t.warn}${t.text}${t.quote}`)) };

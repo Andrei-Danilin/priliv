@@ -892,6 +892,16 @@ export const removeTx = (state, id, now = Date.now()) => {
   const x = exchangeOf(state, get(state, id));
   return remove(x ? remove(state, x.id, now) : state, id, now);
 };
+/** Удобнее ли читать курс пары наоборот: «1 480 ARS за 1 USDT», а не «0,0007 USDT за 1 ARS». */
+export const flipped = (from, to, rates) => { const fair = convert(1, from, to, rates); return fair !== null && fair < 1; };
+/** Курс самой сделки, без отдельной комиссии: { rate, cur, per } — сколько cur за 1 per. null — валюта одна или неизвестна. */
+export const dealRate = (sent, from, got, to, rates) => {
+  if (!from || !to || from === to || !(sent > 0 && got > 0)) return null;
+  const market = convert(1, from, to, rates);
+  const flip = market === null ? got < sent : flipped(from, to, rates);
+  return flip ? { rate: sent / got, cur: from, per: to } : { rate: got / sent, cur: to, per: from };
+};
+
 /**
  * Связывает три числа обмена: отдал × курс = получил. changed — что только что ввели, typed — введённое руками раньше.
  * Пока «отдал» и «получил» не введены, обмен ровно на сумму оплаты pay, без сдачи. Посчитанное не округлено.

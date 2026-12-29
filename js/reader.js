@@ -74,7 +74,7 @@ export const planSheet = (app, o) => {
   const ai = serviceOf(app.ai);
   const { form } = sheet({
     title: 'Из документа', save: 'Прочитать',
-    body: `${FILE}${TEXT}<p class="note">Договор, счёт, письмо или страница с тарифом. ${leaves(ai)}</p>`,
+    body: `${FILE}${TEXT}<p class="note">${o.kind === 'transfer' ? 'Снимок сделки на бирже, квитанция банка или письмо о переводе.' : 'Договор, счёт, письмо или страница с тарифом.'} ${leaves(ai)}</p>`,
     onSave: async (v) => {
       const { ask, ...rest } = await pickSource(v);
       const got = await busy(form, `${ai.name} читает документ`, (signal) => askAi(app.ai, planTask(o.kind), ask, signal));

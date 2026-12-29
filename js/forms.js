@@ -1,8 +1,8 @@
 import * as D from './domain.js';
 import { TYPES, carry, webUrl } from './schema.js';
-import { esc, field, tidy, num, pct, fine, about, money, day, dayYear, plural } from './format.js';
+import { esc, field, tidy, num, pct, fine, about, money, day, dayYear, plural, rateLine } from './format.js';
 import { assist } from './assist.js';
-import { receiptFill } from './fill.js';
+import { receiptFill, transferFill } from './fill.js';
 import { chosen } from './files.js';
 import { frequent, lastLike, lastWay, transferHints, remindDate, remindTexts } from './hints.js';
 
@@ -231,8 +231,6 @@ const exchangeBlock = (state, { linked, sample, cur, nameOf }) => {
   const x = linked ? { sent: linked.amount, got: linked.toAmount, rate: linked.toAmount / linked.amount } : { sent: NaN, got: NaN, rate: NaN };
   const typed = new Set(linked ? ['sent', 'got'] : []);
   let pair = null;
-  // Курс показываем числом больше единицы: «1 480 ARS за 1 USDT», а не «0,0007 USDT за 1 ARS»
-  const flipped = (a, b) => { const fair = D.convert(1, a, b, rates); return fair !== null && fair < 1; };
   const html = `<div data-x>${check('Сначала обменял', 'via', linked || sample, 'P2P, обменник или снятие. Запишутся обмен и оплата, сдача останется на счёте.')}
     <div data-xf>${chips('Обменял со счёта', 'exFrom', [...accOpts(state), ...withGone(state, linked?.accountId)], from)}
       <div class="two even">${input('<i data-l="sent"></i>', 'exSent', '', 'inputmode="decimal" autocomplete="off" placeholder="0"')}${input('<i data-l="rate"></i>', 'exRate', '', 'inputmode="decimal" autocomplete="off" placeholder="0"')}</div>
@@ -251,7 +249,7 @@ const exchangeBlock = (state, { linked, sample, cur, nameOf }) => {
     }
     if (a && a === b && !(x.rate > 0)) x.rate = 1;
     pair = next;
-    const flip = flipped(a, b);
+    const flip = D.flipped(a, b, rates);
     const key = { exSent: 'sent', exRate: 'rate', exGot: 'got' }[target?.name];
     if (key) {
       const n = D.parseNum(target.value, { thousands: key !== 'rate' });
@@ -362,10 +360,15 @@ export const txForm = (app, { tx, kind = 'expense', preset, due, sample } = {}) 
     date: remindDate(ofRule || { ...schedule(v.repeat || 'month1'), start: v.date }, app.today, true),
   }));
   const helper = assist(app, {
-    item: tx, kind: () => (s.form.elements.kind.value === 'income' ? 'received' : 'paid'),
-    receipt: (plan, v, o) => receiptFill(plan, v, { ...o, currency: cur(v.accountId), rates }),
+    item: tx, kind: () => ({ income: 'received', transfer: 'transfer' })[s.form.elements.kind.value] ?? 'paid',
+    // По виду прочитанного, а не формы: вид записи после чтения могли сменить
+    receipt: (plan, v, o) => (plan && 'sent' in plan ? transferFill(plan, v, { ...o, state, own: !!t.accountId }) : receiptFill(plan, v, { ...o, currency: cur(v.accountId), rates })),
     onFill: (key, form) => {
       if (key === 'price') amountTouched = true;
+      if (key === 'got') chosen.toAmount = true;
+      if (key === 'way') chosen.route = true;
+      if (key === 'fee') { form.elements.feeFrom.value = ''; form.elements.fee.closest('details').open = true; }
+      if (['from', 'to'].includes(key) && !chosen.route) { const way = lastWay(state, form.elements.accountId.value, form.elements.toAccountId.value); if (way) setChip(form, 'route', way); }
       if (key === 'note' && !tx && form.elements.kind.value === 'expense' && !chosen.category) setChip(form, 'category', lastLike(state, 'expense', form.elements.note.value)?.category);
     },
   });
@@ -386,7 +389,7 @@ export const txForm = (app, { tx, kind = 'expense', preset, due, sample } = {}) 
       ${chips('Счёт', 'accountId', [...accOpts(state), ...withGone(state, tx?.accountId), ...(newCash ? [[NEW, `${newCash.name}, новый счёт`]] : [])], from)}
       <div data-t>${chips('На счёт', 'toAccountId', [...accOpts(state), ...withGone(state, tx?.toAccountId)], to)}
         ${amountBox('toAmount', field(t.toAmount), '', 'Пришло')}
-        <p class="note" data-loss></p>
+        <div data-rate>${input('<i data-ratename>Курс</i>', 'rate', '', 'inputmode="decimal" autocomplete="off" placeholder="0"')}<p class="note" data-fair></p></div><p class="note" data-loss></p>
         ${chips('Как переводил', 'route', [...new Set([...D.routeNames(state), ...(t.route ? [t.route] : [])])].map((r) => [r, r]), t.route ?? lastWay(state, from, to) ?? (last?.kind === 'transfer' ? last.route : undefined))}
         <p class="note" data-tariff></p><div class="chips hints" data-hints></div>
         <details class="more" ${t.fee ? 'open' : ''}><summary>Комиссия отдельно</summary>
@@ -430,9 +433,10 @@ export const txForm = (app, { tx, kind = 'expense', preset, due, sample } = {}) 
         const sum = D.convert(due.amount, due.currency, cur(v.accountId) || due.currency, rates);
         v.amount = form.elements.amount.value = sum === null ? '' : field(tidy(sum));
       }
-      if (target?.name === 'accountId') { helper.reprice(form); v.amount = form.elements.amount.value; }
+      // Другая пара валют: вписанный курс к ней не относится
+      if (chosen.toAmount === 'rate' && ['accountId', 'toAccountId'].includes(target?.name)) { chosen.toAmount = false; form.elements.rate.value = form.elements.toAmount.value = ''; }
+      if (['accountId', 'toAccountId'].includes(target?.name)) { helper.reprice(form); for (const k of ['amount', 'toAmount', 'fee', 'feeFrom']) v[k] = form.elements[k].value; }
       if (via) exchange.update(v, form, target);
-      showIf(form, '[data-assist]', v.kind !== 'transfer');
       showIf(form, '[data-t]', v.kind === 'transfer'); showIf(form, '[data-i]', v.kind === 'income');
       showIf(form, '[data-e]', v.kind === 'expense');
       const legend = form.querySelector('[name=accountId]').closest('fieldset').querySelector('legend');
@@ -450,7 +454,24 @@ export const txForm = (app, { tx, kind = 'expense', preset, due, sample } = {}) 
       hints = transferHints(state, { ...v, amount: D.parseNum(v.amount), date: v.date });
       // Подставленное число следит за суммой, пока его не поправили руками
       if (chosen.toAmount === 'hint') v.toAmount = form.elements.toAmount.value = hints.got ? field(tidy(hints.got.value)) : '';
+      const [a, b] = [cur(v.accountId), cur(v.toAccountId)];
+      const flip = D.flipped(a, b, rates);
+      const turned = (x) => (flip ? 1 / x : x); // курс в поле всегда в удобном направлении
+      if (target?.name === 'rate') {
+        chosen.toAmount = v.rate.trim() ? 'rate' : false;
+        if (!chosen.toAmount) v.toAmount = form.elements.toAmount.value = '';
+      }
+      if (chosen.toAmount === 'rate' && D.parseNum(v.amount) > 0) {
+        const { got } = D.solveExchange({ sent: D.parseNum(v.amount), rate: turned(D.parseNum(v.rate, { thousands: false })) }, 'rate', ['sent']);
+        v.toAmount = form.elements.toAmount.value = got > 0 ? field(tidy(got)) : '';
+      }
       const { sent, fair, got } = calc(v);
+      showIf(form, '[data-rate]', a && b && a !== b);
+      if (chosen.toAmount !== 'rate') form.elements.rate.value = v.toAmount?.trim() && sent > 0 && got > 0 ? rateText(turned(got / sent)) : '';
+      const market = D.dealRate(1, a, D.convert(1, a, b, rates), b, rates);
+      form.elements.rate.placeholder = market ? rateText(market.rate) : '0';
+      form.querySelector('[data-ratename]').textContent = `Курс, ${flip ? `${a} за 1 ${b}` : `${b} за 1 ${a}`}`;
+      form.querySelector('[data-fair]').textContent = market ? `По курсу приложения ${rateLine(market)}.` : '';
       form.querySelector('[name=toAmount]').placeholder = fair ? field(tidy(fair)) : '0';
       const { tariff } = hints;
       form.querySelector('[data-tariff]').innerHTML = tariff ? `По тарифу ${tariff.full ? 'около' : 'не меньше'} ${pct(tariff.pct)}, это ${about(tariff.lost, cur(v.accountId))}`

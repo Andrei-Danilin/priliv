@@ -34,7 +34,7 @@ test('документ: ключ в заголовке, файл внутри, �
   const [, [photo]] = await mock([stream([text('{}')])], () => askAi(ai, STATEMENT, { ...file, mime: 'image/jpeg' })); assert.equal(photo.body.messages[0].content[0].type, 'image');
 });
 test('схемы задач в том виде, который принимает Claude', async () => {
-  for (const task of [TERMS, STATEMENT, tariffTask({ from: 'USD', to: 'ARS' }), compareTask([], []), planTask('expense'), planTask('paid'), planTask('received'), webTask({ name: 'Музыка' }, 'expense'), webTask({ name: 'Банк' })]) {
+  for (const task of [TERMS, STATEMENT, tariffTask({ from: 'USD', to: 'ARS' }), compareTask([], []), planTask('expense'), planTask('paid'), planTask('received'), planTask('transfer'), webTask({ name: 'Музыка' }, 'expense'), webTask({ name: 'Банк' })]) {
     const [, [{ body }]] = await mock([stream([text('{}')])], () => askAi(ai, task, { text: '' }));
     const walk = (s) => {
       if (s.properties) { assert.equal(s.additionalProperties, false); assert.deepEqual(s.required, Object.keys(s.properties)); Object.values(s.properties).forEach(walk); }
