@@ -52,6 +52,16 @@ test('перевод: сколько придёт, способ и комисс�
   const s = D.planAhead(old, today, 2); valid(s); const [r] = D.list(s, 'rule'); assert.equal(r.loss, 5);
   const p = duePreset(s, r, r.start, '2027-01-03'); assert.deepEqual([p.amount, p.toAmount, p.route, p.fee], [100, 47.5, 'P2P', 2]);
 });
+test('перевод: вписанный курс действует и при оплате, пока запись плана о том же', () => {
+  // 1 USD = 0,6 EUR при рыночных 0,5: выгоднее рынка, потерь в плане нет
+  const s = D.planAhead(build(tx({ kind: 'transfer', category: undefined, toAccountId: 'e', toAmount: 60, loss: -20 })), today, 2); valid(s); const [r] = D.list(s, 'rule');
+  const got = (rule, st = s) => duePreset(st, rule, rule.start, '2027-01-03').toAmount;
+  assert.equal(r.loss, 0); assert.equal(got(r), 60); assert.equal(got({ ...r, amount: 200 }), 120);
+  assert.equal(got(r, D.put(s, { ...rates, values: { EUR: { v: 0.8 } } }, 3)), 60); // рынок сдвинулся, договорённость прежняя
+  const free = D.planAhead(build(tx({ kind: 'transfer', category: undefined, toAccountId: 'e', toAmount: 50 })), today, 2); // «Пришло» не вписывали
+  assert.equal(got(D.list(free, 'rule')[0], D.put(free, { ...rates, values: { EUR: { v: 0.8 } } }, 3)), undefined);
+  assert.equal(got({ ...r, loss: 10 }), 45); assert.equal(got({ ...r, toAccountId: 'u' }), undefined);
+});
 test('доход: происхождение и декларации ждут оплаты, агент личное не видит', () => {
   const law = { id: 'l', type: 'law', kind: 'declaration', name: 'Декларация' };
   const s = D.planAhead(build(law, tx({ kind: 'income', category: undefined, origin: 'salary', proof: 'папка', declarationIds: ['l', 'удалена'] })), today, 2); valid(s);

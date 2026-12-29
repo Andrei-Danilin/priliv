@@ -902,6 +902,15 @@ export const removeTx = (state, id, now = Date.now()) => {
   const x = exchangeOf(state, get(state, id));
   return remove(x ? remove(state, x.id, now) : state, id, now);
 };
+/** Удобнее ли читать курс пары наоборот: «1 480 ARS за 1 USDT», а не «0,0007 USDT за 1 ARS». */
+export const flipped = (from, to, rates) => { const fair = convert(1, from, to, rates); return fair !== null && fair < 1; };
+/** Курс самой сделки, без отдельной комиссии: { rate, cur, per } — сколько cur за 1 per. null — валюта одна или неизвестна. */
+export const dealRate = (sent, from, got, to, rates) => {
+  if (!from || !to || from === to || !(sent > 0 && got > 0)) return null;
+  const market = convert(1, from, to, rates);
+  const flip = market === null ? got < sent : flipped(from, to, rates);
+  return flip ? { rate: sent / got, cur: from, per: to } : { rate: got / sent, cur: to, per: from };
+};
 
 // ---------- будущее уходит в план ----------
 // Операция — то, что уже случилось. Операция с будущей датой становится разовой записью плана.
@@ -939,6 +948,8 @@ export const toPlan = (state, tx, now = Date.now()) => {
       const fair = convert(tx.amount, currency, get(state, tx.toAccountId).currency, ratesOf(state));
       own.toAccountId = tx.toAccountId;
       own.loss = fair ? Math.round(Math.min(99, Math.max(0, (1 - tx.toAmount / fair) * 100)) * 1e6) / 1e6 : 0;
+      // Курс, о котором договорились: при оплате «Пришло» посчитается по нему, а не по курсу того дня. Без loss сумму подставило приложение
+      if (tx.loss !== undefined || !fair) own.draft = { ...own.draft, accountId: tx.accountId, toAccountId: tx.toAccountId, amount: tx.amount, toAmount: tx.toAmount, loss: own.loss };
     }
     if (rule?.freq === 'once') { // та же разовая запись, но с новой датой и суммой
       const { paused, end, skips, from, index, inBudget, draft, ...kept } = rule;
@@ -952,6 +963,12 @@ export const toPlan = (state, tx, now = Date.now()) => {
   if (!get(state, tx.id)) return next;
   for (const { txId, ...i } of ['doc', 'term', 'note', 'reminder'].flatMap((t) => list(next, t)).filter((i) => i.txId === tx.id)) next = put(next, { ...i, ruleId: id }, now);
   return remove(next, tx.id, now);
+};
+/** Сколько придёт за amount по курсу, вписанному заранее. undefined — его не было или счета, валюту или потери в плане потом изменили. */
+export const agreedGot = (state, rule, amount) => {
+  const { draft: d } = rule;
+  const same = d?.toAmount > 0 && d.amount > 0 && ['accountId', 'toAccountId', 'loss'].every((k) => d[k] === rule[k]) && get(state, rule.accountId)?.currency === rule.currency;
+  return same ? d.toAmount * (amount / d.amount) : undefined;
 };
 /** Переносит всё сразу. */
 export const planAhead = (state, today, now = Date.now()) => aheadTxs(state, today).reduce((s, t) => toPlan(s, t, now), state);

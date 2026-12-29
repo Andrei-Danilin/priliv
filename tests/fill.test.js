@@ -1,6 +1,6 @@
 import test from 'node:test'; import assert from 'node:assert/strict';
 import * as D from '../js/domain.js';
-import { planItems, receiptFill, split } from '../js/fill.js';
+import { planItems, receiptFill, split, transferFill } from '../js/fill.js';
 import { termChanges } from '../js/tasks.js';
 import { verifyPages } from '../js/prepare.js';
 import { applyChanges, prepare, undoChanges, logs } from '../js/changes.js';
@@ -101,4 +101,34 @@ test('документ чека живёт с операцией: удаляет
   const gone = D.removeTx(st, 't', 50); assert.deepEqual(['doc', 'term'].flatMap((t) => D.list(gone, t)), []);
   const [n] = D.list(gone, 'note'); assert.equal(n.name, 'Гарантия'); assert.equal(n.txId, undefined); assert.deepEqual(problems(n), []);
   assert.deepEqual(D.balances(st, today), D.balances(base, today));
+});
+
+const acc = (id, name, currency, serviceId) => ({ id, type: 'account', name, currency, opening: 0, ...(serviceId && { serviceId }) });
+const swap = { sent: 250, sentCurrency: 'USDT', got: 400000, gotCurrency: 'ARS', rate: 1600, fee: null, feeCurrency: null, date: '2026-12-20', from: 'Example Exchange', to: 'Superpago', way: 'p2p', quote: 'q' };
+const made = (...items) => items.reduce((s, i) => D.put(s, i, 1), D.emptyState());
+const wallets = made({ id: 's', type: 'service', name: 'Example', kind: 'exchange' }, acc('usd', 'Банк USD', 'USD'), acc('cold', 'Кошелёк', 'USDT'), acc('ex', 'USDT', 'USDT', 's'), acc('cash', 'Наличные', 'ARS'), acc('pago', 'Super Pago', 'ARS'));
+const form = { accountId: 'usd', toAccountId: 'cash', amount: '', toAmount: '', fee: '', date: today, route: 'SWIFT' };
+const turn = (plan, v, more) => transferFill({ ...swap, ...plan }, { ...form, ...v }, { ...calm, state: wallets, ...more });
+const put = (r) => Object.assign({}, ...r.fill.map((i) => i.values));
+
+test('обмен со снимка: счета по валюте и названию, суммы, способ, дата', () => {
+  const r = turn(); assert.deepEqual(put(r), { accountId: 'ex', toAccountId: 'pago', amount: '250', toAmount: '400 000', route: 'P2P', date: '2026-12-20' }); assert.deepEqual([r.differ, r.note], [[], '']);
+  const other = turn({ to: 'Другой банк' }, { toAccountId: 'usd' }); assert.equal(put(other).toAccountId, 'cash'); assert.match(other.note, /«Другой банк», счёта с таким названием нет, выбран «Наличные»/);
+  const none = turn({ gotCurrency: 'GEL' }); assert.match(none.note, /нет другого счёта в GEL.*Пришло 400\s000 GEL, а счёт в ARS/); assert.ok(!('toAmount' in put(none)));
+  assert.match(turn({ from: null }).note, /Со счёта: подходят несколько счетов/); assert.match(turn({ gotCurrency: null }).note, /валюта не названа/);
+});
+test('обмен со снимка: без названия берётся счёт из последнего такого перевода', () => {
+  const past = D.put(wallets, { id: 't', type: 'tx', kind: 'transfer', date: '2026-12-01', accountId: 'ex', toAccountId: 'pago', amount: 1, toAmount: 1600 }, 2);
+  const r = turn({ from: null, to: null }, {}, { state: past }); assert.deepEqual([put(r).accountId, put(r).toAccountId, r.note], ['ex', 'pago', '']);
+});
+test('обмен со снимка: выбранное и введённое владельцем не меняется', () => {
+  const r = turn({}, { accountId: 'cold', amount: '240' }, { touched: new Set(['accountId', 'date']) }); assert.deepEqual(Object.keys(put(r)).sort(), ['route', 'toAccountId', 'toAmount']); assert.deepEqual(keys(r.differ), ['from', 'price', 'date']);
+  const wrong = turn({}, {}, { touched: new Set(['accountId']) }); assert.ok(!('amount' in put(wrong))); assert.match(wrong.note, /250 USDT, а счёт в USD/); assert.equal(wrong.differ[0].values.accountId, 'ex');
+  const saved = turn({}, { accountId: 'ex', toAccountId: 'pago', amount: '250', toAmount: '400 000' }, { saved: true, own: true }); assert.deepEqual([saved.fill, keys(saved.differ)], [[], ['way', 'date']]);
+});
+test('обмен со снимка: комиссия и сверка с курсом из документа', () => {
+  assert.equal(put(turn({ fee: 0.5, feeCurrency: 'USDT' })).fee, '0,5'); assert.match(turn({ fee: 0.5, feeCurrency: 'TRX' }).note, /Комиссия 0,5 TRX: впиши/); assert.ok(!('fee' in put(turn({ fee: 0, feeCurrency: 'USDT' }))));
+  assert.match(turn({ got: 40000 }).note, /не сходятся с курсом 1\s600/); assert.equal(turn({ rate: 1 / 1600 }).note, '');
+  assert.deepEqual(transferFill(undefined, form, { ...calm, state: wallets }), { fill: [], differ: [], note: '' });
+  assert.match(receiptFill({ ...receipt, exchange: true }, open, { ...calm, currency: 'USD' }).note, /Похоже на обмен/); assert.ok(!keys(receiptFill({ ...receipt, exchange: true }, open, { ...calm, currency: 'USD' }).fill).includes('price'));
 });
