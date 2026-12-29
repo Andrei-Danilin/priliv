@@ -32,7 +32,12 @@ export const assist = (app, { item, kind, once, repeat, receipt, onFill }) => {
     ${papers.length ? `<button type="button" class="btn ghost" data-papers>Условия и документы: ${papers.length}</button>` : ''}`;
 
   const put = (form, { key, values }) => {
-    for (const [k, x] of Object.entries(key === 'repeat' ? repeat(values) : values)) { if (form.elements[k]) form.elements[k].value = x; touched.add(k); }
+    for (const [k, x] of Object.entries(key === 'repeat' ? repeat(values) : values)) {
+      const el = form.elements[k];
+      if (el?.type === 'radio') el.checked = el.value === x; // выбор из одного: у группы хватает value
+      else if (el) el.value = x;
+      touched.add(k);
+    }
     onFill?.(key, form);
     if (key === 'end') form.elements.end.closest('details').open = true;
   };
@@ -72,7 +77,10 @@ export const assist = (app, { item, kind, once, repeat, receipt, onFill }) => {
       if (!b) return;
       if (b.dataset.take) {
         const [i, n] = b.dataset.take.split(':').map(Number);
-        put(form, found[i].differ[n]); found[i].fill.push(...found[i].differ.splice(n, 1)); show(form);
+        const [taken] = found[i].differ.splice(n, 1);
+        put(form, taken); found[i].fill.push(taken);
+        if (['from', 'to'].includes(taken.key)) reprice(form);
+        show(form);
       } else if (b.dataset.ask === 'doc') app.readPlan({ kind: kind(), take });
       else if (b.dataset.ask) app.checkWeb({ name: form.elements.name.value.trim(), site: form.elements.url?.value ?? '', kind: kind(), take });
       else app.papers(item.id);
@@ -81,9 +89,8 @@ export const assist = (app, { item, kind, once, repeat, receipt, onFill }) => {
   /** Счёт сменили, и валюта могла стать другой: сумма из чека считается заново, введённая руками остаётся. */
   const reprice = (form) => {
     for (const x of found) {
-      const price = (i) => i.key === 'price';
-      const was = x.fill.find(price);
-      if (was && form.elements.amount.value === was.values.amount) form.elements.amount.value = '';
+      const price = (i) => ['price', 'got', 'fee'].includes(i.key);
+      for (const [k, was] of x.fill.filter(price).flatMap((i) => Object.entries(i.values))) if (form.elements[k].value === was) form.elements[k].value = '';
       const r = receipt(x.got.plan, Object.fromEntries(new FormData(form)), { touched, saved: !!item });
       const swap = (list, next) => [...list.filter((i) => !price(i)), ...next.filter(price)];
       r.fill.filter(price).forEach((i) => put(form, i));

@@ -1,8 +1,8 @@
 import * as D from './domain.js';
 import { TYPES, carry, webUrl } from './schema.js';
-import { esc, field, tidy, num, pct, fine, about, money, day, dayYear, plural } from './format.js';
+import { esc, field, tidy, num, pct, fine, about, money, day, dayYear, plural, rateLine, fairLine } from './format.js';
 import { assist } from './assist.js';
-import { receiptFill } from './fill.js';
+import { receiptFill, transferFill } from './fill.js';
 import { chosen } from './files.js';
 import { frequent, lastLike, lastWay, transferHints, remindDate, remindTexts } from './hints.js';
 
@@ -231,8 +231,6 @@ const exchangeBlock = (state, { linked, sample, cur, nameOf }) => {
   const x = linked ? { sent: linked.amount, got: linked.toAmount, rate: linked.toAmount / linked.amount } : { sent: NaN, got: NaN, rate: NaN };
   const typed = new Set(linked ? ['sent', 'got'] : []);
   let pair = null;
-  // Курс показываем числом больше единицы: «1 480 ARS за 1 USDT», а не «0,0007 USDT за 1 ARS»
-  const flipped = (a, b) => { const fair = D.convert(1, a, b, rates); return fair !== null && fair < 1; };
   const html = `<div data-x>${check('Сначала обменял', 'via', linked || sample, 'P2P, обменник или снятие. Запишутся обмен и оплата, сдача останется на счёте.')}
     <div data-xf>${chips('Обменял со счёта', 'exFrom', [...accOpts(state), ...withGone(state, linked?.accountId)], from)}
       <div class="two even">${input('<i data-l="sent"></i>', 'exSent', '', 'inputmode="decimal" autocomplete="off" placeholder="0"')}${input('<i data-l="rate"></i>', 'exRate', '', 'inputmode="decimal" autocomplete="off" placeholder="0"')}</div>
@@ -251,7 +249,7 @@ const exchangeBlock = (state, { linked, sample, cur, nameOf }) => {
     }
     if (a && a === b && !(x.rate > 0)) x.rate = 1;
     pair = next;
-    const flip = flipped(a, b);
+    const flip = D.flipped(a, b, rates);
     const key = { exSent: 'sent', exRate: 'rate', exGot: 'got' }[target?.name];
     if (key) {
       const n = D.parseNum(target.value, { thousands: key !== 'rate' });
@@ -362,10 +360,15 @@ export const txForm = (app, { tx, kind = 'expense', preset, due, sample } = {}) 
     date: remindDate(ofRule || { ...schedule(v.repeat || 'month1'), start: v.date }, app.today, true),
   }));
   const helper = assist(app, {
-    item: tx, kind: () => (s.form.elements.kind.value === 'income' ? 'received' : 'paid'),
-    receipt: (plan, v, o) => receiptFill(plan, v, { ...o, currency: cur(v.accountId), rates }),
+    item: tx, kind: () => ({ income: 'received', transfer: 'transfer' })[s.form.elements.kind.value] ?? 'paid',
+    // По виду прочитанного, а не формы: вид записи после чтения могли сменить
+    receipt: (plan, v, o) => (plan && 'sent' in plan ? transferFill(plan, v, { ...o, state, own: !!t.accountId }) : receiptFill(plan, v, { ...o, currency: cur(v.accountId), rates })),
     onFill: (key, form) => {
       if (key === 'price') amountTouched = true;
+      if (key === 'got') chosen.toAmount = true;
+      if (key === 'way') chosen.route = true;
+      if (key === 'fee') { form.elements.feeFrom.value = ''; form.elements.fee.closest('details').open = true; }
+      if (['from', 'to'].includes(key) && !chosen.route) { const way = lastWay(state, form.elements.accountId.value, form.elements.toAccountId.value); if (way) setChip(form, 'route', way); }
       if (key === 'note' && !tx && form.elements.kind.value === 'expense' && !chosen.category) setChip(form, 'category', lastLike(state, 'expense', form.elements.note.value)?.category);
     },
   });
@@ -386,7 +389,7 @@ export const txForm = (app, { tx, kind = 'expense', preset, due, sample } = {}) 
       ${chips('Счёт', 'accountId', [...accOpts(state), ...withGone(state, tx?.accountId), ...(newCash ? [[NEW, `${newCash.name}, новый счёт`]] : [])], from)}
       <div data-t>${chips('На счёт', 'toAccountId', [...accOpts(state), ...withGone(state, tx?.toAccountId)], to)}
         ${amountBox('toAmount', field(t.toAmount), '', 'Пришло')}
-        <p class="note" data-loss></p>
+        <p class="note" data-deal></p><p class="note" data-loss></p>
         ${chips('Как переводил', 'route', [...new Set([...D.routeNames(state), ...(t.route ? [t.route] : [])])].map((r) => [r, r]), t.route ?? lastWay(state, from, to) ?? (last?.kind === 'transfer' ? last.route : undefined))}
         <p class="note" data-tariff></p><div class="chips hints" data-hints></div>
         <details class="more" ${t.fee ? 'open' : ''}><summary>Комиссия отдельно</summary>
@@ -430,9 +433,8 @@ export const txForm = (app, { tx, kind = 'expense', preset, due, sample } = {}) 
         const sum = D.convert(due.amount, due.currency, cur(v.accountId) || due.currency, rates);
         v.amount = form.elements.amount.value = sum === null ? '' : field(tidy(sum));
       }
-      if (target?.name === 'accountId') { helper.reprice(form); v.amount = form.elements.amount.value; }
+      if (['accountId', 'toAccountId'].includes(target?.name)) { helper.reprice(form); for (const k of ['amount', 'toAmount', 'fee', 'feeFrom']) v[k] = form.elements[k].value; }
       if (via) exchange.update(v, form, target);
-      showIf(form, '[data-assist]', v.kind !== 'transfer');
       showIf(form, '[data-t]', v.kind === 'transfer'); showIf(form, '[data-i]', v.kind === 'income');
       showIf(form, '[data-e]', v.kind === 'expense');
       const legend = form.querySelector('[name=accountId]').closest('fieldset').querySelector('legend');
@@ -460,6 +462,8 @@ export const txForm = (app, { tx, kind = 'expense', preset, due, sample } = {}) 
         ...(v.fee.trim() ? [] : hints.fees.map((x, i) => `<button type="button" data-fee="${i}">Вписать комиссию ${esc(fine(tidy(x.fee)))} ${esc(x.currency)}<small>${x.term ? `Условия счёта${x.term.text ? `: ${esc(x.term.text)}` : ''}` : 'Как в прошлый раз'}</small></button>`)),
       ].filter(Boolean).join('');
       const { inSent } = readFee(v);
+      const deal = v.toAmount?.trim() ? D.dealRate(sent, cur(v.accountId), got, cur(v.toAccountId), rates) : null;
+      form.querySelector('[data-deal]').textContent = deal ? `Курс сделки: ${rateLine(deal)}${fairLine(deal)}.` : '';
       const out = form.querySelector('[data-loss]');
       if (!(sent > 0)) out.textContent = '';
       else if (!cur(v.accountId) || !cur(v.toAccountId)) out.textContent = 'Счёт удалён, поэтому потери не пересчитать.';
