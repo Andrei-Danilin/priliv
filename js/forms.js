@@ -1,12 +1,14 @@
 import * as D from './domain.js';
 import { TYPES, carry, webUrl } from './schema.js';
 import { esc, field, tidy, num, pct, fine, about, money, day, dayYear, plural, rateLine } from './format.js';
+import { input, select } from './fields.js';
 import { assist } from './assist.js';
 import { receiptFill, transferFill } from './fill.js';
 import { chosen } from './files.js';
 import { rows } from './lists.js';
 import { frequent, lastLike, lastWay, transferHints, remindDate, remindTexts } from './hints.js';
 
+export { input, select };
 const dlg = () => document.getElementById('sheet');
 export const uid = () => crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
 
@@ -129,10 +131,8 @@ export const busy = async (form, what, run) => {
 };
 
 // ---------- элементы ----------
-export const input = (label, name, value = '', attrs = '', hint = '') => `<label class="f"><span>${label}</span><input name="${name}" value="${esc(value)}" ${attrs}>${hint ? `<small>${hint}</small>` : ''}</label>`;
 /** Поле выбора файла. Подсказка о вставке видна только там, где есть мышь. */
 export const fileInput = (label, name, attrs, hint = '') => input(label, name, '', `type="file" ${attrs}`, `${hint}<span class="desk">Можно перетащить файл в окно или вставить из буфера.</span>`);
-export const select = (label, name, opts, value) => `<label class="f"><span>${label}</span><select name="${name}">${opts.map(([v, t]) => `<option value="${esc(v)}" ${String(v) === String(value) ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`;
 export const chips = (label, name, opts, value, cls = '') => `<fieldset class="f"><legend>${label}</legend><div class="chips ${cls}">${opts.map(([v, t]) => `<label><input type="radio" name="${name}" value="${esc(v)}" ${v === value ? 'checked' : ''}><span>${esc(t)}</span></label>`).join('')}</div></fieldset>`;
 export const area = (label, name, value = '', attrs = '') => `<label class="f"><span>${label}</span><textarea name="${name}" ${attrs}>${esc(value)}</textarea></label>`;
 export const check = (label, name, on, hint = '') => `<label class="check"><input type="checkbox" name="${name}" ${on ? 'checked' : ''}><span>${label}${hint ? `<small>${hint}</small>` : ''}</span></label>`;
@@ -146,7 +146,7 @@ const accOpts = (state) => D.accountGroups(state).flatMap((g) => g.accounts).map
 const withGone = (state, id) => (id && !D.get(state, id) ? [[id, 'Удалённый счёт']] : []);
 const needAccount = (id) => { if (!id) throw new Error('Выбери счёт'); };
 // Поля, которыми управляет форма. Остальные поля записи правка не трогает.
-const TX_FORM = 'kind date accountId amount note category toAccountId toAmount route routeId loss fee feeCurrency feeAccountId exchangeId origin proof declarationIds withheld taxRates ruleId ruleDate inBudget'.split(' ');
+const TX_FORM = 'kind date accountId amount note category toAccountId toAmount route routeId loss fee feeCurrency feeAccountId exchangeId origin proof declarationIds withheld taxRates ruleId ruleDate inBudget adjust'.split(' ');
 const RULE_FORM = 'kind name amount currency accountId toAccountId freq interval start end from paused category delay loss index url note approx inBudget'.split(' ');
 export const showIf = (form, sel, on) => form.querySelectorAll(sel).forEach((n) => { n.hidden = !on; });
 
@@ -303,7 +303,7 @@ export const txForm = (app, { tx, kind = 'expense', preset, due, sample } = {}) 
   const accounts = D.list(state, 'account');
   if (!accounts.length) return accountForm(app);
   const recent = D.list(state, 'tx').sort((a, b) => b.updatedAt - a.updatedAt);
-  const lastOf = (k) => recent.find((t) => t.kind === k && D.get(state, t.accountId));
+  const lastOf = (k) => recent.find((t) => t.kind === k && !t.adjust && D.get(state, t.accountId));
   const t = tx ?? { kind, date: app.today, ...preset };
   const last = lastOf(t.kind);
   const from = t.accountId ?? (due ? undefined : last?.accountId ?? accounts[0].id);
@@ -406,6 +406,7 @@ export const txForm = (app, { tx, kind = 'expense', preset, due, sample } = {}) 
         ${laws.map((l, i) => check(esc(`Входит в «${l.name}»`), `law${i}`, t.declarationIds?.includes(l.id))).join('') || '<p class="note">Виды деклараций добавляются в настройках, в разделе «Справочники».</p>'}
         ${fxCurs.map((c) => `<div data-fx="${esc(c)}"><label class="f"><span data-fxname>Курс</span><input name="fx_${esc(c)}" value="${esc(exact(t.taxRates?.[c]))}" inputmode="decimal" autocomplete="off" placeholder="0"><small>Официальный курс на дату дохода, по правилам страны.</small></label></div>`).join('')}
         ${input('Удержанный налог', 'withheld', exact(t.withheld), 'inputmode="decimal" autocomplete="off" placeholder="0"', 'Если налог вычли до зачисления. В сумму операции он не входит.')}</details></div>
+      ${tx?.adjust ? `<div data-adjust>${check('Это выравнивание', 'adjust', true, 'Разница после правки остатка. Сними отметку, если это обычная операция. Остаток счёта от этого не изменится.')}</div>` : ''}
       ${exchange.html}
       <div data-e>${chips('Категория', 'category', cats.map((c) => [c, c]), t.category)}</div>
       ${input('Дата', 'date', t.date, 'type="date" required')}<p class="note" data-ahead></p>
@@ -445,7 +446,8 @@ export const txForm = (app, { tx, kind = 'expense', preset, due, sample } = {}) 
       if (chosen.toAmount === 'rate' && ['accountId', 'toAccountId'].includes(target?.name)) { chosen.toAmount = false; form.elements.rate.value = form.elements.toAmount.value = ''; }
       if (['accountId', 'toAccountId'].includes(target?.name)) { helper.reprice(form); for (const k of ['amount', 'toAmount', 'fee', 'feeFrom']) v[k] = form.elements[k].value; }
       if (via) exchange.update(v, form, target);
-      showIf(form, '[data-t]', v.kind === 'transfer'); showIf(form, '[data-i]', v.kind === 'income');
+      showIf(form, '[data-t]', v.kind === 'transfer'); showIf(form, '[data-i]', v.kind === 'income' && !v.adjust);
+      if (tx?.adjust) showIf(form, '[data-adjust]', v.kind !== 'transfer');
       showIf(form, '[data-e]', v.kind === 'expense');
       const legend = form.querySelector('[name=accountId]').closest('fieldset').querySelector('legend');
       legend.textContent = { expense: via ? 'Оплатил со счёта' : 'Со счёта', transfer: 'Со счёта', income: 'На счёт' }[v.kind];
@@ -515,7 +517,9 @@ export const txForm = (app, { tx, kind = 'expense', preset, due, sample } = {}) 
       if (swap) next.exchangeId = swap.id;
       if (v.note.trim()) next.note = v.note.trim();
       if (t.ruleId) { next.ruleId = t.ruleId; next.ruleDate = t.ruleDate; }
-      if (v.kind === 'expense') next.category = v.category || 'Другое';
+      if (v.adjust && v.kind !== 'transfer') next.adjust = true;
+      if (v.kind === 'expense') next.category = v.category || (next.adjust ? D.ADJUST : 'Другое');
+      if (tx?.adjust && !next.adjust && next.category === D.ADJUST) throw new Error('Выбери категорию этого расхода');
       if (v.kind === 'expense' && t.inBudget) next.inBudget = true;
       if (v.kind === 'income') {
         if (v.origin) next.origin = v.origin;
@@ -601,8 +605,21 @@ export const readBalance = (s) => {
   if (Number.isNaN(v)) throw new Error('Остаток должен быть числом');
   return v;
 };
-/** На сколько сдвинуть начальный остаток. Число в поле округлено, поэтому без правки пользователя остаток не трогаем. */
-export const movedOpening = (text, now) => (text === field(now) ? 0 : readBalance(text) - now);
+/** На сколько поправили остаток. Число в поле округлено, поэтому без правки пользователя остаток не трогаем. */
+export const movedBalance = (text, now) => (text === field(now) ? 0 : readBalance(text) - now);
+
+/** Что произойдёт после правки остатка: по умолчанию выравнивание, по отметке — другой начальный остаток. */
+export const adjustBox = `<div data-moved hidden><p class="note" role="status"></p>${check('Это ошибка в начальном остатке', 'opening', false, 'Например, опечатка при добавлении счёта. Операция не появится.')}</div>`;
+/** moves — [{ text — введённое в поле, now — остаток, currency }]. */
+export const showMoved = (form, moves, opening) => {
+  const sums = moves.flatMap(({ text, now, currency }) => {
+    let by = 0;
+    try { by = movedBalance(text, now); } catch { /* число ещё не введено */ }
+    return Math.abs(by) < 1e-8 ? [] : [`${by < 0 ? '−' : '+'}${money(Math.abs(by), currency)}`];
+  });
+  showIf(form, '[data-moved]', sums.length > 0);
+  form.querySelector('[data-moved] p').innerHTML = opening ? `Начальный остаток изменится: ${sums.join(', ')}.` : `В «Операции» запишется выравнивание: ${sums.join(', ')}.`;
+};
 
 /** Правка счёта. Новый счёт открывает js/banks.js. */
 export const accountForm = (app, acc) => {
@@ -622,6 +639,7 @@ export const accountForm = (app, acc) => {
       <p class="note">Валюта счёта: ${esc(acc.currency)}</p>
       <button type="button" class="btn ghost" data-bank>${D.get(app.state, acc.serviceId) ? 'Добавить другую валюту' : 'Наличные, банк, другая валюта'}</button>${D.cashTargets(app.state, acc).length ? '<button type="button" class="btn ghost" data-move>Переложить в другое место</button>' : ''}
       ${input('Сейчас на счёте', 'balance', field(now), 'inputmode="text" autocomplete="off" data-num placeholder="0"', 'Если сумма разошлась с банком, просто впиши верную.')}
+      ${adjustBox}
       ${kept ? `<p class="note">Из них отложено на цели ${money(kept, acc.currency)}. Изменить можно в «Плане», в разделе «Цели».</p>` : ''}
       ${check('Деньги трудно вывести', 'locked', acc.locked, 'Счёт войдёт в общую сумму, но не в «доступно».')}
       ${services.length ? select('Сервис', 'serviceId', [['', 'Не указан'], ...services.map((x) => [x.id, x.name])], D.get(app.state, acc.serviceId)?.id ?? '') : '<p class="note">Банки, биржи и кошельки можно описать в настройках, в разделе «Справочники».</p>'}
@@ -630,14 +648,15 @@ export const accountForm = (app, acc) => {
       <button type="button" class="btn ghost" data-opening>${opening()}</button>
       <button type="button" class="btn ghost" data-money>Откуда эти деньги</button>
       <button type="button" class="btn ghost" data-papers>Условия и документы${papers ? `: ${papers}` : ''}</button>`,
-    onInput: (v, form) => showIf(form, '[data-blocked]', v.access === 'blocked'),
+    onInput: (v, form) => { showIf(form, '[data-blocked]', v.access === 'blocked'); showMoved(form, [{ text: v.balance, now, currency: acc.currency }], v.opening); },
     onSave: (v) => {
       const name = v.name.trim();
       if (!name) throw new Error('Дай счёту название');
       const cur = D.get(app.state, acc.id) ?? acc; // пока форма была открыта, лист поверх неё мог изменить счёт
-      const next = { ...cur, name, opening: (cur.opening || 0) + movedOpening(v.balance, now), locked: !!v.locked };
+      const next = { ...cur, name, locked: !!v.locked };
       for (const [k, value] of [['serviceId', v.serviceId ?? acc.serviceId], ['access', v.access === 'ok' ? '' : v.access]]) if (value) next[k] = value; else delete next[k];
-      app.commit((s) => D.put(s, next), 'Счёт сохранён');
+      const by = movedBalance(v.balance, now);
+      app.commit((s) => D.moveBalance(D.put(s, next), acc.id, by, { today: app.today, opening: !!v.opening }), by && !v.opening ? 'Счёт сохранён, разница записана в операции' : 'Счёт сохранён');
     },
     onDelete: () => app.commit((s) => D.removeAccount(s, acc.id), 'Счёт удалён'),
     sure: after ? `Точно удалить? ${after}` : undefined,

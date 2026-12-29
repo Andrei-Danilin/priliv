@@ -68,6 +68,8 @@ h4 { font-size: 16px; font-weight: 650; margin: 16px 0 6px; } h4 small { display
 .group summary { align-items: center; cursor: pointer; list-style: none; } .group summary::-webkit-details-marker { display: none; } .group summary .main { overflow-wrap: anywhere; }
 .group summary::after { content: ''; flex: none; align-self: center; width: 8px; height: 8px; border: solid var(--soft); border-width: 0 2px 2px 0; transform: translateY(-2px) rotate(45deg); } .group[open] summary::after { transform: translateY(2px) rotate(225deg); }
 .group[open] summary { font-weight: 650; } .group .row + .row { border-top: 1px solid var(--line); margin-left: 14px; width: calc(100% - 14px); }
+.group summary small { font-weight: 400; } .group .inner { border-radius: 0; border-top: 1px solid var(--line); padding-left: 14px; } .group .inner .row { padding-left: 0; }
+.seg.by { margin: 14px 0; }
 .rows.log .main { overflow-wrap: anywhere; }
 .row.pick { align-items: flex-start; cursor: pointer; } .row.pick input { flex: none; width: 24px; height: 24px; margin: 0; accent-color: var(--main); } .row.pick .main { overflow-wrap: anywhere; }
 .income { color: var(--in); } .income .cur { color: inherit; }
@@ -181,6 +183,10 @@ dialog header .link { white-space: nowrap; }
 .f small { margin-top: 5px; }
 .two { display: grid; grid-template-columns: 1.6fr 1fr; gap: 12px; } .two .f { margin: 0; }
 .two.even, .two.money { grid-template-columns: 1fr 1fr; } .two.money + .two.money { margin-top: 14px; }
+.find { margin: 14px 0; } .find .line { display: flex; gap: 4px; } .find .two { margin-top: 12px; }
+.find [type=search] { flex: 1; min-width: 0; min-height: 44px; padding: 9px 13px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); font-size: 17px; -webkit-appearance: none; appearance: none; }
+.find .btn { flex: none; width: auto; margin: 0; padding: 10px 8px 10px 12px; }
+.found { display: flex; align-items: center; justify-content: space-between; margin: 0; } .found .link { padding: 0 8px; font-size: 17px; }
 .big { display: block; }
 .big .line { display: flex; align-items: baseline; gap: 8px; border-bottom: 2px solid var(--line); }
 .big .line:focus-within { border-color: var(--main); }

@@ -28,6 +28,8 @@ export const addMonths = (s, n) => {
   return `${ny}-${pad(nm)}-${pad(Math.min(d, daysInMonth(ny, nm)))}`;
 };
 export const endOfMonth = (s) => { const [y, m] = parts(s); return `${y}-${pad(m)}-${pad(daysInMonth(y, m))}`; };
+/** Понедельник той же недели. */
+export const weekOf = (s) => addDays(s, -((new Date(ms(s)).getUTCDay() + 6) % 7));
 const maxDate = (a, b) => (a > b ? a : b);
 
 // ---------- состояние ----------
@@ -228,6 +230,42 @@ export const balances = (state, onDate) => {
   return out;
 };
 
+// ---------- выравнивание ----------
+// Остаток счёта поправили руками: разница становится обычным расходом или доходом с отметкой adjust.
+/** Категория такого расхода. Бюджет на неё не заводят, поэтому траты без записи не уменьшают бюджеты, пока владелец не выберет настоящую категорию. */
+export const ADJUST = 'Выравнивание';
+/** Настоящий доход. Выравнивание в плюс им не считается: откуда деньги, неизвестно. */
+export const isIncome = (t) => t.kind === 'income' && !t.adjust;
+const signed = (t) => (t.kind === 'income' ? t.amount : -t.amount);
+/** Владелец ещё не дописал, что это было: такую запись можно поправить вслед за остатком. */
+const isBare = (state, t) => t.adjust && !t.note && (t.kind === 'income' || t.category === ADJUST) && !papersOf(state, t.id).length;
+/**
+ * Сдвигает остаток счёта на by. opening — ошибка в начальном остатке, операции не будет.
+ * Иначе за день одно выравнивание на счёт: вторая правка меняет первое, а вернули прежний остаток — оно исчезает.
+ * id вычисляется: два устройства, поправившие один остаток без связи, не вычтут разницу дважды.
+ */
+export const moveBalance = (state, accountId, by, { today, opening = false }, now = Date.now()) => {
+  if (!by || !get(state, accountId)) return state;
+  if (opening) return shift(state, accountId, by, now);
+  const base = `adjust-${accountId}-${today}`;
+  let id = base; let prev = get(state, id);
+  for (let n = 2; prev && !(prev.accountId === accountId && prev.date === today && isBare(state, prev)); n++) { id = `${base}-${n}`; prev = get(state, id); }
+  const sum = Math.round(((prev ? signed(prev) : 0) + by) * 1e8) / 1e8;
+  if (!sum) return prev ? remove(state, id, now) : state;
+  return put(state, { id, type: 'tx', kind: sum > 0 ? 'income' : 'expense', date: today, accountId, amount: Math.abs(sum), adjust: true, ...(sum < 0 && { category: ADJUST }) }, now);
+};
+/** Сколько за месяц прошло без записи, по валютам: [{ currency, spent, got }]. */
+export const adjusted = (state, month) => {
+  const out = {};
+  for (const t of list(state, 'tx')) {
+    const currency = state.items[t.accountId]?.currency;
+    if (!t.adjust || monthOf(t.date) !== month || !currency) continue;
+    const x = out[currency] ??= { currency, spent: 0, got: 0 };
+    x[t.kind === 'income' ? 'got' : 'spent'] += t.amount;
+  }
+  return Object.values(out).sort((a, b) => a.currency.localeCompare(b.currency));
+};
+
 // ---------- цели и отложенное ----------
 // goal — на что копим, reserve — сколько на это отложено на одном счёте, в валюте счёта.
 // Сами деньги никуда не переходят: остаток счёта прежний, но общая сумма, «доступно» и прогноз считаются без отложенного.
@@ -316,7 +354,7 @@ export const declarations = (state, today, to = addDays(today, FILING_DAYS)) => 
   const of = (d) => filings.find((f) => f.year === d.year && f.month === d.month);
   const dates = lawDates(law, today, to);
   const past = filings.filter((f) => (f.month || law.every) && !dates.some((d) => of(d) === f)).map((f) => ({ ...f, date: f.due ?? f.date }));
-  const income = list(state, 'tx').filter((t) => t.kind === 'income' && t.declarationIds?.includes(law.id));
+  const income = list(state, 'tx').filter((t) => isIncome(t) && t.declarationIds?.includes(law.id));
   return [...past, ...dates].map(({ year, month, date }) => {
     const filing = of({ year, month });
     const from = `${year}-${pad(month ?? 1)}-01`;
@@ -372,7 +410,7 @@ const trace = (state, until, wanted) => {
   for (const t of list(state, 'tx')) if (t.date <= until) (days[t.date] ??= []).push(t);
   for (const d of Object.keys(days).sort()) {
     const of = (kind) => days[d].filter((t) => t.kind === kind).sort((a, b) => (a.id < b.id ? -1 : 1));
-    for (const t of of('income')) add(t.accountId, [{ from: t.id, amount: t.amount, confirmed: !!t.proof }]);
+    for (const t of of('income')) add(t.accountId, [t.adjust ? { from: null, amount: t.amount, confirmed: false } : { from: t.id, amount: t.amount, confirmed: !!t.proof }]);
     // Порядок внутри дня неизвестен: сначала переводы, на которые уже хватает денег
     for (const rest = of('transfer'); rest.length;) {
       const [t] = rest.splice(Math.max(0, rest.findIndex(has)), 1);
@@ -512,7 +550,7 @@ export const nextOwn = (r, today) => ownDates(r, today, today)[0];
 export const doneReminders = (state) => list(state, 'reminder').filter((r) => r.freq === 'once' && r.doneTo >= r.start).sort((a, b) => b.doneTo.localeCompare(a.doneTo));
 /** Запись плана или операция, к которой относится напоминание. null — ни к какой или её удалили. */
 export const remindedItem = (state, r) => get(state, r.ruleId) ?? get(state, r.txId);
-export const itemName = (i) => i.name || i.note || i.category || { income: 'Доход', expense: 'Расход', transfer: 'Перевод' }[i.kind];
+export const itemName = (i) => i.name || i.note || i.category || (i.adjust && ADJUST) || { income: 'Доход', expense: 'Расход', transfer: 'Перевод' }[i.kind];
 /** Название для списка и календаря: «Пополнить картой (Музыка)». */
 const ownName = (state, r) => {
   const item = remindedItem(state, r);
@@ -699,7 +737,7 @@ export const forecast = (state, today, months) => {
     const got = tx.kind === 'transfer' && byId[tx.toAccountId] ? toBase(tx.toAmount, byId[tx.toAccountId].currency) : 0;
     const [payer, paid] = feeDebit(state, tx) ?? [];
     const fee = byId[payer] ? toBase(-paid, byId[payer].currency) : 0;
-    events.push({ date: tx.date, kind: tx.kind, name: tx.note || tx.category || 'Перевод', value: tx.kind === 'transfer' ? v - got + fee : v, amount: tx.amount, currency: byId[tx.accountId].currency });
+    events.push({ date: tx.date, kind: tx.kind, name: tx.note || tx.category || 'Перевод', value: tx.kind === 'transfer' ? v - got + fee : v, amount: tx.amount, currency: byId[tx.accountId].currency, txId: tx.id });
   }
 
   for (const p of pending(state, today, end)) {
@@ -737,7 +775,7 @@ export const forecast = (state, today, months) => {
       if (!b || b.open <= 0 || b.to < today) continue;
       const from = maxDate(b.from, today);
       const days = diffDays(from, b.to) + 1;
-      const ev = { date: b.to, spread: true, kind: 'expense', name: rule.name, amount: b.open, currency: rule.currency, ruleId: rule.id };
+      const ev = { date: b.to, from, spread: true, kind: 'expense', name: rule.name, amount: b.open, currency: rule.currency, ruleId: rule.id };
       if (acc) {
         const v = inAccount(b.open, rule.currency, acc);
         for (let i = 0; i < days; i++) add(acc.id, addDays(from, i), -v / days);
@@ -794,6 +832,40 @@ export const forecast = (state, today, months) => {
     monthRows.push({ month, income: sum('income'), expense: sum('expense'), approx: add(ev.filter((e) => e.approx)), loss: sum('transfer'), end: total[last], endFree: free[last], events: ev });
   }
   return { base, dates, total, free, startTotal, startFree, reserved, accounts: perAccount, months: monthRows, missing: [...missing], unassigned: byMonth(unassigned), lack: firstLack(short, dates) };
+};
+
+/** События прогноза по дате. Для недель бюджет делится по дням: иначе весь он достался бы последней неделе месяца. */
+export const planEvents = (state, today, months, by) => forecast(state, today, months).months.flatMap((m) => m.events).flatMap((e) => {
+  if (by !== 'week' || !e.spread) return [e];
+  const days = diffDays(e.from, e.date) + 1;
+  const out = [];
+  for (let from = e.from; from <= e.date; from = addDays(weekOf(from), 7)) {
+    const last = addDays(weekOf(from), 6);
+    const date = last < e.date ? last : e.date;
+    out.push({ ...e, from, date, amount: (e.amount * (diffDays(from, date) + 1)) / days });
+  }
+  return out;
+}).sort((a, b) => a.date.localeCompare(b.date));
+
+/**
+ * Записи по неделям или месяцам: { base, missing, groups: [{ key — первый день, list, income, expense, transfer }] }, суммы в валюте итогов по сегодняшнему курсу.
+ * entries — [{ date, kind, amount, currency }], группы идут в порядке записей. Запись без суммы (срок, напоминание) в суммы не входит.
+ */
+export const periods = (state, entries, by) => {
+  const base = get(state, 'settings')?.base ?? 'USD';
+  const rates = ratesOf(state);
+  const missing = new Set();
+  const groups = new Map();
+  for (const e of entries) {
+    const key = by === 'week' ? weekOf(e.date) : `${monthOf(e.date)}-01`;
+    if (!groups.has(key)) groups.set(key, { key, list: [], income: 0, expense: 0, transfer: 0 });
+    const g = groups.get(key);
+    g.list.push(e);
+    if (e.amount === undefined || !e.currency) continue; // счёт удалён: валюта неизвестна
+    const v = convert(e.amount, e.currency, base, rates);
+    if (v === null) missing.add(rates[e.currency] ? base : e.currency); else g[e.kind] += v;
+  }
+  return { base, missing: [...missing], groups: [...groups.values()] };
 };
 
 /** Расходы без счёта по месяцам и валютам: сколько приготовить и к какому дню. */
@@ -1027,9 +1099,9 @@ export const csvCell = (v) => { let s = String(v ?? ''); if (/^[=+@-]/.test(s) &
 export const toCsv = (state) => {
   const name = (id) => state.items[id]?.name ?? '';
   const cur = (id) => state.items[id]?.currency ?? '';
-  const rows = [['date', 'kind', 'account', 'amount', 'currency', 'to_account', 'to_amount', 'to_currency', 'category', 'route', 'loss_pct', 'note', 'fee', 'fee_currency']];
+  const rows = [['date', 'kind', 'account', 'amount', 'currency', 'to_account', 'to_amount', 'to_currency', 'category', 'route', 'loss_pct', 'note', 'fee', 'fee_currency', 'adjustment']];
   for (const t of list(state, 'tx').sort((a, b) => (a.date < b.date ? -1 : 1))) {
-    rows.push([t.date, t.kind, name(t.accountId), t.amount, cur(t.accountId), name(t.toAccountId), t.toAmount, cur(t.toAccountId), t.category, t.route, t.loss?.toFixed(2), t.note, t.fee, t.fee ? t.feeCurrency ?? cur(t.accountId) : '']);
+    rows.push([t.date, t.kind, name(t.accountId), t.amount, cur(t.accountId), name(t.toAccountId), t.toAmount, cur(t.toAccountId), t.category, t.route, t.loss?.toFixed(2), t.note, t.fee, t.fee ? t.feeCurrency ?? cur(t.accountId) : '', t.adjust ? 'yes' : '']);
   }
   return rows.map((r) => r.map(csvCell).join(',')).join('\n');
 };
@@ -1115,7 +1187,7 @@ export const risks = (state, today) => {
     if (account.opening > 0 && proof !== 'proved') out.push({ kind: 'opening', account, legal: proof === 'legal' });
   }
   const year = addDays(today, -365);
-  const bare = list(state, 'tx').filter((t) => t.kind === 'income' && !t.proof && t.date > year && t.date <= today);
+  const bare = list(state, 'tx').filter((t) => isIncome(t) && !t.proof && t.date > year && t.date <= today);
   for (const account of accounts) { const n = bare.filter((t) => t.accountId === account.id).length; if (n) out.push({ kind: 'income', account, n }); }
   return out;
 };

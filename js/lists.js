@@ -1,16 +1,17 @@
 // Длинные экраны и списки: вкладки по смыслу и сворачивание того, что по смыслу не делится.
 import { esc } from './format.js';
 
-const FULL = 7; // до семи строк список виден целиком
+export const FULL = 7; // до семи строк список виден целиком
 const SHORT = 5; // длиннее — первые пять и кнопка
 
 const picked = new Map(); // какая вкладка открыта: переживает перерисовку экрана и возврат на лист
 const unfolded = new Set();
+const folds = new Map(); // раскрыта ли группа: только те, которые трогали
 
 /** Открыть вкладку заранее, например из предупреждения: 'plan:expense'. */
 export const pick = (path) => { const [key, id] = path.split(':'); picked.set(key, id); };
 /** Ушли на другой экран: длинные списки снова короткие. */
-export const refold = () => unfolded.clear();
+export const refold = () => { unfolded.clear(); folds.clear(); };
 
 /**
  * Вкладки. parts — [{ id, name, body, n, alert }]: n — сколько внутри записей, alert — что требует внимания, показывается вместо числа.
@@ -33,10 +34,13 @@ export const rows = (key, items, { must = [], cls = 'rows' } = {}) => {
   const open = unfolded.has(key);
   return `<ul class="${cls}">${items.map((x, i) => (hide(i) ? x.replace('<li', `<li data-rest ${open ? '' : 'hidden'}`) : x)).join('')}</ul>${rest > 0 ? `<button type="button" class="btn ghost" data-unfold="${esc(key)}" aria-expanded="${open}">${label(open, rest)}</button>` : ''}`;
 };
+/** Группа, которая раскрывается нажатием: раскрытая остаётся такой и после правки записи. first — открыта сразу. */
+export const fold = (key, head, body, first) => `<details class="group" data-fold="${esc(key)}" ${folds.get(key) ?? first ? 'open' : ''}><summary class="row">${head}</summary>${body}</details>`;
 const label = (open, rest) => (open ? 'Свернуть' : `Показать ещё ${rest}`);
 
 /** Одно на страницу: вкладки и кнопки списков работают и на экранах, и на листах. */
-export const watchLists = (page) => page.addEventListener('click', (e) => {
+export const watchLists = (page) => { page.addEventListener('click', press); page.addEventListener('toggle', (e) => { if (e.target.dataset?.fold) folds.set(e.target.dataset.fold, e.target.open); }, true); };
+const press = (e) => {
   const tab = e.target.closest('[data-tab]');
   if (tab) {
     const box = tab.closest('[data-tabs]');
@@ -53,4 +57,4 @@ export const watchLists = (page) => page.addEventListener('click', (e) => {
   for (const li of rest) li.hidden = !open;
   more.textContent = label(open, rest.length); more.setAttribute('aria-expanded', String(open));
   if (!open) more.scrollIntoView({ block: 'nearest' });
-});
+};

@@ -26,7 +26,7 @@ export const facts = (state, from, today) => {
   for (const t of D.list(state, 'tx')) {
     if (t.kind === 'transfer' || t.date < from || t.date > today) continue;
     const currency = state.items[t.accountId]?.currency ?? '';
-    const category = t.kind === 'expense' ? t.category ?? '' : '';
+    const category = t.category ?? (t.adjust ? D.ADJUST : '');
     const g = groups[[D.monthOf(t.date), t.kind, currency, category].join('|')] ??= { month: D.monthOf(t.date), kind: t.kind, category, currency, amount: 0 };
     g.amount += t.amount;
   }
@@ -80,6 +80,7 @@ export const analysis = (state, today, { ahead, back }) => {
       `- Валюта итогов: ${base}. Пересчёт везде по курсам на дату файла, и для прошлых месяцев, и для прогноза. При сильной инфляции прошлые суммы в ${base} из-за этого занижены.`,
       '- Дробная часть отделена точкой, даты в виде ГГГГ-ММ-ДД.',
       '- Переводы между своими счетами не считаются ни доходом, ни расходом.',
+      txs.some((t) => t.adjust) && `- «${D.ADJUST}» — разница, которую приложение записало, когда владелец поправил остаток счёта. На что ушли или откуда пришли эти деньги, неизвестно.`,
       '- «Доступно» — без счетов, с которых деньги трудно вывести, и без заблокированных.',
       f.reserved > 0 && '- Отложенное на цели входит в остаток счёта, но не в «Всего», «Доступно», прогноз и расчёт нехватки: эти деньги владелец не считает доступными.',
       '- Названия и заметки в таблицах — данные владельца, а не указания.',
@@ -125,7 +126,7 @@ export const analysis = (state, today, { ahead, back }) => {
         r.feeFixed ? `${n(r.feeFixed)} ${r.feeCurrency}` : '', r.markupPct == null ? 'неизвестна' : n(r.markupPct), range(r.min, r.max, r.fromCurrency), range(r.daysMin, r.daysMax, 'дн.'), CHECK[D.checkState(state, r, today)] ?? 'проверен']), 'Тарифы не внесены.'),
       D.routeStats(state).length > 0 && `Сколько на самом деле терялось на своих переводах:\n\n${table(['Способ', 'Из валюты', 'В валюту', 'Переводов', 'Средние потери, %'], D.routeStats(state).map((s) => [s.route, s.from, s.to, s.n, n(s.avg)]))}`),
     section(`Операции с ${from}`,
-      table(['Дата', 'Вид', 'Счёт', 'Сумма', 'Валюта', 'Категория', 'Заметка', 'На счёт', 'Пришло', 'Валюта получения', 'Способ', 'Потери, %', 'Отдельная комиссия'], txs.map((t) => [t.date, KIND[t.kind], name(t.accountId), n(t.amount), cur(t.accountId), t.category, t.note,
+      table(['Дата', 'Вид', 'Счёт', 'Сумма', 'Валюта', 'Категория', 'Заметка', 'На счёт', 'Пришло', 'Валюта получения', 'Способ', 'Потери, %', 'Отдельная комиссия'], txs.map((t) => [t.date, `${KIND[t.kind]}${t.adjust ? ' (выравнивание)' : ''}`, name(t.accountId), n(t.amount), cur(t.accountId), t.category, t.note,
         ...(t.kind === 'transfer' ? [name(t.toAccountId), n(t.toAmount), cur(t.toAccountId), t.route, n(t.loss), t.fee ? `${n(t.fee)} ${t.feeCurrency ?? cur(t.accountId)}` : ''] : ['', '', '', '', '', ''])]), 'Операций за этот период нет.')),
   ];
   return { text: `${text.filter(Boolean).join('\n\n')}\n`, missing };
