@@ -311,7 +311,7 @@ const CASES = {
     await p.fill('#sheet [name=balance]', '100'); await save(p); await p.locator('main .alert', { hasText: 'Конверт: отложено больше, чем есть' }).click(); await sum('Конверт').fill('0'); await save(p); assert.match(await now(), /^400 USD/); assert.equal(await p.locator('main .alert').count(), 0);
     // примерная трата: без счёта, раз в год, в прогнозе со знаком ≈
     await p.click('nav [data-go=plan]'); await p.click('main [data-act=approx]'); assert.equal(await p.locator('#sheet h2').innerText(), 'Примерная трата'); assert.equal(await p.inputValue('#sheet [name=freq]'), 'month12'); await p.fill('#sheet [name=name]', 'Подарки'); await p.fill('#sheet [name=amount]', '200'); await p.fill('#sheet [name=start]', '2026-12-31'); await save(p);
-    assert.match(await p.locator('main [data-panel=approx]').textContent(), /Подарки[\s\S]*≈ 200 USD/);
+    assert.match(await p.locator('main [data-panel=expense]').textContent(), /Подарки[\s\S]*≈ 200 USD/);
     await p.click('nav [data-go=forecast]'); assert.match(await main(p), /примерные траты: ≈ [24]00 USD/);
     // две покупки по одной записи, потом закрыть
     const buy = async (n) => { await p.click('nav [data-go=home]'); await p.click('main .tick-btn'); assert.equal(await p.inputValue('#sheet [name=amount]'), ''); await p.fill('#sheet [name=amount]', n); await pick(p, 'accountId', 'Банк <b>'); await save(p); };
@@ -1198,6 +1198,46 @@ Object.assign(CASES, {
     // настройки: введённое на скрытой вкладке сохраняется
     await p.click('.gear'); await tab(p, 'lists'); await p.fill('#sheet [name=routes]', 'Курьер'); await p.locator('#sheet [data-tab=data]').click(); assert.ok(await p.locator('#sheet [name=routes]').isHidden()); await save(p);
     await p.click('.gear'); assert.equal(await p.locator('#sheet [data-tab=data]').getAttribute('aria-pressed'), 'true'); assert.equal(await p.inputValue('#sheet [name=routes]'), 'Курьер'); await shutAll(p);
+  },
+});
+Object.assign(CASES, {
+  'фильтр: текст, сумма, валюта и счёт в операциях, плане и напоминаниях': async () => {
+    for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
+      const p = await fresh(o); await acc(p, 'Банк', '9000');
+      const bank = Object.values(await savedItems(p)).find((i) => i.name === 'Банк').id; const peso = 'peso';
+      const look = async (n) => { await shot(p, n, true); await p.setViewportSize({ width: 320, height: 700 }); assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('.seg button, .find .btn')].every((x) => x.scrollWidth <= x.clientWidth)), `${n}@320`); await p.setViewportSize({ width: 390, height: 844 }); };
+      const tx = (i, note, amount, accountId = bank) => ({ id: `t${i}`, type: 'tx', kind: 'expense', date: '2026-12-20', accountId, amount, note, category: 'Еда' });
+      const rule = (i, name, amount, x = {}) => ({ id: `r${i}`, type: 'rule', kind: 'expense', name, amount, currency: 'USD', accountId: bank, freq: 'month', interval: 1, start: `2027-01-${String(i + 1).padStart(2, '0')}`, ...x });
+      await p.click('nav [data-go=ops]'); assert.equal(await p.locator('.find').count(), 0); // короткому списку фильтр не нужен
+      await restore(p, [{ id: peso, type: 'account', name: 'Песо <b>', currency: 'ARS', opening: 900000 }, ...Array.from({ length: 20 }, (_, i) => tx(i, `Кафе ${i + 1}`, 10 + i)), tx(20, 'Рынок', 45000, peso), tx(21, 'Рынок', 60),
+        ...Array.from({ length: 8 }, (_, i) => rule(i, `Кружок ${i + 1}`, 20 + i)), rule(9, 'Подарки', 300, { approx: true, accountId: undefined }), rule(10, 'Облако', 15, { category: 'Подписки' })]);
+      await p.click('nav [data-go=ops]'); const rows = () => p.locator('main .day li').count(); const count = async () => (await p.locator('main .found span').innerText());
+      const q = p.locator('.find [name=q]');
+      // поле не теряет ввод и фокус, пока экран обновляется вокруг
+      await q.click(); await p.keyboard.type('рынк', { delay: 20 }); assert.equal(await q.inputValue(), 'рынк'); assert.equal(await count(), 'Найдено: 0'); assert.match(await main(p), /Ничего не нашлось/);
+      await q.fill('рынок'); assert.ok(await q.evaluate((n) => n === document.activeElement)); assert.equal(await count(), 'Найдено: 2'); assert.equal(await rows(), 2);
+      await p.click('[data-act=findOpen]'); await p.selectOption('.find [name=currency]', 'ARS'); assert.equal(await rows(), 1); assert.match(await p.locator('main .day').innerText(), /45.000/);
+      await look(`90-filter-ops-${k}`);
+      await p.selectOption('.find [name=currency]', ''); await p.selectOption('.find [name=accountId]', { label: 'Банк' }); assert.equal(await rows(), 1);
+      await p.click('[data-act=findOpen]'); assert.equal(await p.locator('[data-act=findOpen]').innerText(), 'Фильтр: 1');
+      await q.focus(); await p.click('[data-act=findClear]'); assert.equal(await q.inputValue(), ''); assert.equal(await rows(), 15); assert.equal(await p.locator('main .found').count(), 0);
+      await p.click('[data-act=findOpen]'); await p.fill('.find [name=min]', '25'); await p.fill('.find [name=max]', '60'); assert.equal(await count(), 'Найдено: 6');
+      // другой экран открывается без прежнего фильтра; примерная трата стоит среди расходов
+      await p.click('nav [data-go=plan]'); assert.equal(await q.inputValue(), ''); assert.equal(await p.locator('main [data-tab=approx]').count(), 0); assert.match(await p.locator('main [data-panel=expense]').textContent(), /Подарки[\s\S]*≈ 300/);
+      await look(`91-plan-expense-${k}`);
+      await q.fill('облако'); assert.match((await p.locator('main .tabs > .seg').innerText()).replace(/\s+/g, ' '), /Расходы 0 Подписки 1/); await p.locator('main [data-tab=expense]').click(); assert.match(await main(p), /посмотри другие вкладки/); await shot(p, `92-plan-none-${k}`, true);
+      await q.fill('подар'); assert.match(await main(p), /Найдено: 1[\s\S]*Подарки/);
+      await p.click('.bell'); await p.click('[data-act=findOpen]'); await p.fill('.find [name=min]', '300'); assert.equal(await count(), 'Найдено: 1'); await look(`93-filter-reminders-${k}`);
+      // группировка одна на всех списках: суммы в заголовках, выбор переживает перезагрузку экрана и действует везде
+      await p.click('[data-act=findClear]'); await p.click('nav [data-go=ops]'); await p.click('[data-act=by][data-k=month]'); const head = () => p.locator('main summary').first().innerText();
+      assert.match(await head(), /Декабрь\s*этот месяц, 22 записи\s*−4\d\d USD/); assert.equal(await p.locator('main .inner li:visible').count(), 5); await look(`94-by-ops-${k}`);
+      await q.fill('рынок'); assert.match(await head(), /2 записи\s*−8\d USD/); await q.fill('');
+      await p.click('nav [data-go=plan]'); assert.equal(await p.locator('[data-act=by][data-k=month]').getAttribute('aria-pressed'), 'true'); assert.match(await head(), /Январь 2027\s*10 записей\s*−\d+ USD/); await look(`95-by-plan-${k}`);
+      await p.click('[data-act=by][data-k=week]'); assert.match(await head(), /28 дек – 3 янв 2027/); await p.locator('main summary:visible').nth(1).click(); await p.locator('main .panel:not([hidden]) details[open]').nth(1).waitFor();
+      await p.locator('main .panel:not([hidden]) details').nth(1).locator('.inner .row').first().click(); await p.fill('#sheet [name=amount]', '77'); await save(p); assert.equal(await p.locator('main .panel:not([hidden]) details').nth(1).getAttribute('open'), ''); assert.match(await main(p), /77 USD/); await look(`96-by-plan-week-${k}`);
+      await p.click('.bell'); assert.match(await main(p), /28 дек – 3 янв 2027[\s\S]*Кружок 1/); await look(`97-by-reminders-${k}`); await p.click('[data-act=by][data-k=""]'); assert.match(await main(p), /Ближайшие 30 дней/);
+      await p.context().close();
+    }
   },
 });
 Object.assign(CASES, {

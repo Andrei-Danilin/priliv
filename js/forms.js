@@ -1,12 +1,14 @@
 import * as D from './domain.js';
 import { TYPES, carry, webUrl } from './schema.js';
 import { esc, field, tidy, num, pct, fine, about, money, day, dayYear, plural, rateLine } from './format.js';
+import { input, select } from './fields.js';
 import { assist } from './assist.js';
 import { receiptFill, transferFill } from './fill.js';
 import { chosen } from './files.js';
 import { rows } from './lists.js';
 import { frequent, lastLike, lastWay, transferHints, remindDate, remindTexts } from './hints.js';
 
+export { input, select };
 const dlg = () => document.getElementById('sheet');
 export const uid = () => crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
 
@@ -129,10 +131,8 @@ export const busy = async (form, what, run) => {
 };
 
 // ---------- элементы ----------
-export const input = (label, name, value = '', attrs = '', hint = '') => `<label class="f"><span>${label}</span><input name="${name}" value="${esc(value)}" ${attrs}>${hint ? `<small>${hint}</small>` : ''}</label>`;
 /** Поле выбора файла. Подсказка о вставке видна только там, где есть мышь. */
 export const fileInput = (label, name, attrs, hint = '') => input(label, name, '', `type="file" ${attrs}`, `${hint}<span class="desk">Можно перетащить файл в окно или вставить из буфера.</span>`);
-export const select = (label, name, opts, value) => `<label class="f"><span>${label}</span><select name="${name}">${opts.map(([v, t]) => `<option value="${esc(v)}" ${String(v) === String(value) ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`;
 export const chips = (label, name, opts, value, cls = '') => `<fieldset class="f"><legend>${label}</legend><div class="chips ${cls}">${opts.map(([v, t]) => `<label><input type="radio" name="${name}" value="${esc(v)}" ${v === value ? 'checked' : ''}><span>${esc(t)}</span></label>`).join('')}</div></fieldset>`;
 export const area = (label, name, value = '', attrs = '') => `<label class="f"><span>${label}</span><textarea name="${name}" ${attrs}>${esc(value)}</textarea></label>`;
 export const check = (label, name, on, hint = '') => `<label class="check"><input type="checkbox" name="${name}" ${on ? 'checked' : ''}><span>${label}${hint ? `<small>${hint}</small>` : ''}</span></label>`;

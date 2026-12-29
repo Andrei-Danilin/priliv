@@ -1,8 +1,9 @@
 import * as D from './domain.js';
 import { webUrl } from './schema.js';
-import { esc, money, about, num, fine, round, pct, day, dayHuman, dayYear, monthName, periodName, plural, inBank, freqText, rateLine } from './format.js';
+import { esc, money, about, num, fine, round, pct, day, dayHuman, dayYear, spanName, monthName, periodName, plural, inBank, freqText, rateLine } from './format.js';
 import { riskAlert } from './visibility.js';
-import { tabs, rows } from './lists.js';
+import { tabs, rows, fold } from './lists.js';
+import { finder, findBar, isFinding } from './filter.js';
 
 const sign = { income: '+', expense: '−', transfer: '' };
 const accName = (state, id) => esc(D.get(state, id)?.name ?? 'удалённый счёт');
@@ -11,7 +12,7 @@ const payFrom = (state, r) => (D.paidLater(r) ? 'счёт при оплате' :
 const lackNote = (f) => (f.lack ? `<button class="alert warn" data-go="plan" data-part="plan:expense"><b>На расходы без счёта не хватит ${about(f.lack.amount, f.base)}</b><span>Свободные деньги закончатся ${day(f.lack.date)}. Счёт для этих расходов ещё не выбран.</span></button>` : '');
 const missingNote = (missing) => (missing.length ? `<button class="alert warn" data-act="settings" data-part="settings:money"><b>Нет курса ${esc(missing.join(', '))}</b><span>Эти суммы не вошли в итоги. Укажи курс в настройках.</span></button>` : '');
 /** В какой вкладке «Плана» лежит запись. */
-const partOf = (r) => (D.isSubscription(r) ? 'subs' : D.isApprox(r) ? 'approx' : r.kind);
+const partOf = (r) => (D.isSubscription(r) ? 'subs' : r.kind);
 /** Удалённый счёт убирает платежи из прогноза, об этом нельзя молчать. */
 const orphanNote = (state, today) => {
   const rs = D.orphanRules(state, today);
@@ -33,6 +34,20 @@ export const empty = (title, text, btn = '') => `<div class="empty"><p><b>${titl
 
 const ACCESS = { limited: '<em class="soft">доступ ограничен</em>', blocked: '<em>заблокирован</em>' };
 
+const nothing = `<section>${empty('Ничего не нашлось', 'Измени или сбрось фильтр.')}</section>`;
+
+// ---------- группировка ----------
+/** Один переключатель на всех списках с датами. first — как список выглядит без группировки. */
+const byBar = (by, first) => `<div class="seg by" role="group" aria-label="Группировка">${[['', first], ['week', 'По неделям'], ['month', 'По месяцам']].map(([k, t]) => `<button data-act="by" data-k="${k}" aria-pressed="${k === by}">${t}</button>`).join('')}</div>`;
+/** Список по неделям или месяцам с суммами. entries — записи для D.periods(), у каждой html — готовая строка `<li>`, must — её нельзя сворачивать. */
+const byPeriod = (key, { state, today, by }, entries) => {
+  const { base, missing, groups } = D.periods(state, entries, by);
+  const sum = (g) => (g.income || g.expense ? [g.income && `<span class="income">+${about(g.income, base)}</span>`, g.expense && `<span>${g.list.some((e) => e.approx) ? '≈ ' : ''}−${about(g.expense, base)}</span>`].filter(Boolean).join('<br>') : g.transfer ? about(g.transfer, base) : '');
+  const now = by === 'week' ? D.weekOf(today) : `${D.monthOf(today)}-01`;
+  return `${missingNote(missing)}${rows(`${key}-${by}`, groups.map((g, i) => `<li>${fold(`${key}-${by}-${g.key}`, `<span class="main">${spanName(by, g.key, today)}<small>${g.key === now ? `${by === 'week' ? 'эта неделя' : 'этот месяц'}, ` : ''}${g.list.length} ${plural(g.list.length, 'запись', 'записи', 'записей')}</small></span><span class="amt">${sum(g)}</span>`,
+    rows(`${key}-${by}-${g.key}`, g.list.map((e) => e.html), { cls: 'rows inner', must: g.list.map((e) => e.must) }), i === 0)}</li>`))}`;
+};
+
 // ---------- цели ----------
 const goalRow = (today) => ({ goal: g, parts, saved, missing, left, monthly }) => {
   const until = g.date && `${g.date < today ? 'срок был' : 'к'} ${dayYear(g.date)}`;
@@ -42,7 +57,7 @@ const goalRow = (today) => ({ goal: g, parts, saved, missing, left, monthly }) =
     <small>${parts.length ? parts.map((p) => `${esc(p.account.name)}: ${num(p.amount)} ${esc(p.account.currency)}`).join('<br>') : 'пока ничего не отложено'}</small>${g.note ? `<small>${esc(g.note)}</small>` : ''}</span>
     <span class="amt">${about(saved, g.currency)}${g.amount ? `<small>из ${about(g.amount, g.currency)}</small>` : ''}</span></button></li>`;
 };
-const goalRows = (state, today) => { const gs = D.goals(state, today); return gs.length ? rows('goals', gs.map(goalRow(today))) : ''; };
+const goalRows = (state, today, fits = () => true) => { const gs = D.goals(state, today).filter((x) => fits(x.goal)); return gs.length ? rows('goals', gs.map(goalRow(today))) : ''; };
 
 // ---------- Обзор ----------
 /** Денег на счёте хватит, но только вместе с отложенным на цели. */
@@ -180,15 +195,25 @@ const siteLink = (r) => {
   const url = webUrl(r.url);
   return url ? `<a class="site" href="${esc(url)}" target="_blank" rel="noopener noreferrer" aria-label="Открыть сайт: ${esc(r.name)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 5H5v14h14v-5M14 4h6v6M20 4l-9 9"/></svg></a>` : '';
 };
-const subsGroup = (state, today, orphans) => {
-  const subs = D.subscriptions(state, today);
+const subsGroup = (state, today, orphans, fits, none) => {
+  const subs = D.subscriptions(state, today).filter((s) => fits(s.rule));
   const { month, base, missing } = D.monthlyTotal(state, subs.filter((s) => s.next).map((s) => s.rule), today);
   return { n: subs.length, body: `<section id="subs">
     ${subs.some((s) => s.next) ? `<p class="note">В среднем ${about(month, base)} в месяц, ${about(month * 12, base)} в год.${missing.length ? ` Без ${esc(missing.join(', '))}: нет курса.` : ''}</p>` : ''}
-    ${subs.length ? rows('plan-subs', subs.map(({ rule: r, next }) => `<li class="linked"><button class="row ${next ? '' : 'off'}" data-act="rule" data-id="${esc(r.id)}"><span class="main">${esc(r.name)}<small>${freqText(r)}, ${payFrom(state, r)}${r.paused ? ', на паузе' : next ? '' : ', закончилась'}</small>${next ? `<small>${next < today ? 'списание' : 'спишется'} ${next.slice(0, 4) === today.slice(0, 4) ? day(next) : dayYear(next)}</small>` : ''}${next && next < today ? '<em>не отмечено</em>' : ''}${orphans.has(r.id) ? '<em>не в прогнозе, выбери счёт</em>' : ''}${r.note ? `<small>${esc(r.note)}</small>` : ''}</span><span class="amt expense">${sign.expense}${money(D.amountAt(r, today), r.currency)}</span></button>${siteLink(r)}</li>`), { must: subs.map((s) => orphans.has(s.rule.id) || (s.next && s.next < today)) }) : '<p class="note">Музыка, облако, связь: сумма, период, счёт и адрес сервиса.</p>'}
+    ${subs.length ? rows('plan-subs', subs.map(({ rule: r, next }) => `<li class="linked"><button class="row ${next ? '' : 'off'}" data-act="rule" data-id="${esc(r.id)}"><span class="main">${esc(r.name)}<small>${freqText(r)}, ${payFrom(state, r)}${r.paused ? ', на паузе' : next ? '' : ', закончилась'}</small>${next ? `<small>${next < today ? 'списание' : 'спишется'} ${next.slice(0, 4) === today.slice(0, 4) ? day(next) : dayYear(next)}</small>` : ''}${next && next < today ? '<em>не отмечено</em>' : ''}${orphans.has(r.id) ? '<em>не в прогнозе, выбери счёт</em>' : ''}${r.note ? `<small>${esc(r.note)}</small>` : ''}</span><span class="amt expense">${sign.expense}${money(D.amountAt(r, today), r.currency)}</span></button>${siteLink(r)}</li>`), { must: subs.map((s) => orphans.has(s.rule.id) || (s.next && s.next < today)) }) : `<p class="note">${none || 'Музыка, облако, связь: сумма, период, счёт и адрес сервиса.'}</p>`}
     <button class="btn ghost" data-act="subscription">Добавить подписку</button></section>` };
 };
-export const plan = ({ state, today }) => {
+/** План по датам: ещё не отмеченные события прогноза, поэтому суммы по месяцам те же, что в «Прогнозе». */
+const planDates = (app, fits, none) => {
+  const { state, today, months = 6, by } = app;
+  const all = D.planEvents(state, today, months, by).map((e) => ({ ...e, item: D.get(state, e.ruleId ?? e.txId) })).filter((e) => fits(e.item, e.amount)).map((e) => ({ ...e, must: e.late,
+    html: `<li><button class="row" data-act="${e.item.type}" data-id="${esc(e.item.id)}"><time>${day(e.spread ? e.from : e.date)}</time><span class="main">${esc(e.name)}${e.spread ? `<small>понемногу до ${day(e.date)}</small>` : ''}${e.late ? '<em>не отмечено</em>' : ''}</span><span class="amt ${e.kind}">${e.approx ? '≈ ' : sign[e.kind]}${about(e.amount, e.currency)}</span></button></li>` }));
+  const part = (id, name) => { const xs = all.filter((e) => !id || e.kind === id); return { id: id || 'all', name, body: xs.length ? byPeriod(`plan${id}`, app, xs) : `<p class="note">${none || 'Ближайших событий нет.'}</p>` }; };
+  return `${tabs('plan-dates', 'Что показать', [part('', 'Все'), part('expense', 'Расходы'), part('income', 'Доходы'), part('transfer', 'Переводы')])}
+    <p class="note">Здесь то, что ещё не отмечено, на срок прогноза: ${months} ${plural(months, 'месяц', 'месяца', 'месяцев')}. Просроченное стоит сегодняшним днём, доход — самой поздней датой. Переводы в суммы доходов и расходов не входят.</p>`;
+};
+export const plan = (app) => {
+  const { state, today, find, by = '' } = app;
   const rules = D.list(state, 'rule');
   const orphans = new Set(D.orphanRules(state, today).map((r) => r.id));
   const due = D.pending(state, today, D.addMonths(today, 12));
@@ -198,15 +223,21 @@ export const plan = ({ state, today }) => {
   const when = (r) => next[r.id] ?? '9';
   const total = (kind) => D.monthlyTotal(state, rules.filter((r) => r.kind === kind && active(r)), today);
   const partly = Object.fromEntries(due.filter((p) => p.spent).map((p) => [p.rule.id, p]));
-  const group = (kind, hint, rough = false) => {
-    const rs = rules.filter((r) => r.kind === kind && !D.isSubscription(r) && D.isApprox(r) === rough).sort((a, b) => active(b) - active(a) || when(a).localeCompare(when(b)) || a.name.localeCompare(b.name));
+  const fits = finder(state, find, today);
+  const goals = D.list(state, 'goal');
+  const found = [...rules, ...goals].filter((x) => fits(x)).length;
+  const none = isFinding(find) && (found ? 'Здесь ничего не нашлось, посмотри другие вкладки.' : 'Ничего не нашлось. Измени или сбрось фильтр.');
+  // Примерные траты стоят среди обычных расходов, их отличает знак ≈
+  const group = (kind, hint) => {
+    const rs = rules.filter((r) => r.kind === kind && !D.isSubscription(r) && fits(r)).sort((a, b) => active(b) - active(a) || when(a).localeCompare(when(b)) || a.name.localeCompare(b.name));
     return { n: rs.length, body: `<section>
-      ${rs.length ? rows(`plan-${kind}${rough}`, rs.map((r) => {
+      ${rs.length ? rows(`plan-${kind}`, rs.map((r) => {
     const b = r.freq === 'budget' && active(r) ? D.budgetMonth(state, r, D.monthOf(today), today) : null;
     const link = siteLink(r);
+    const rough = D.isApprox(r);
     return `<li${link ? ' class="linked"' : ''}><button class="row ${active(r) ? '' : 'off'}" data-act="rule" data-id="${esc(r.id)}"><span class="main">${esc(r.name)}<small>${freqText(r)}, ${kind === 'transfer' ? `${accName(state, r.accountId)} → ${accName(state, r.toAccountId)}` : payFrom(state, r)}${r.paused ? ', на паузе' : ''}</small>${orphans.has(r.id) ? '<em>не в прогнозе, выбери счёт</em>' : ''}${b ? `<small>потрачено ${num(b.spent)} из ${num(b.planned)} ${esc(r.currency)}</small><progress max="${b.planned}" value="${Math.min(b.spent, b.planned)}" class="${b.spent > b.planned ? 'over' : ''}">${pct(b.spent / b.planned * 100)}</progress>` : ''}${partly[r.id] ? `<small>потрачено ${num(partly[r.id].spent)} ${esc(r.currency)}, осталось ≈ ${num(partly[r.id].amount)}</small>` : ''}${rough && r.note ? `<small>${esc(r.note)}</small>` : ''}</span><span class="amt ${kind}">${rough ? '≈ ' : sign[kind]}${money(D.amountAt(r, today), r.currency)}</span></button>${link}</li>`;
-  }), { must: rs.map((r) => orphans.has(r.id) || next[r.id] < today) }) : `<p class="note">${hint}</p>`}
-      <button class="btn ghost" ${rough ? 'data-act="approx"' : `data-act="rule" data-kind="${kind}"`}>Добавить ${rough ? 'примерную трату' : { income: 'доход', expense: 'расход', transfer: 'перевод' }[kind]}</button></section>` };
+  }), { must: rs.map((r) => orphans.has(r.id) || next[r.id] < today) }) : `<p class="note">${none || hint}</p>`}
+      <button class="btn ghost" data-act="rule" data-kind="${kind}">Добавить ${{ income: 'доход', expense: 'расход', transfer: 'перевод' }[kind]}</button>${kind === 'expense' ? '<button class="btn ghost" data-act="approx">Добавить примерную трату</button>' : ''}</section>` };
   };
   if (!D.list(state, 'account').length) return `<h1 class="title">План</h1>${empty('Сначала нужны счета', 'Доходы и расходы привязаны к счёту, на который они приходят.', '<button class="btn" data-act="account">Добавить счёт</button>')}`;
   // Запись с удалённым счётом не должна прятаться за соседней вкладкой
@@ -217,13 +248,14 @@ export const plan = ({ state, today }) => {
     ${twinNote(state, today)}
     <p class="lead">В среднем за месяц приходит ${about(i, base)}, уходит ${about(e, base)}. ${i >= e ? 'Остаётся' : 'Не хватает'} ${about(Math.abs(i - e), base)}.</p>
     ${missingNote([...new Set([...noRate, ...noRate2])])}
-    ${tabs('plan', 'Раздел плана', [
+    ${by ? orphanNote(state, today) : ''}
+    ${findBar(app, rules.length + goals.length, found)}${byBar(by, 'Записи')}
+    ${by ? planDates(app, fits, none) : tabs('plan', 'Раздел плана', [
     part('income', 'Доходы', group('income', 'Зарплаты, контракты, проценты: всё, что приходит на счета.')),
-    part('expense', 'Расходы', group('expense', 'Аренда, школа, кружки, еда.')),
-    part('subs', 'Подписки', subsGroup(state, today, orphans)),
-    part('approx', 'Примерные', group('expense', 'Подарки, день рождения, отпуск: точной суммы ещё нет, откладывать не нужно, но в прогнозе она будет.', true)),
-    part('goals', 'Цели', { n: D.list(state, 'goal').length, body: `<section id="goals">
-      ${goalRows(state, today) || '<p class="note">Накопления, например на первый взнос. Отложенное лежит на твоих счетах, но в общую сумму и «доступно» не входит.</p>'}
+    part('expense', 'Расходы', group('expense', 'Аренда, школа, кружки, еда. Подарки или отпуск добавь примерной тратой: точной суммы ещё нет, но в прогнозе она будет.')),
+    part('subs', 'Подписки', subsGroup(state, today, orphans, fits, none)),
+    part('goals', 'Цели', { n: goals.filter((g) => fits(g)).length, body: `<section id="goals">
+      ${goalRows(state, today, fits) || `<p class="note">${none || 'Накопления, например на первый взнос. Отложенное лежит на твоих счетах, но в общую сумму и «доступно» не входит.'}</p>`}
       <button class="btn ghost" data-act="goal">Добавить цель</button></section>` }),
     part('transfer', 'Переводы', group('transfer', 'Регулярные переводы между своими счетами, чтобы прогноз по каждому счёту был точным.')),
   ])}`;
@@ -243,17 +275,24 @@ const dueRow = (state, x, today) => {
       <span class="meta">${about ? `<small>${esc(about)}</small>` : ''}${x.state === 'late' ? '<em>срок прошёл</em>' : ''}</span></button>
     ${own ? tick(`data-act="reminded" data-id="${esc(r.id)}"`, x) : ''}</li>`;
 };
-export const remindersView = ({ state, today, dueFilter = '' }) => {
-  const all = D.reminders(state, today).filter((x) => !dueFilter || DUE_FILTER[dueFilter].includes(x.kind));
+export const remindersView = (app) => {
+  const { state, today, dueFilter = '', find, by = '', months = 6 } = app;
+  const fits = finder(state, find, today);
+  // По неделям и месяцам нужны все даты: без повторов суммы дальних месяцев были бы неполными
+  const every = (by ? D.deadlines(state, today, D.endOfMonth(D.addMonths(`${D.monthOf(today)}-01`, months))) : D.reminders(state, today)).filter((x) => !dueFilter || DUE_FILTER[dueFilter].includes(x.kind));
+  const all = every.filter((x) => (x.kind === 'rule' ? fits(x.source.rule, x.source.amount) : fits(x.kind === 'own' ? x.source : { name: x.name })));
+  const ahead = all.filter((x) => x.date >= today);
   const near = D.addDays(today, D.NEAR_DAYS);
   const part = (title, xs) => (xs.length ? `<section><h2>${title}</h2>${rows(title, xs.map((x) => dueRow(state, x, today)), { must: xs.map((x) => x.date < today) })}</section>` : '');
-  const done = !dueFilter || dueFilter === 'own' ? D.doneReminders(state) : [];
+  const done = !dueFilter || dueFilter === 'own' ? D.doneReminders(state).filter((r) => fits(r)) : [];
   return `<h1 class="title">Напоминания</h1>
     <div class="seg" role="group" aria-label="Фильтр">${[['', 'Все'], ['rule', 'Расходы'], ['law', 'Декларации'], ['own', 'Свои']].map(([k, t]) => `<button data-act="dueFilter" data-k="${k}" aria-pressed="${k === dueFilter}">${t}</button>`).join('')}</div>
+    ${findBar(app, every.length, all.length + done.length)}${byBar(by, 'По срокам')}
     ${part('Просрочено', all.filter((x) => x.date < today))}
-    ${part(`Ближайшие ${D.NEAR_DAYS} дней`, all.filter((x) => x.date >= today && x.date <= near))}
-    ${part('Дальше', all.filter((x) => x.date > near))}
-    ${all.length ? '' : `<section>${empty('Сроков нет', 'Расходы из плана и декларации появятся здесь сами. Всё остальное, например продлить документ, добавь отдельно.')}</section>`}
+    ${by && ahead.length ? `<section>${byPeriod('due', app, ahead.map((x) => ({ date: x.date, kind: 'expense', ...(x.kind === 'rule' && { amount: x.source.amount, currency: x.source.rule.currency }), html: dueRow(state, x, today) })))}</section>` : ''}
+    ${by ? '' : part(`Ближайшие ${D.NEAR_DAYS} дней`, all.filter((x) => x.date >= today && x.date <= near))}
+    ${by ? '' : part('Дальше', all.filter((x) => x.date > near))}
+    ${all.length ? '' : isFinding(find) ? nothing : `<section>${empty('Сроков нет', 'Расходы из плана и декларации появятся здесь сами. Всё остальное, например продлить документ, добавь отдельно.')}</section>`}
     ${done.length ? `<details class="more"><summary>Сделано: ${done.length}</summary>${rows('done', done.map((r) => `<li><button class="row off" data-act="remind" data-id="${esc(r.id)}"><time>${day(r.start)}</time><span class="main">${esc(r.name)}</span></button></li>`))}</details>` : ''}
     <section><button class="btn" data-act="remind">Добавить напоминание</button>
       <button class="btn ghost" data-act="laws">Декларации и их сроки</button>
@@ -261,24 +300,30 @@ export const remindersView = ({ state, today, dueFilter = '' }) => {
 };
 
 // ---------- Операции ----------
+/** Строка операции. dated — дата в самой строке: в группе по неделям или месяцам дней несколько. */
+const opRow = (state, t, rates, dated) => {
+  const a = D.get(state, t.accountId); const b = D.get(state, t.toAccountId);
+  const title = t.kind === 'transfer' ? `${accName(state, t.accountId)} → ${accName(state, t.toAccountId)}` : esc(t.note || t.category || (t.kind === 'income' ? 'Доход' : 'Расход'));
+  const deal = t.kind === 'transfer' && D.dealRate(t.amount, a?.currency, t.toAmount, b?.currency, rates);
+  const sub = t.kind === 'transfer' ? [t.route, deal && `курс ${rateLine(deal)}`, t.loss != null ? `потери ${pct(t.loss)}` : '', t.fee ? `комиссия ${fine(t.fee)} ${t.feeCurrency ?? a?.currency ?? ''}` : '', t.note].filter(Boolean).map(esc).join(', ') : `${t.note && t.category ? `${esc(t.category)}, ` : ''}${accName(state, t.accountId)}${D.exchangeOf(state, t) ? ', через обмен' : ''}`;
+  return `<li><button class="row" data-act="tx" data-id="${esc(t.id)}">${dated ? `<time>${day(t.date)}</time>` : ''}<span class="main">${title}<small>${sub}</small></span><span class="amt ${t.kind}">${sign[t.kind]}${money(t.amount, a?.currency ?? '')}${t.kind === 'transfer' ? `<small>${money(t.toAmount, b?.currency ?? '')}</small>` : ''}</span></button></li>`;
+};
 /** Сколько операций видно сразу. Лента по дням на вкладки не делится. */
 export const OPS = 15;
-export const operations = ({ state, today, filter = '', limit = OPS }) => {
-  const all = D.list(state, 'tx').filter((t) => !filter || t.kind === filter).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : b.updatedAt - a.updatedAt));
+export const operations = (app) => {
+  const { state, today, filter = '', limit = OPS, find, by = '' } = app;
+  const kinds = D.list(state, 'tx').filter((t) => !filter || t.kind === filter);
+  const fits = finder(state, find, today);
+  const all = kinds.filter((t) => fits(t)).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : b.updatedAt - a.updatedAt));
   const seg = `<div class="seg" role="group" aria-label="Фильтр">${[['', 'Все'], ['expense', 'Расходы'], ['income', 'Доходы'], ['transfer', 'Переводы']].map(([k, t]) => `<button data-act="filter" data-k="${k}" aria-pressed="${k === filter}">${t}</button>`).join('')}</div>`;
   const rates = D.ratesOf(state);
   const stats = filter === 'transfer' ? D.routeStats(state) : [];
-  const groups = Object.entries(all.slice(0, limit).reduce((g, t) => { (g[t.date] ??= []).push(t); return g; }, {}));
-  return `<h1 class="title">Операции</h1>${seg}${aheadNote(state, today)}
+  const line = (t) => opRow(state, t, rates, !!by);
+  const groups = by ? [] : Object.entries(all.slice(0, limit).reduce((g, t) => { (g[t.date] ??= []).push(t); return g; }, {}));
+  return `<h1 class="title">Операции</h1>${seg}${findBar(app, kinds.length, all.length)}${byBar(by, 'По дням')}${aheadNote(state, today)}
     ${stats.length ? `<section><h2>Потери по маршрутам</h2>${rows('routes', stats.map((s) => `<li class="row static"><span class="main">${esc(s.route)}<small>${s.from} → ${s.to}, ${s.n} ${plural(s.n, 'перевод', 'перевода', 'переводов')}</small></span><span class="amt num">${pct(s.avg)}</span></li>`))}</section>` : ''}
     ${filter === 'transfer' && D.list(state, 'account').length > 1 ? '<button class="btn ghost" data-act="compare">Сравнить способы перевода</button>' : ''}
     ${filter === 'income' ? '<button class="btn ghost" data-act="incomes">Доходы и декларации</button>' : ''}
-    ${groups.map(([d, ts]) => `<section class="day"><h2>${dayHuman(d)}${d > today ? ', запланировано' : ''}</h2><ul class="rows">${ts.map((t) => {
-    const a = D.get(state, t.accountId); const b = D.get(state, t.toAccountId);
-    const title = t.kind === 'transfer' ? `${accName(state, t.accountId)} → ${accName(state, t.toAccountId)}` : esc(t.note || t.category || (t.kind === 'income' ? 'Доход' : 'Расход'));
-    const deal = t.kind === 'transfer' && D.dealRate(t.amount, a?.currency, t.toAmount, b?.currency, rates);
-    const sub = t.kind === 'transfer' ? [t.route, deal && `курс ${rateLine(deal)}`, t.loss != null ? `потери ${pct(t.loss)}` : '', t.fee ? `комиссия ${fine(t.fee)} ${t.feeCurrency ?? a?.currency ?? ''}` : '', t.note].filter(Boolean).map(esc).join(', ') : `${t.note && t.category ? `${esc(t.category)}, ` : ''}${accName(state, t.accountId)}${D.exchangeOf(state, t) ? ', через обмен' : ''}`;
-    return `<li><button class="row" data-act="tx" data-id="${esc(t.id)}"><span class="main">${title}<small>${sub}</small></span><span class="amt ${t.kind}">${sign[t.kind]}${money(t.amount, a?.currency ?? '')}${t.kind === 'transfer' ? `<small>${money(t.toAmount, b?.currency ?? '')}</small>` : ''}</span></button></li>`;
-  }).join('')}</ul></section>`).join('') || empty('Операций пока нет', 'Нажми «плюс» внизу, чтобы записать расход, доход или перевод.')}
-    ${all.length > limit ? '<button class="btn ghost" data-act="more">Показать ещё</button>' : ''}`;
+    ${groups.map(([d, ts]) => `<section class="day"><h2>${dayHuman(d)}${d > today ? ', запланировано' : ''}</h2><ul class="rows">${ts.map(line).join('')}</ul></section>`).join('') || (by && all.length ? `<section>${byPeriod('ops', app, all.map((t) => ({ date: t.date, kind: t.kind, amount: t.amount, currency: D.get(state, t.accountId)?.currency, html: line(t) })))}<p class="note">Суммы пересчитаны по сегодняшнему курсу. Переводы между своими счетами в них не входят.</p></section>` : '') || (isFinding(find) ? nothing : '') || empty('Операций пока нет', 'Нажми «плюс» внизу, чтобы записать расход, доход или перевод.')}
+    ${!by && all.length > limit ? '<button class="btn ghost" data-act="more">Показать ещё</button>' : ''}`;
 };

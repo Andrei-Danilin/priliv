@@ -43,7 +43,7 @@ const OPEN = { rule: (a, rule) => ruleForm(a, { rule }), tx: (a, tx) => txForm(a
 
 const app = {
   state: D.emptyState(), vault: null, cfg: null, ai: null, inbox: D.emptyState(), demo: false, tab: 'home', today: D.localToday(),
-  months: Number(local.get('months', 6)) || 6, focus: '', filter: '', limit: OPS, sync: { status: 'off', text: '' }, unsaved: '',
+  months: Number(local.get('months', 6)) || 6, by: local.get('by', ''), focus: '', filter: '', find: {}, findOpen: false, limit: OPS, sync: { status: 'off', text: '' }, unsaved: '',
   commit(fn, message) {
     app.state = fn(app.state);
     render(); persist(); scheduleSync();
@@ -122,10 +122,22 @@ const draw = () => {
       <p class="note">Данные на месте. Если это началось после правок агента, отмени их: настройки, вкладка «Данные», «Правки агента», «Журнал». Там же можно сохранить зашифрованную копию.</p></section>` };
   }
 };
+/** Пока вводят в фильтр, его поле остаётся в странице: иначе на iPhone закрылась бы клавиатура. Остальной экран обновляется вокруг. */
+const show = (html) => {
+  const bar = document.activeElement?.closest('main > .find');
+  const next = document.createElement('template'); next.innerHTML = html;
+  const nodes = [...next.content.childNodes];
+  const at = bar ? nodes.findIndex((n) => n.className === 'find') : -1;
+  if (at < 0) { main.replaceChildren(...nodes); return; }
+  for (const n of [...main.childNodes]) if (n !== bar) n.remove();
+  bar.before(...nodes.slice(0, at)); bar.after(...nodes.slice(at + 1));
+};
+/** Панель фильтра рисуется заново, только когда в ней не вводят. */
+const redraw = () => { if (main.contains(document.activeElement)) document.activeElement.blur(); render(); };
 const render = () => {
   app.today = D.localToday();
   const { html, due } = draw();
-  main.innerHTML = html;
+  show(html);
   document.querySelectorAll('nav [data-go], .top [data-go]').forEach((b) => (b.dataset.go === app.tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
   $('.bell b').textContent = due > 99 ? '99+' : due; $('.bell b').hidden = !due;
   $('.bell').setAttribute('aria-label', due ? `Напоминания, срочных: ${due}` : 'Напоминания');
@@ -140,7 +152,7 @@ const updateChrome = () => {
   const s = $('#sync'); s.className = `sync ${app.unsaved ? 'error' : app.sync.status}`;
   s.querySelector('span').textContent = app.demo ? 'Пример' : app.unsaved ? 'Не сохранено на устройстве' : onDrive() && app.sync.status === 'ok' ? 'Сохранено на Drive' : SYNC[app.sync.status];
 };
-const go = (tab) => { app.tab = tab; app.limit = OPS; refold(); render(); window.scrollTo(0, 0); };
+const go = (tab) => { app.tab = tab; app.limit = OPS; app.find = {}; app.findOpen = false; refold(); redraw(); window.scrollTo(0, 0); };
 
 // ---------- сохранение ----------
 let queue = Promise.resolve(); let retry;
@@ -663,14 +675,22 @@ const ACTIONS = {
   months: (d) => { app.months = Number(d.n); local.set('months', d.n); render(); },
   focus: (d) => { app.focus = d.id; const x = $('.chips.scroll')?.scrollLeft; render(); if ($('.chips.scroll')) $('.chips.scroll').scrollLeft = x; },
   filter: (d) => { app.filter = d.k; app.limit = OPS; render(); },
+  by: (d) => { app.by = d.k; local.set('by', d.k); app.limit = OPS; render(); },
+  findOpen: () => { app.findOpen = !app.findOpen; redraw(); },
+  findClear: () => { app.find = {}; app.findOpen = false; app.limit = OPS; redraw(); },
   more: () => { app.limit += 50; render(); },
 };
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-act],[data-go]');
   if (!b || b.closest('#sheet')) return;
-  if (b.dataset.part) pick(b.dataset.part);
+  if (b.dataset.part) { pick(b.dataset.part); if (b.dataset.go) app.by = ''; } // предупреждение ведёт к записи, а она стоит во вкладке списка
   if (b.dataset.go) go(b.dataset.go); else ACTIONS[b.dataset.act](b.dataset);
 });
+main.addEventListener('input', (e) => {
+  if (!e.target.closest('.find')) return;
+  app.find = { ...app.find, [e.target.name]: e.target.value }; app.limit = OPS; render();
+});
+main.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('.find input')) e.target.blur(); });
 $('#sheet').addEventListener('click', (e) => { if (e.target === e.currentTarget) dismiss(); });
 $('#sheet').addEventListener('mousedown', (e) => { if (e.target === e.currentTarget) e.preventDefault(); }); // курсор остаётся в поле
 // Второй Escape подряд Chrome не даёт отменить в событии cancel и закрывает лист сам, поэтому клавишу ловим раньше

@@ -28,6 +28,8 @@ export const addMonths = (s, n) => {
   return `${ny}-${pad(nm)}-${pad(Math.min(d, daysInMonth(ny, nm)))}`;
 };
 export const endOfMonth = (s) => { const [y, m] = parts(s); return `${y}-${pad(m)}-${pad(daysInMonth(y, m))}`; };
+/** Понедельник той же недели. */
+export const weekOf = (s) => addDays(s, -((new Date(ms(s)).getUTCDay() + 6) % 7));
 const maxDate = (a, b) => (a > b ? a : b);
 
 // ---------- состояние ----------
@@ -699,7 +701,7 @@ export const forecast = (state, today, months) => {
     const got = tx.kind === 'transfer' && byId[tx.toAccountId] ? toBase(tx.toAmount, byId[tx.toAccountId].currency) : 0;
     const [payer, paid] = feeDebit(state, tx) ?? [];
     const fee = byId[payer] ? toBase(-paid, byId[payer].currency) : 0;
-    events.push({ date: tx.date, kind: tx.kind, name: tx.note || tx.category || 'Перевод', value: tx.kind === 'transfer' ? v - got + fee : v, amount: tx.amount, currency: byId[tx.accountId].currency });
+    events.push({ date: tx.date, kind: tx.kind, name: tx.note || tx.category || 'Перевод', value: tx.kind === 'transfer' ? v - got + fee : v, amount: tx.amount, currency: byId[tx.accountId].currency, txId: tx.id });
   }
 
   for (const p of pending(state, today, end)) {
@@ -737,7 +739,7 @@ export const forecast = (state, today, months) => {
       if (!b || b.open <= 0 || b.to < today) continue;
       const from = maxDate(b.from, today);
       const days = diffDays(from, b.to) + 1;
-      const ev = { date: b.to, spread: true, kind: 'expense', name: rule.name, amount: b.open, currency: rule.currency, ruleId: rule.id };
+      const ev = { date: b.to, from, spread: true, kind: 'expense', name: rule.name, amount: b.open, currency: rule.currency, ruleId: rule.id };
       if (acc) {
         const v = inAccount(b.open, rule.currency, acc);
         for (let i = 0; i < days; i++) add(acc.id, addDays(from, i), -v / days);
@@ -794,6 +796,40 @@ export const forecast = (state, today, months) => {
     monthRows.push({ month, income: sum('income'), expense: sum('expense'), approx: add(ev.filter((e) => e.approx)), loss: sum('transfer'), end: total[last], endFree: free[last], events: ev });
   }
   return { base, dates, total, free, startTotal, startFree, reserved, accounts: perAccount, months: monthRows, missing: [...missing], unassigned: byMonth(unassigned), lack: firstLack(short, dates) };
+};
+
+/** События прогноза по дате. Для недель бюджет делится по дням: иначе весь он достался бы последней неделе месяца. */
+export const planEvents = (state, today, months, by) => forecast(state, today, months).months.flatMap((m) => m.events).flatMap((e) => {
+  if (by !== 'week' || !e.spread) return [e];
+  const days = diffDays(e.from, e.date) + 1;
+  const out = [];
+  for (let from = e.from; from <= e.date; from = addDays(weekOf(from), 7)) {
+    const last = addDays(weekOf(from), 6);
+    const date = last < e.date ? last : e.date;
+    out.push({ ...e, from, date, amount: (e.amount * (diffDays(from, date) + 1)) / days });
+  }
+  return out;
+}).sort((a, b) => a.date.localeCompare(b.date));
+
+/**
+ * Записи по неделям или месяцам: { base, missing, groups: [{ key — первый день, list, income, expense, transfer }] }, суммы в валюте итогов по сегодняшнему курсу.
+ * entries — [{ date, kind, amount, currency }], группы идут в порядке записей. Запись без суммы (срок, напоминание) в суммы не входит.
+ */
+export const periods = (state, entries, by) => {
+  const base = get(state, 'settings')?.base ?? 'USD';
+  const rates = ratesOf(state);
+  const missing = new Set();
+  const groups = new Map();
+  for (const e of entries) {
+    const key = by === 'week' ? weekOf(e.date) : `${monthOf(e.date)}-01`;
+    if (!groups.has(key)) groups.set(key, { key, list: [], income: 0, expense: 0, transfer: 0 });
+    const g = groups.get(key);
+    g.list.push(e);
+    if (e.amount === undefined || !e.currency) continue; // счёт удалён: валюта неизвестна
+    const v = convert(e.amount, e.currency, base, rates);
+    if (v === null) missing.add(rates[e.currency] ? base : e.currency); else g[e.kind] += v;
+  }
+  return { base, missing: [...missing], groups: [...groups.values()] };
 };
 
 /** Расходы без счёта по месяцам и валютам: сколько приготовить и к какому дню. */
