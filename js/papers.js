@@ -41,25 +41,24 @@ export const papersSheet = (app, accountId) => {
   };
   const docRow = (d) => `<li><button type="button" class="row" data-doc="${esc(d.id)}"><span class="main">${esc(d.name)}<small>${esc(label('doc', 'kind', d.kind))}, ${d.kind === 'statement' ? `${dayYear(d.from)} – ${dayYear(d.to)}` : dayYear(d.date)}</small></span></button></li>`;
   const s = sheet({
-    title: D.itemName(acc), back: () => papersSheet(app, accountId),
+    title: D.itemName(acc), add: 'Добавить условие или документ', back: () => papersSheet(app, accountId),
     body: tabs(`papers-${accountId}`, 'Условия или документы', [{ id: 'terms', name: 'Условия', n: terms.length, body: `<section>${terms.length ? rows(`terms-${accountId}`, terms.map(termRow), { must: terms.map((t) => !old(t) && (t.warn || !t.confirmed)) }) : `<p class="note">${once ? 'Внеси гарантию или срок возврата.' : plan ? 'Внеси цену, правила продления и отказа.' : 'Внеси комиссии, лимиты и ограничения из тарифов счёта.'}</p>`}
-        <button type="button" class="btn ghost" data-new="term">Добавить условие</button>
         ${app.demo || once ? '' : '<button type="button" class="btn ghost" data-new="web">Проверить условия в интернете</button>'}</section>` }, { id: 'docs', name: 'Документы', n: docs.length, body: `<section>${docs.length ? rows(`docs-${accountId}`, docs.map(docRow)) : '<p class="note">Приложи договор, тарифы, выписку или справку, чтобы источник всегда был под рукой.</p>'}
-        <button type="button" class="btn ghost" data-new="doc">Добавить документ</button>
         ${plan ? '' : '<button type="button" class="btn ghost" data-new="csv">Загрузить выписку CSV</button>'}
         ${app.demo || once ? '' : '<button type="button" class="btn ghost" data-new="read">Прочитать PDF или фото</button>'}</section>` }]),
   });
   s.form.addEventListener('click', (e) => {
     const b = e.target.closest('[data-term],[data-doc],[data-new]');
     if (!b) return;
-    const { term, doc, new: add } = b.dataset;
+    const { term, doc } = b.dataset;
+    const add = b.dataset.new || (s.form.querySelector('[data-tab=terms]').ariaPressed === 'true' ? 'term' : 'doc'); // кнопка в шапке добавляет в открытую вкладку
     // Загрузка идёт в несколько листов, в конце последний закрывается сам (shut)
     if (add === 'csv') over(() => importSheet(app, accountId, shut));
     else if (add === 'read') over(() => readerSheet(app, accountId, shut));
     else if (add === 'web') {
       const service = D.get(app.state, acc.serviceId);
       over(() => webReview(app, service ? { serviceId: service.id } : placeOf(acc), service?.name ?? (plan ? acc.name : ''), shut));
-    } else if (term || add === 'term') over(() => termForm(app, accountId, D.get(app.state, term)));
+    } else if (term || (!doc && add === 'term')) over(() => termForm(app, accountId, D.get(app.state, term)));
     else over(() => docForm(app, accountId, D.get(app.state, doc)));
   });
 };

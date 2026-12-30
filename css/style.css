@@ -166,10 +166,10 @@ details .tr { cursor: pointer; list-style: none; } details .tr::-webkit-details-
 .sub li > :first-child { color: var(--soft); font-size: 14px; }
 
 nav { position: fixed; inset: auto 0 0; display: flex; justify-content: center; background: var(--surface); border-top: 1px solid var(--line); padding: 6px 6px calc(6px + env(safe-area-inset-bottom)); }
-nav button { flex: 1; max-width: 124px; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 5px 0; font-size: 12px; font-weight: 550; color: var(--soft); }
+nav button { flex: 1 1 auto; max-width: 124px; white-space: nowrap; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 5px 0; font-size: 12px; font-weight: 550; color: var(--soft); }
 nav svg { width: 25px; height: 25px; }
 nav [aria-current] { color: var(--main); }
-nav .plus { flex: none; width: 58px; height: 50px; justify-content: center; border-radius: 16px; background: var(--main); color: var(--on-main); margin: 0 6px; }
+nav .plus { flex: none; min-width: 84px; color: var(--ink); } nav .plus svg { width: 54px; height: 29px; padding: 3px 0; border-radius: 10px; background: var(--main); color: var(--on-main); margin: -2px 0; }
 
 dialog { width: 100%; max-width: 620px; max-height: 94dvh; margin: auto auto 0; padding: 0; border: 0; border-radius: 18px 18px 0 0; background: var(--bg); color: var(--ink); }
 dialog::backdrop { background: rgb(9 15 28 / .5); }
@@ -209,6 +209,8 @@ dialog header .link { white-space: nowrap; }
 /* сумма показанных записей над списком */
 .sum { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin: 12px 0; font-size: 17px; } .sum small { display: block; font-size: 15px; color: var(--soft); }
 .sum b { flex: none; max-width: 60%; font-weight: 650; text-align: right; } .sum b span:not([class]), .sum b .income { display: block; }
+[data-top] { margin-bottom: 16px; } [data-top] .seg + .seg { margin-top: 10px; }
+.titled { display: flex; align-items: center; justify-content: space-between; } .titled h2 { margin: 0; }
 .found { display: flex; align-items: center; justify-content: space-between; margin: 0; } .found .link { padding: 0 8px; font-size: 17px; }
 .big { display: block; }
 .big .line { display: flex; align-items: baseline; gap: 8px; border-bottom: 2px solid var(--line); }
@@ -240,7 +242,7 @@ dialog header .link { white-space: nowrap; }
   @keyframes spin { to { transform: rotate(1turn); } }
   @keyframes up { from { transform: translateY(40px); opacity: 0; } }
 }
-@media (max-width: 380px) { .now h1 { font-size: 38px; } .table { font-size: 15px; } .tr { padding: 12px 10px; } }
+@media (max-width: 380px) { nav button { font-size: 11px; font-weight: 500; } .seg.by button { font-size: 13px; } .now h1 { font-size: 38px; } .table { font-size: 15px; } .tr { padding: 12px 10px; } }
 .brief { display: grid; grid-template-columns: 1fr auto; }
 .brief > .link { min-width: 56px; padding: 0 14px 0 4px; align-self: start; }
 .brief .line { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }

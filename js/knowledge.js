@@ -40,10 +40,9 @@ export const knowledgeSheet = (app) => {
       : `<p class="note">${all.length ? 'Ничего не нашлось. Попробуй другое слово или тему.' : EMPTY}</p>`;
   };
   const s = sheet({
-    title: 'База знаний',
+    title: 'База знаний', add: 'Добавить запись',
     body: `${input('Поиск', 'q', '', 'type="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" placeholder="Например, комиссия или срок"')}
       <div data-topics>${topicChips(topics(all), '')}</div>
-      <button type="button" class="btn ghost" data-new>Добавить запись</button>
       <div class="two even"><button type="button" class="btn ghost" data-export>Выгрузить всё</button><button type="button" class="btn ghost" data-agent>Правки агента</button></div>
       <p class="note">Файл со всеми данными, чтобы агент их проверил. Не зашифрован, гражданств, резидентств и подач в нём нет, кроме отмеченных «Агенту можно читать».</p>
       <div data-found role="status"></div>`,

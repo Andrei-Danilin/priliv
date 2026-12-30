@@ -52,13 +52,14 @@ export const watchFiles = (page) => {
 
 /**
  * Нижний лист с формой. onSave(values) бросает Error с текстом — он показывается в форме. false из onSave и onDelete оставляет лист открытым.
+ * add — подпись кнопки «Добавить» в шапке листа со списком, её нажатие ловит сам лист по [data-new].
  * back() вызывается, когда закрылся лист, открытый поверх этого: список пересобирает себя, форма обновляет то, что могло измениться.
  */
-export const sheet = ({ title, body, save = 'Сохранить', onSave, onDelete, sure = 'Точно удалить?', onInput, focus, back }) => {
+export const sheet = ({ title, body, save = 'Сохранить', onSave, onDelete, sure = 'Точно удалить?', onInput, focus, back, add }) => {
   const d = dlg();
   if (!d.open) { levels.length = 0; d.replaceChildren(); }
   const form = Object.assign(document.createElement('form'), { method: 'dialog', noValidate: true });
-  form.innerHTML = `<header><button type="button" class="link" data-close>Отмена</button><h2>${esc(title)}</h2>${onSave ? `<button type="submit" class="link strong">${save}</button>` : '<span></span>'}</header>
+  form.innerHTML = `<header><button type="button" class="link" data-close>Отмена</button><h2>${esc(title)}</h2>${onSave ? `<button type="submit" class="link strong">${save}</button>` : add ? `<button type="button" class="link strong" data-new aria-label="${esc(add)}">Добавить</button>` : '<span></span>'}</header>
     <p class="err" role="alert" hidden></p>
     <div class="body">${body}${onDelete ? '<button type="button" class="btn danger" data-del>Удалить</button>' : ''}</div>`;
   const err = form.querySelector('.err');

@@ -116,7 +116,13 @@ export const shutAll = async (p) => { while (await S(p).isVisible()) await p.cli
 export const save = async (p) => { await S(p).locator('[type=submit]').click(); await S(p).waitFor({ state: 'hidden' }); };
 export const PW = 'длинный пароль 123';
 export const fresh = async (o) => { const p = await mk(o); await p.goto(U); await p.fill('[name=password]', PW); await p.fill('[name=again]', PW); await p.locator('#gate .check span').first().click(); await p.click('#gate [type=submit]'); await p.locator('text=Начни со счетов').waitFor(); return p; };
-export const acc = async (p, n, b) => { await p.locator('main [data-act=account]').last().click(); await p.fill('#sheet [name=name]', n); await p.fill('#sheet [name=balance]', b); await save(p); };
+/** «Добавить счёт»: на пустом «Обзоре» и у заголовка «Счета». */
+export const NEW_ACC = 'main [data-act=account]:not([data-id])';
+/** Добавить «плюсом»: он создаёт то, что открыто. id — вкладка «Плана», которую сначала открыть. */
+export const plus = async (p, id) => { if (id) await p.click(`main [data-tab=${id}]`); await p.click('nav .plus'); };
+/** Кнопка в шапке листа условий и документов добавляет в открытую вкладку: terms или docs. */
+export const addPaper = async (p, id) => { await tab(p, id); await p.click('#sheet header [data-new]'); };
+export const acc = async (p, n, b) => { await p.locator(NEW_ACC).click(); await p.fill('#sheet [name=name]', n); await p.fill('#sheet [name=balance]', b); await save(p); };
 export const main = (p) => p.locator('main').innerText();
 export const delAcc = async (p, n) => { await p.locator('main [data-act=account]', { hasText: n }).click(); await p.click('#sheet [data-del]'); const sure = await p.locator('#sheet [data-del]').innerText(); await p.click('#sheet [data-del]'); await S(p).waitFor({ state: 'hidden' }); return sure; };
 export const pick = (p, name, text) => p.locator(`#sheet [name=${name}] + span`, { hasText: text }).click();

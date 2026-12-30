@@ -9,7 +9,7 @@ import { isCurrency } from './schema.js';
 import { restorePlan } from './changes.js';
 import { fetchRates, complete, ARS_SOURCES } from './rates.js';
 import { esc, field, day } from './format.js';
-import { home, plan, forecastView, remindersView, chartData, operations, OPS } from './views.js';
+import { home, plan, forecastView, remindersView, chartData, operations, OPS, plusFor } from './views.js';
 import { tabs, pick, refold, watchLists } from './lists.js';
 import { incomesSheet, lawsSheet, lawForm, filingSheet, moneySheet } from './incomes.js';
 import { goalForm } from './goals.js';
@@ -151,13 +151,16 @@ const render = () => {
   document.querySelectorAll('nav [data-go], .top [data-go]').forEach((b) => (b.dataset.go === app.tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
   $('.bell b').textContent = due > 99 ? '99+' : due; $('.bell b').hidden = !due;
   $('.bell').setAttribute('aria-label', due ? `Напоминания, срочных: ${due}` : 'Напоминания');
-  updateChrome();
+  updateChrome(); showPlus();
   const c = $('#chart');
   if (c) drawChart(c, chartData(app));
 };
 const SYNC = { off: 'Только здесь', busy: 'Синхронизация', ok: 'Сохранено на GitHub', wait: 'Ждёт отправки', error: 'Не синхронизировано', login: 'Войти в Google' };
 const onDrive = () => app.cfg?.type === 'drive';
 const place = () => (onDrive() ? 'Google Drive' : 'GitHub');
+/** «Плюс» добавляет то, что открыто на экране. Вкладки «Плана» переключаются без перерисовки, поэтому открытую берём со страницы. */
+const plus = () => plusFor(app, main.querySelector(':scope > .tabs > .seg [aria-pressed=true]')?.dataset.tab);
+const showPlus = () => { const { label } = plus(); $('.plus span').textContent = label; $('.plus').setAttribute('aria-label', `Добавить: ${label}`); };
 const updateChrome = () => {
   const s = $('#sync'); s.className = `sync ${app.unsaved ? 'error' : app.sync.status}`;
   s.querySelector('span').textContent = app.demo ? 'Пример' : app.unsaved ? 'Не сохранено на устройстве' : onDrive() && app.sync.status === 'ok' ? 'Сохранено на Drive' : SYNC[app.sync.status];
@@ -660,11 +663,12 @@ const ACTIONS = {
   account: (d) => accountForm(app, D.get(app.state, d.id)),
   bank: (d) => bankForm(app, { service: D.get(app.state, d.id) }),
   tx: (d) => txForm(app, { tx: D.get(app.state, d.id) }),
-  add: () => txForm(app),
+  add: () => { const { act, kind } = plus(); ACTIONS[act]({ kind }); },
+  operation: (d) => txForm(app, { kind: d.kind }),
+  planned: (d) => ruleForm(app, { kind: d.kind, fact: true, kinds: !d.kind }),
   ahead: () => aheadSheet(app),
   compare: () => compareSheet(app),
-  subscription: () => ruleForm(app, { preset: { category: D.SUBSCRIPTIONS } }),
-  approx: () => ruleForm(app, { preset: { approx: true, interval: 12 } }),
+  subscription: () => ruleForm(app, { fact: true, preset: { category: D.SUBSCRIPTIONS } }),
   group: (d) => (d.id ? groupSheet(app, d.id) : newGroup(app, { kind: d.kind })),
   goal: (d) => goalForm(app, D.get(app.state, d.id)),
   knowledge: () => knowledgeSheet(app),
@@ -678,7 +682,7 @@ const ACTIONS = {
   notices: (d) => { setSeen(d.open ? seenNow(notices(app)) : ''); render(); },
   span: (d) => { app.span = d.k; render(); },
   dueFilter: (d) => { app.dueFilter = d.k; render(); },
-  rule: (d) => ruleForm(app, { rule: D.get(app.state, d.id), kind: d.kind }),
+  rule: (d) => ruleForm(app, { rule: D.get(app.state, d.id) }),
   confirm: (d) => confirmDue(app, D.get(app.state, d.id), d.date),
   due: (d) => dueSheet(app, D.get(app.state, d.id), d.date),
   topup: (d) => {
@@ -710,6 +714,7 @@ $('#sheet').addEventListener('mousedown', (e) => { if (e.target === e.currentTar
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.isComposing && $('#sheet').open) { e.preventDefault(); dismiss(); } });
 watchFiles(document);
 watchLists(document);
+document.addEventListener('click', (e) => { if (e.target.closest('main [data-tab]')) showPlus(); }); // после watchLists: вкладка уже переключена
 document.addEventListener('visibilitychange', () => {
   if (!app.vault || document.body.classList.contains('locked')) return;
   if (document.visibilityState === 'hidden') { if (dirty) runSync(); } else { if (app.today !== D.localToday()) render(); pickUp(); updateRates(); runSync(); }

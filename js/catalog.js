@@ -15,7 +15,7 @@ export const CHECK = { unconfirmed: '<em class="soft">не подтвержде�
 
 /** Список: запись открывается поверх него, после неё список собирается заново (again). */
 const listSheet = (again, title, items, row, hint, add, open) => {
-  const s = sheet({ title, back: again, body: `${items.length ? rows(title, items.map((i) => `<li><button type="button" class="row" data-id="${esc(i.id)}">${row(i)}</button></li>`)) : `<p class="note">${hint}</p>`}<button type="button" class="btn ghost" data-new>${add}</button>` });
+  const s = sheet({ title, back: again, add, body: `${items.length ? rows(title, items.map((i) => `<li><button type="button" class="row" data-id="${esc(i.id)}">${row(i)}</button></li>`)) : `<p class="note">${hint}</p>`}` });
   s.form.addEventListener('click', (e) => { const b = e.target.closest('[data-id],[data-new]'); if (b) over(() => open(b.dataset.id)); });
 };
 

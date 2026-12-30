@@ -2,12 +2,12 @@
 import * as D from './domain.js';
 import { TYPES, webUrl } from './schema.js';
 import { esc, field, money, day, plural, about } from './format.js';
-import { sheet, input, select, chips, area, check, showIf, uid, NUM } from './sheet.js';
+import { sheet, over, input, select, chips, area, check, seg, showIf, uid, NUM } from './sheet.js';
 import { assist } from './assist.js';
 import { rows } from './lists.js';
 import { guessCategory, remindDate } from './hints.js';
 import { repeatFields, repeatInputs, readRepeat } from './repeat.js';
-import { duePreset, lastPayment, readRule } from './entry.js';
+import { duePreset, factPreset, lastPayment, readRule } from './entry.js';
 import { accOpts, groupSelect, remindBlock, KEPT } from './parts.js';
 import { txForm } from './txform.js';
 
@@ -88,7 +88,8 @@ const sureText = (state, ruleId, today) => {
   if (D.papersOf(state, ruleId).length) return `Точно удалить? Удалятся и её условия с документами${kept ? ', напоминания останутся' : ''}`;
   return kept ? KEPT : undefined;
 };
-export const ruleForm = (app, { rule, kind = 'expense', preset } = {}) => {
+/** fact — запись начали «плюсом»: вверху можно переключить на операцию. kinds — там же выбирается и вид записи. */
+export const ruleForm = (app, { rule, kind = 'expense', preset, fact, kinds } = {}) => {
   const { state } = app;
   const accounts = D.list(state, 'account');
   if (!accounts.length) return accountForm(app);
@@ -109,11 +110,17 @@ export const ruleForm = (app, { rule, kind = 'expense', preset } = {}) => {
     try { rep = readRepeat(v); } catch { /* свой период ещё не введён */ }
     return { item: { kind: r.kind, category: v.category, ...rep }, date: remindDate({ ...rep, start: v.start }, app.today) };
   });
+  /** Прочитанный документ и напоминания в другую форму не перейдут, поэтому после них переключателей нет. */
+  const showTop = (form) => showIf(form, '[data-top]', !remind.drafted() && !helper?.reviews({}).length);
+  /** Операция поверх этой формы: «Отмена» вернёт сюда, введённое останется. */
+  const toFact = (v) => over(() => txForm(app, { ...factPreset(state, r.kind, v), done: () => s.close() }));
+  const toKind = (v) => ruleForm(app, { kind: v.as, fact, kinds, preset: { name: v.name, amount: D.parseNum(v.amount) || undefined, start: v.start, note: v.note, ...(v.accountId && { accountId: v.accountId }), ...(curTouched && { currency: v.currency }) } });
   const s = sheet({
-    back: () => remind.draw(),
+    back: () => { remind.draw(); if (fact) { s.form.querySelector('[name=when]').checked = true; showTop(s.form); } },
     title: sub ? (rule ? 'Подписка' : 'Новая подписка') : rough ? 'Примерная трата' : rule ? names[r.kind] : `${names[r.kind]} в план`,
     focus: rule || r.name ? null : '[name=name]',
-    body: `${input('Название', 'name', r.name, `required maxlength="60" autocomplete="off" placeholder="${{ income: 'Зарплата, контракт', expense: sub ? 'Музыка, облако, связь' : rough ? 'Подарки, день рождения, отпуск' : 'Аренда, школа, еда', transfer: 'Пополнение счёта' }[r.kind]}"`)}
+    body: `${fact ? `<div data-top>${seg('when', [['plan', 'В план'], ['fact', 'Уже случилось']], 'plan')}${kinds ? seg('as', Object.entries(names).filter(([k]) => k !== 'transfer' || accounts.length > 1), r.kind) : ''}</div>` : ''}
+      ${input('Название', 'name', r.name, `required maxlength="60" autocomplete="off" placeholder="${{ income: 'Зарплата, контракт', expense: sub ? 'Музыка, облако, связь' : rough ? 'Подарки, день рождения, отпуск' : 'Аренда, школа, еда', transfer: 'Пополнение счёта' }[r.kind]}"`)}
       ${helper?.html ?? ''}
       <div class="two">${input('Сумма', 'amount', field(r.amount), `${NUM} placeholder="0"`)}${select('Валюта', 'currency', D.currencies(state).map((c) => [c, c]), currency)}</div>
       ${r.kind === 'expense' ? `<div data-approx>${check('Сумма примерная', 'approx', r.approx, 'Войдёт в прогноз с пометкой ≈. Трат по ней можно записать несколько, пока не закроешь.')}</div>` : ''}
@@ -138,7 +145,10 @@ export const ruleForm = (app, { rule, kind = 'expense', preset } = {}) => {
         ${check('На паузе', 'paused', r.paused, 'Не учитывать в прогнозе.')}
       </details>`,
     onInput: (v, form, target) => {
+      if (target?.name === 'when') { toFact(v); return; }
+      if (target?.name === 'as') { toKind(v); return; }
       helper?.touch(target?.name);
+      if (fact) showTop(form);
       showIf(form, '[data-budget]', v.freq === 'budget');
       showIf(form, '[data-later]', v.accountId === '');
       showIf(form, '[data-custom]', v.freq === 'custom');

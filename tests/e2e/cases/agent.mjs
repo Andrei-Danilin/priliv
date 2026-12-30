@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import { deriveVault, seal, open } from '../../../js/crypto.js';
 import { emptyState, put } from '../../../js/domain.js';
-import { giveKey, mk, shot, S, shutAll, save, PW, fresh, acc, main, pick, savedItems, narrow, gh, gemini, claude, U, reset } from '../kit.mjs';
+import { plus, NEW_ACC, addPaper, giveKey, mk, shot, S, shutAll, save, PW, fresh, acc, main, pick, savedItems, narrow, gh, gemini, claude, U, reset } from '../kit.mjs';
 
 export default {
   'база знаний: запись, поиск, переход в другие разделы': async () => {
@@ -165,7 +165,7 @@ export default {
       // в базе знаний — группа с названием операции, документы открываются и из самой операции
       await p.click('.book'); assert.match(await p.locator('#sheet [data-group]').innerText(), /^Чайник <b>[\s\S]*20 дек 2026/); await narrow(p, `81-receipt-knowledge-${k}`); await shutAll(p);
       await p.click('nav [data-go=ops]'); await p.locator('main [data-act=tx]').first().click(); await p.click('#sheet [data-papers]'); await title('Чайник'); assert.equal(await p.locator('#sheet [data-new=web], #sheet [data-new=read], #sheet [data-new=csv]').count(), 0); await narrow(p, `82-receipt-papers-${k}`);
-      await p.click('#sheet [data-term]'); await title('Условие'); await go(); await title('Чайник'); await p.click('#sheet [data-new=doc]'); await title('Новый документ'); await p.fill('#sheet [name=name]', 'Гарантия'); await p.fill('#sheet [name=date]', '2026-12-20'); await go(); await title('Чайник'); assert.equal(await p.locator('#sheet [data-doc]').count(), 2); await p.click('#sheet [data-close]');
+      await p.click('#sheet [data-term]'); await title('Условие'); await go(); await title('Чайник'); await addPaper(p, 'docs'); await title('Новый документ'); await p.fill('#sheet [name=name]', 'Гарантия'); await p.fill('#sheet [name=date]', '2026-12-20'); await go(); await title('Чайник'); assert.equal(await p.locator('#sheet [data-doc]').count(), 2); await p.click('#sheet [data-close]');
       // удаление операции уносит документы
       await title('Операция'); await p.click('#sheet [data-del]'); assert.match(await p.locator('#sheet [data-del]').innerText(), /её документы/); await p.click('#sheet [data-del]'); await S(p).waitFor({ state: 'hidden' });
       items = Object.values(await savedItems(p)).filter((i) => !i.deleted); assert.ok(!items.some((i) => ['doc', 'term', 'file', 'tx'].includes(i.type)));
@@ -175,7 +175,7 @@ export default {
       await p.click('#sheet [data-take]'); assert.equal(await val('amount'), '100'); await go(); await title('Проверь правки'); await go(); await S(p).waitFor({ state: 'hidden' });
       items = Object.values(await savedItems(p)).filter((i) => !i.deleted); assert.deepEqual([items.find((i) => i.type === 'tx').kind, items.filter((i) => i.txId).map((i) => i.type)], ['income', ['doc']]);
       // счёт сменили — сумма из чека не остаётся числом в чужой валюте, а при возврате встаёт снова
-      await p.locator('main [data-act=account]').last().click(); await p.fill('#sheet [name=name]', 'Евро'); await p.selectOption('#sheet [name=currency]', 'EUR'); await p.fill('#sheet [name=balance]', '10'); await save(p);
+      await p.locator(NEW_ACC).click(); await p.fill('#sheet [name=name]', 'Евро'); await p.selectOption('#sheet [name=currency]', 'EUR'); await p.fill('#sheet [name=balance]', '10'); await save(p);
       await p.click('[data-act=add]'); await kind('Расход'); await pick(p, 'accountId', 'Личный счёт'); await p.click('#sheet [data-ask=doc]'); await title('Из документа'); await p.setInputFiles('#sheet [name=file]', png);
       reply({ name: 'Книга', amount: 20, currency: 'USD' }); await go(); await title('Новая операция'); assert.equal(await val('amount'), '20'); await pick(p, 'accountId', 'Евро'); assert.equal(await val('amount'), ''); assert.match(await S(p).innerText(), /20 USD, а счёт в другой валюте/);
       await pick(p, 'accountId', 'Личный счёт'); assert.equal(await val('amount'), '20'); await p.fill('#sheet [name=amount]', '21'); await pick(p, 'accountId', 'Евро'); assert.equal(await val('amount'), '21'); await shutAll(p);
@@ -191,7 +191,7 @@ export default {
       const title = (t) => p.locator('#sheet h2', { hasText: t }).waitFor(); const go = () => p.click('#sheet [type=submit]'); const val = (n) => p.inputValue(`#sheet [name=${n}]`);
       const at = (n) => p.locator(`#sheet [name=${n}]:checked`).evaluate((e) => e.closest('label').innerText);
       const kind = (t) => p.locator('#sheet .seg span', { hasText: t }).click();
-      const more = async (name, currency, balance) => { await p.locator('main [data-act=account]').last().click(); await p.fill('#sheet [name=name]', name); await p.selectOption('#sheet [name=currency]', currency); await p.fill('#sheet [name=balance]', balance); await save(p); };
+      const more = async (name, currency, balance) => { await p.locator(NEW_ACC).click(); await p.fill('#sheet [name=name]', name); await p.selectOption('#sheet [name=currency]', currency); await p.fill('#sheet [name=balance]', balance); await save(p); };
       await more('Example биржа', 'USDT', '1000'); await more('Super Pago', 'ARS', '0');
       const plan = { sent: 250, sentCurrency: 'USDT', got: 400000, gotCurrency: 'ARS', rate: 1600, fee: null, feeCurrency: null, date: '2026-12-20', from: 'Example', to: 'Superpago', way: 'P2P', quote: 'Sold 250 USDT' };
       const read = async (what) => { await p.click('#sheet [data-ask=doc]'); if (!claude.asked.length) { await title('Ключ агента'); await giveKey(p, 'claude', 'c-key'); } await title('Из документа'); await p.setInputFiles('#sheet [name=file]', { name: 'обмен.png', mimeType: 'image/png', buffer: Buffer.from('снимок') }); claude.replies = [[[{ type: 'text', text: JSON.stringify({ name: 'Обмен', date: null, terms: [], notes: [], plan: what }) }]]]; await go(); await title('Новая операция'); };
@@ -228,7 +228,7 @@ export default {
       const say = (x) => ({ type: 'text', text: JSON.stringify(x) });
       const term = (x) => ({ kind: 'other', value: null, unit: null, min: null, max: null, currency: null, text: 'Продление', warn: null, from: null, to: null, ...x });
       const plan = { name: 'Музыка <b>', amount: 11.99, currency: 'USD', freq: 'month', interval: 12, start: '2026-01-15', end: null, site: 'music.example', quote: 'USD 11.99 per year' };
-      const sub = async () => { await p.click('nav [data-go=plan]'); await p.locator('main [data-act=subscription]').first().click(); await title('Новая подписка'); };
+      const sub = async () => { await p.click('nav [data-go=plan]'); await plus(p, 'subs'); await title('Новая подписка'); };
       // документ: ключ спрашивается по дороге, пустые поля заполняются, введённая сумма остаётся
       await sub(); await p.fill('#sheet [name=amount]', '10'); await p.click('#sheet [data-ask=doc]'); await title('Ключ агента'); await giveKey(p, 'claude', 'c-key'); await title('Из документа');
       await p.setInputFiles('#sheet [name=file]', { name: 'terms.pdf', mimeType: 'application/pdf', buffer: Buffer.from('файл') });
@@ -270,7 +270,7 @@ export default {
       await go(); await title('Проверь правки'); assert.match(await S(p).innerText(), /После пробного срока деньги не вернут/); assert.doesNotMatch(await S(p).innerText(), /Чужое|цитаты на странице нет/); await go(); await S(p).waitFor({ state: 'hidden' });
       // условия подписки списком, ссылка на страницу, правка вручную
       await p.locator('main [data-act=rule]', { hasText: 'Музыка' }).click(); await p.click('#sheet [data-papers]'); await title('Музыка'); assert.equal(await p.locator('#sheet [data-term]').count(), 3); assert.equal(await p.locator('#sheet [data-new=csv]').count(), 0); await narrow(p, `76-plan-papers-${k}`);
-      await p.locator('#sheet [data-term]', { hasText: 'не вернут' }).click(); await title('Условие'); assert.equal(await p.locator('#sheet a.btn').getAttribute('href'), url); await go(); await title('Музыка'); await p.click('#sheet [data-new=term]'); await p.fill('#sheet [name=value]', '5'); await go(); await title('Музыка'); assert.equal(await p.locator('#sheet [data-term]').count(), 4); await p.click('#sheet [data-close]');
+      await p.locator('#sheet [data-term]', { hasText: 'не вернут' }).click(); await title('Условие'); assert.equal(await p.locator('#sheet a.btn').getAttribute('href'), url); await go(); await title('Музыка'); await addPaper(p, 'terms'); await p.fill('#sheet [name=value]', '5'); await go(); await title('Музыка'); assert.equal(await p.locator('#sheet [data-term]').count(), 4); await p.click('#sheet [data-close]');
       // удаление подписки уносит условия
       await title('Подписка'); await p.click('#sheet [data-del]'); assert.match(await p.locator('#sheet [data-del]').innerText(), /условия с документами/); await p.click('#sheet [data-del]'); await S(p).waitFor({ state: 'hidden' }); assert.ok(!Object.values(await savedItems(p)).some((i) => !i.deleted && ['term', 'doc', 'file', 'rule'].includes(i.type)));
       // со счёта: найденное сразу на листе правок

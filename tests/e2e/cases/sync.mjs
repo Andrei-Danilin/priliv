@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import { deriveVault, open } from '../../../js/crypto.js';
-import { tab, mk, shot, S, shutAll, save, PW, fresh, acc, main, gh, gd, U, START } from '../kit.mjs';
+import { addPaper, tab, mk, shot, S, shutAll, save, PW, fresh, acc, main, gh, gd, U, START } from '../kit.mjs';
 
 export default {
   'исходники документов: два устройства, без сети, удаление, выписка': async () => {
@@ -10,7 +10,7 @@ export default {
     const papers = async (p) => { await p.click('nav [data-go=home]'); await p.locator('main [data-act=account]', { hasText: 'Один' }).click(); await p.click('#sheet [data-papers]'); };
     const one = await fresh(); await acc(one, 'Один', '1000');
     // до подключения GitHub файл уже хранится и открывается
-    await papers(one); await one.click('#sheet [data-new=doc]'); await one.fill('#sheet [name=name]', 'Договор'); await one.fill('#sheet [name=date]', '2020-05-01');
+    await papers(one); await addPaper(one, 'docs'); await one.fill('#sheet [name=name]', 'Договор'); await one.fill('#sheet [name=date]', '2020-05-01');
     await one.setInputFiles('#sheet [name=files]', { name: 'big.pdf', mimeType: 'application/pdf', buffer: Buffer.alloc(10e6 + 1) }); await one.click('#sheet [type=submit]'); await one.locator('#sheet .err', { hasText: 'больше 10 МБ' }).waitFor(); assert.equal(await one.inputValue('#sheet [name=name]'), 'Договор');
     await one.setInputFiles('#sheet [name=files]', [{ name: 'фото <b>.png', mimeType: 'image/png', buffer: png }, { name: 'договор.pdf', mimeType: 'application/pdf', buffer: pdf }]); await one.click('#sheet [type=submit]');
     await one.locator('#sheet [data-doc]', { hasText: 'Договор' }).click(); assert.equal(await one.locator('#sheet [data-file]').count(), 2); await shot(one, '62-doc-files');
@@ -18,7 +18,7 @@ export default {
     // без GitHub стирание предупреждает об исходниках, удалённый файл сразу пропадает с устройства
     await one.click('.gear'); await one.click('[data-x=wipe]'); await one.locator('[data-x=wipe]', { hasText: 'нет на GitHub: 2' }).waitFor(); await shutAll(one);
     const blobs = () => one.evaluate(() => new Promise((ok) => { const r = indexedDB.open('priliv'); r.onsuccess = () => { const q = r.result.transaction('kv').objectStore('kv').getAllKeys(); q.onsuccess = () => { r.result.close(); ok(q.result.filter((k) => k.startsWith('file:')).length); }; }; }));
-    await papers(one); await one.click('#sheet [data-doc]'); await one.setInputFiles('#sheet [name=files]', { name: 'лишний.txt', mimeType: 'text/plain', buffer: Buffer.from('x') }); await one.click('#sheet [type=submit]'); await one.locator('#sheet [data-new=doc]').waitFor(); assert.equal(await blobs(), 3);
+    await papers(one); await one.click('#sheet [data-doc]'); await one.setInputFiles('#sheet [name=files]', { name: 'лишний.txt', mimeType: 'text/plain', buffer: Buffer.from('x') }); await one.click('#sheet [type=submit]'); await one.locator('#sheet [data-tab=docs]').waitFor(); assert.equal(await blobs(), 3);
     await one.click('#sheet [data-doc]'); await one.locator('#sheet [data-file]', { hasText: 'лишний' }).click(); await one.click('#sheet [data-del]'); await one.click('#sheet [data-del]'); assert.equal(await one.locator('#sheet [data-file]').count(), 2); await one.waitForTimeout(500); assert.equal(await blobs(), 2); await shutAll(one);
     gh.file = null; await one.click('.gear'); await one.click('[data-x=github]'); await one.fill('#sheet [name=owner]', 'me'); await one.fill('#sheet [name=token]', 't0k'); await save(one);
     for (let i = 0; gh.docs.size < 2 && i < 100; i++) await one.waitForTimeout(100);
