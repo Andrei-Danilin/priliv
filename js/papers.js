@@ -7,7 +7,7 @@ import { importSheet } from './import.js';
 import { readerSheet, webReview } from './reader.js';
 import { tabs, rows } from './lists.js';
 import { toB64 } from './crypto.js';
-import { sheet, over, shut, input, fileInput, select, seg, showIf, uid } from './forms.js';
+import { sheet, over, shut, input, fileInput, select, seg, showIf, uid } from './sheet.js';
 
 const opts = (type, field) => Object.entries(TYPES[type].fields[field].options);
 const label = (type, field, v) => TYPES[type].fields[field].options[v] ?? '';

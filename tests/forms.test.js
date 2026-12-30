@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as D from '../js/domain.js';
 import { problems } from '../js/schema.js';
-import { repeatRule, nextRepeat, repeatFields, readRepeat, duePreset } from '../js/forms.js';
+import { repeatRule, nextRepeat, repeatFields, readRepeat } from '../js/repeat.js';
+import { duePreset } from '../js/entry.js';
 
 const today = '2026-12-26';
 const base = [{ id: 'u', type: 'account', name: 'Счёт', currency: 'USD', opening: 1000 }];

@@ -4,7 +4,7 @@ import { decode, parseCsv, detect, lines, match } from './statement.js';
 import { FILE_LIMIT, readSource, sha } from './files.js';
 import { problems } from './schema.js';
 import { esc, money, num, dayYear, plural } from './format.js';
-import { sheet, input, fileInput, select, check, showIf, uid } from './forms.js';
+import { sheet, input, fileInput, select, check, showIf, uid } from './sheet.js';
 
 const LIMIT = 5e6;
 

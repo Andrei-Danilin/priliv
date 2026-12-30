@@ -3,7 +3,7 @@ import * as D from './domain.js';
 import { TYPES, carry, fresh, filled, webUrl } from './schema.js';
 import { esc, dayYear, countries } from './format.js';
 import { TOPICS, entries, grouped, isNote, search, topics } from './notes.js';
-import { sheet, over, input, select, check, chips, area, uid } from './forms.js';
+import { sheet, over, input, select, check, chips, area, uid } from './sheet.js';
 
 const FORM = 'type kind name text topic country source checkedOn checkAgain to docId page quote share'.split(' ');
 const TARGETS = ['ruleId', 'txId', 'accountId', 'serviceId'];

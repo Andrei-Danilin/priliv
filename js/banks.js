@@ -2,7 +2,8 @@
 import * as D from './domain.js';
 import { TYPES, fresh, filled } from './schema.js';
 import { esc, field, countries, currencyName, currencyCodes, inBank } from './format.js';
-import { sheet, input, select, check, seg, showIf, uid, readBalance, movedBalance, adjustBox, showMoved } from './forms.js';
+import { sheet, input, select, check, seg, showIf, uid } from './sheet.js';
+import { readBalance, movedBalance, adjustBox, showMoved } from './forms.js';
 
 const BALANCE = 'inputmode="text" autocomplete="off" data-num placeholder="0"';
 // Кошельку и наличным не нужна страна, поэтому вид выбирается первым

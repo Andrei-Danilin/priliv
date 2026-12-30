@@ -5,7 +5,7 @@ import { FILE_LIMIT } from './files.js';
 import { readChanges, prepare, applyChanges, undoChanges, logs } from './changes.js';
 import { esc, dayYear, plural, termValue } from './format.js';
 import { tabs, rows as folded } from './lists.js';
-import { sheet, busy, fileInput, check, uid } from './forms.js';
+import { sheet, busy, fileInput, check, uid } from './sheet.js';
 import { named, inspect, choices, decide, forCompare, withPairs } from './conflicts.js';
 import { askAi, serviceOf } from './ai.js';
 import { compareTask, comparePairs } from './tasks.js';

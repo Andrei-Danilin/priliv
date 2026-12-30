@@ -5,7 +5,7 @@ import { TERMS, STATEMENT, fromPages, planTask, statementTable, webTask } from '
 import { TYPES, webUrl } from './schema.js';
 import { toReview, trail } from './assist.js';
 import { esc, num } from './format.js';
-import { sheet, busy, input, fileInput, seg, select, showIf } from './forms.js';
+import { sheet, busy, input, fileInput, seg, select, showIf } from './sheet.js';
 import { reviewSheet } from './review.js';
 import { reviewStatement } from './import.js';
 import { readSource } from './files.js';
