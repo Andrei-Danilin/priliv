@@ -12,7 +12,7 @@ export default {
     await p.click('#sheet [type=submit]'); assert.match(await p.locator('#sheet .err').innerText(), /срок подачи/);
     await p.fill('#sheet [name=date0]', '2027-01-15'); await p.click('#sheet [type=submit]'); await p.locator('#sheet [data-id]', { hasText: 'Отчёт <b>' }).waitFor();
     await p.click('#sheet [data-id]'); assert.equal(await p.inputValue('#sheet [name=year1]'), '2027'); await shutAll(p);
-    assert.match(await p.locator('.alert.warn').innerText(), /Отчёт <b> за 2026 год: подать до 15 янв/);
+    assert.match(await p.locator('.strip.warn').innerText(), /Отчёт <b> за 2026 год: подать\s+15 января, через 20 дней/);
     // доход с подтверждением и без
     await p.click('[data-act=add]'); assert.ok(!(await p.locator('#sheet [data-i]').isVisible())); await shutAll(p); // происхождение есть только у дохода
     await income('300'); await p.click('#sheet [data-i] summary'); await p.selectOption('#sheet [name=origin]', 'contract'); await p.fill('#sheet [name=proof]', 'Папка'); await p.locator('#sheet .check', { hasText: 'Отчёт <b>' }).click(); await save(p);
@@ -34,7 +34,7 @@ export default {
     const [csv] = await Promise.all([p.waitForEvent('download'), p.click('#sheet [data-run="1"]')]); assert.equal(csv.suggestedFilename(), 'priliv-2026-en.csv'); assert.match(fs.readFileSync(await csv.path(), 'utf8'), /Аванс,Contract,Один,,USD,320,20,0\.934,298\.88,Папка/); await shutAll(p);
     // подача
     await p.click('main [data-act=incomes]'); await p.click('#sheet [data-decl]'); await p.click('#sheet [type=submit]'); await p.locator('#sheet [data-decl]', { hasText: 'подана 26 дек 2026' }).waitFor(); await shutAll(p);
-    await p.click('nav [data-go=home]'); assert.equal(await p.locator('.alert.warn').count(), 0);
+    await p.click('nav [data-go=home]'); assert.equal(await p.locator('.strip.warn').count(), 0);
     // перевод 350: 100 и 300 пришли в один день, известно, сколько подтверждено
     await p.click('[data-act=add]'); await p.locator('#sheet .seg label', { hasText: 'Перевод' }).click(); await p.fill('#sheet [name=amount]', '400'); await pick(p, 'accountId', 'Один'); await pick(p, 'toAccountId', 'Два'); await save(p);
     await p.locator('main [data-act=account]', { hasText: 'Два' }).click(); await p.click('#sheet [data-money]'); assert.match(await S(p).innerText(), /Подтверждено 75%/); assert.equal(await p.locator('#sheet [data-from]').count(), 2);

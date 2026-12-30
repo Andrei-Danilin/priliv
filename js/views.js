@@ -1,7 +1,7 @@
 import * as D from './domain.js';
 import { webUrl } from './schema.js';
 import { esc, money, about, num, fine, round, pct, day, dayHuman, dayYear, spanName, monthName, periodName, plural, inBank, freqText, loadHead, rateLine } from './format.js';
-import { riskAlert } from './visibility.js';
+import { aheadNote, filingData, fromReserve, lackNote, missingNote, noticeBlock, partOf, tick } from './notices.js';
 import { tabs, rows, fold } from './lists.js';
 import { finder, findBar, isFinding } from './filter.js';
 
@@ -9,26 +9,6 @@ const sign = { income: '+', expense: '−', transfer: '' };
 const accName = (state, id) => esc(D.get(state, id)?.name ?? 'удалённый счёт');
 /** Счёт записи плана. У расхода его может не быть, это не ошибка. */
 const payFrom = (state, r) => (D.paidLater(r) ? 'счёт при оплате' : accName(state, r.accountId));
-const lackNote = (f) => (f.lack ? `<button class="alert warn" data-go="plan" data-part="plan:expense"><b>На расходы без счёта не хватит ${about(f.lack.amount, f.base)}</b><span>Свободные деньги закончатся ${day(f.lack.date)}. Счёт для этих расходов ещё не выбран.</span></button>` : '');
-const missingNote = (missing) => (missing.length ? `<button class="alert warn" data-act="settings" data-part="settings:money"><b>Нет курса ${esc(missing.join(', '))}</b><span>Эти суммы не вошли в итоги. Укажи курс в настройках.</span></button>` : '');
-/** В какой вкладке «Плана» лежит запись. */
-const partOf = (r) => (D.isSubscription(r) ? 'subs' : r.kind);
-/** Удалённый счёт убирает платежи из прогноза, об этом нельзя молчать. */
-const orphanNote = (state, today) => {
-  const rs = D.orphanRules(state, today);
-  if (!rs.length) return '';
-  if (rs.length === 1) return `<button class="alert warn" data-act="rule" data-id="${rs[0].id}"><b>${esc(rs[0].name)}: счёт удалён</b><span>Эта сумма не вошла в прогноз. Выбери другой счёт.</span></button>`;
-  return `<button class="alert warn" data-go="plan" data-part="plan:${partOf(rs[0])}"><b>${rs.length} ${plural(rs.length, 'запись', 'записи', 'записей')} плана без счёта</b><span>Счёт удалён, эти суммы не вошли в прогноз. Открой план и выбери другой счёт.</span></button>`;
-};
-
-/** Операции с будущей датой остались с прошлых версий. */
-const aheadNote = (state, today) => {
-  const n = D.aheadTxs(state, today).length;
-  return n ? `<button class="alert warn" data-act="ahead"><b>${n} ${plural(n, 'операция', 'операции', 'операций')} с будущей датой</b><span>Будущее теперь живёт в плане. Посмотреть и перенести</span></button>` : '';
-};
-
-/** Два бюджета на одну категорию остались с прошлых версий: показываем, а не убираем сами. */
-const twinNote = (state, today) => D.budgetTwins(state, today).map(({ category, rules: [first, ...rest] }) => `<button class="alert warn" data-act="rule" data-id="${esc(rest[0].id)}"><b>Несколько бюджетов на категорию «${esc(category)}»</b><span>Траты вычитаются сначала из «${esc(first.name)}», остаток из «${esc(rest[0].name)}». Оставь один: второй удали или закончи.</span></button>`).join('');
 
 export const empty = (title, text, btn = '') => `<div class="empty"><p><b>${title}</b></p><p>${text}</p>${btn}</div>`;
 
@@ -102,23 +82,6 @@ const goalsSum = (state, today, fits) => {
 };
 
 // ---------- Обзор ----------
-/** Денег на счёте хватит, но только вместе с отложенным на цели. */
-const fromReserve = (f, a) => f.accounts[a.id].reserved > 0 && Math.min(...f.accounts[a.id].series) + f.accounts[a.id].reserved >= -0.005;
-/** Отложено больше, чем лежит на счёте: накопления потрачены или сумма вписана неверно. */
-const isOver = (f, a, bal) => f.accounts[a.id].reserved > 0 && bal[a.id] >= 0 && bal[a.id] - f.accounts[a.id].reserved < -0.005;
-const overAlerts = (state, f, bal, today) => D.list(state, 'account').filter((a) => isOver(f, a, bal)).map((a) => {
-  const { goal } = D.goals(state, today).find((g) => g.parts.some((p) => p.account.id === a.id));
-  return `<button class="alert warn" data-act="goal" data-id="${esc(goal.id)}"><b>${esc(a.name)}: отложено больше, чем есть</b><span>На счёте ${about(bal[a.id], a.currency)}, на цели отложено ${about(f.accounts[a.id].reserved, a.currency)}. Поправь цель или пополни счёт.</span></button>`;
-}).join('');
-const topupAlerts = (state, f, bal, soon) => D.list(state, 'account').filter((a) => !isOver(f, a, bal)).flatMap((a) => {
-  const [t] = f.accounts[a.id].topups;
-  return t ? [{ a, t }] : [];
-}).sort((x, y) => (x.t.date < y.t.date ? -1 : 1)).map(({ a, t }) => `
-  <button class="alert ${t.date <= soon ? 'bad' : 'warn'}" data-act="topup" data-id="${esc(a.id)}" data-date="${t.date}" data-amount="${t.amount}">
-    <b>${esc(a.name)}: не хватит ${about(t.amount, a.currency)}</b>
-    <span>${fromReserve(f, a) ? `Иначе ${day(t.date)} придётся взять из отложенного на цели.` : `Уйдёт в минус ${day(t.date)}.`} Запланировать перевод</span>
-  </button>`).join('');
-
 const cashNote = (service, name) => (service?.kind === 'cash' && !/^наличные/i.test(name) ? '<small>наличные</small>' : '');
 /** Главное число — деньги без отложенного, весь остаток — строкой ниже. */
 const accountRow = (a, bal, kept, name, note = '') => `<button class="row" data-act="account" data-id="${esc(a.id)}"><span class="main">${esc(name)}${note}${a.locked ? '<small>трудно вывести</small>' : ''}${ACCESS[a.access] ?? ''}${kept[a.id] ? `<small>всего ${num(bal[a.id])}, отложено ${num(kept[a.id])}</small>` : ''}</span><span class="amt ${bal[a.id] - (kept[a.id] ?? 0) < 0 ? 'neg' : ''}">${money(bal[a.id] - (kept[a.id] ?? 0), a.currency)}</span></button>`;
@@ -130,25 +93,8 @@ const accountRows = (state, { service, accounts }, bal, kept, base) => {
   const total = sums.includes(null) ? '<small>нет курса</small>' : about(sums.reduce((x, y) => x + y, 0), base);
   return `<li class="bank"><button class="row" data-act="bank" data-id="${esc(service.id)}"><span class="main">${esc(service.name)}${cashNote(service, service.name)}</span><span class="amt">${total}</span></button>${accounts.map((a) => accountRow(a, bal, kept, inBank(service, a))).join('')}</li>`;
 };
-const offersNote = (list) => (list.length ? `<button class="alert warn" data-act="offers"><b>Агент предлагает правки: ${list.length}</b><span>Без твоего решения ничего не изменится. Посмотреть</span></button>` : '');
-/** Срочные сроки, кроме расходов плана: те уже есть в «Ближайших 30 днях». Больше трёх не показываем, остальные — в «Напоминаниях». */
-const ALERTS = 3;
-const dueAlerts = (state, today) => {
-  const items = D.urgent(D.reminders(state, today)).filter((x) => x.kind !== 'rule');
-  const alert = ({ kind, name, date, state: st, source }) => {
-    const late = st === 'late' ? 'Срок прошёл. ' : '';
-    const [act, title, todo] = {
-      filing: () => [lawData(source), `${esc(name)} за ${periodName(source)}: подать до ${day(date)}`, 'Отметить подачу'],
-      tax: () => [lawData(source), `${esc(name)} за ${periodName(source)}: налог до ${day(date)}`, 'Указать сумму или отметить оплату'],
-      own: () => [`data-act="remind" data-id="${esc(source.id)}"`, `${esc(name)}: ${source.approx ? 'около ' : ''}${day(date)}`, 'Отметить или изменить'],
-    }[kind]();
-    return `<button class="alert ${late ? 'bad' : 'warn'}" ${act}><b>${title}</b><span>${late}${todo}</span></button>`;
-  };
-  const rest = items.length - ALERTS;
-  return items.slice(0, ALERTS).map(alert).join('') + (rest > 0 ? `<button class="btn ghost" data-go="reminders">Ещё ${rest} ${plural(rest, 'напоминание', 'напоминания', 'напоминаний')}</button>` : '');
-};
-
-export const home = ({ state, today, months, offers, ai }) => {
+export const home = (app) => {
+  const { state, today, months, ai } = app;
   const accounts = D.list(state, 'account');
   if (!accounts.length) return empty('Начни со счетов', 'Добавь каждый счёт, кошелёк и наличные с текущим остатком. Потом внеси доходы и обязательные расходы в план, и появится прогноз.', '<button class="btn" data-act="account">Добавить счёт</button>');
   const f = D.forecast(state, today, months);
@@ -164,7 +110,7 @@ export const home = ({ state, today, months, offers, ai }) => {
       ${f.reserved ? `<p>На цели отложено ещё ${about(f.reserved, f.base)}, вместе ${about(f.startTotal + f.reserved, f.base)}</p>` : ''}
       ${ai ? '<button class="btn ghost" data-act="chat">Спросить агента</button>' : ''}
     </section>
-    ${offersNote(offers())}${aheadNote(state, today)}${missingNote(f.missing)}${orphanNote(state, today)}${twinNote(state, today)}${overAlerts(state, f, bal, today)}${topupAlerts(state, f, bal, D.addDays(today, 31))}${lackNote(f)}${dueAlerts(state, today)}${riskAlert(state, today)}
+    ${noticeBlock(app, f)}
     <section>
       <h2>Ближайшие 30 дней</h2>
       ${next.length ? rows('next', next.map((p) => row(state, p, today)), { must: next.map((p) => p.late) }) : empty('Ничего не ожидается', 'Добавь в план зарплату, аренду и другие регулярные суммы.', '<button class="btn ghost" data-go="plan">Открыть план</button>')}
@@ -178,7 +124,6 @@ export const home = ({ state, today, months, offers, ai }) => {
     </section>`;
 };
 
-const tick = (attrs, { name, date }) => `<button class="tick-btn" ${attrs} aria-label="Отметить: ${esc(name)}, ${day(date)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12.5l4 4 8-9"/></svg></button>`;
 const row = (state, p, today) => {
   const r = p.rule;
   const where = r.kind === 'transfer' ? `${accName(state, r.accountId)} → ${accName(state, r.toAccountId)}` : payFrom(state, r);
@@ -195,7 +140,8 @@ const row = (state, p, today) => {
 };
 
 // ---------- Прогноз ----------
-export const forecastView = ({ state, today, months, focus }) => {
+export const forecastView = (app) => {
+  const { state, today, months, focus } = app;
   const accounts = D.list(state, 'account');
   if (!accounts.length || !D.list(state, 'rule').length) return `<h1 class="title">Прогноз</h1>${empty('Пока не из чего считать', 'Нужен хотя бы один счёт и доходы или расходы в плане.', `<button class="btn" data-go="${accounts.length ? 'plan' : 'home'}">${accounts.length ? 'Открыть план' : 'Добавить счета'}</button>`)}`;
   const f = D.forecast(state, today, months);
@@ -206,14 +152,14 @@ export const forecastView = ({ state, today, months, focus }) => {
   return `
     <h1 class="title">Прогноз</h1>
     <div class="seg" role="group" aria-label="Срок прогноза, месяцев">${[2, 3, 4, 5, 6].map((n) => `<button data-act="months" data-n="${n}" aria-pressed="${n === months}">${n} мес</button>`).join('')}</div>
-    ${missingNote(f.missing)}${orphanNote(state, today)}${twinNote(state, today)}${lackNote(f)}
+    ${noticeBlock(app, f, { calc: true })}
     <p class="lead">Через ${months} ${plural(months, 'месяц', 'месяца', 'месяцев')} будет ${about(f.total.at(-1), f.base)}, это на ${about(Math.abs(net), f.base)} ${net < 0 ? 'меньше' : 'больше'}, чем сейчас.${f.reserved ? ` Отложенное на цели, ${about(f.reserved, f.base)}, сюда не входит.` : ''}</p>
     ${rough > 0.5 ? `<p class="note">В расходах есть примерные траты: ≈ ${about(rough, f.base)}.</p>` : ''}
     <div class="chips scroll" role="group" aria-label="Что показать на графике"><button data-act="focus" data-id="" aria-pressed="${!acc}">Все счета</button>${D.accountGroups(state).flatMap((g) => g.accounts).map((a) => `<button data-act="focus" data-id="${esc(a.id)}" aria-pressed="${acc?.id === a.id}">${esc(a.name)}</button>`).join('')}</div>
     <div id="chart" class="chart"></div>
     ${tabs('forecast', 'Подробности прогноза', [{ id: 'needs', name: 'Завести на счета', body: `<section>
       ${needs.length ? rows('needs', needs.map(({ a, t }) => `<li><button class="row" data-act="topup" data-id="${esc(a.id)}" data-date="${t.date}" data-amount="${t.amount}"><time>${day(t.date)}</time><span class="main">${esc(a.name)}<small>${fromReserve(f, a) ? 'иначе придётся взять из отложенного' : 'иначе уйдёт в минус'}</small></span><span class="amt">${about(t.amount, a.currency)}</span></button></li>`)) : `<p class="note">${f.reserved ? 'На всех счетах хватает и без отложенного на цели.' : 'Ни один счёт не уходит в минус.'}</p>`}
-      ${f.unassigned.length ? `<h3>Счёт выберешь при оплате</h3><p class="note">Приготовь эти суммы к указанному дню, на любом счёте или наличными.</p>${rows('unassigned', f.unassigned.map((u) => `<li class="row static"><time>${day(u.date)}</time><span class="main">${esc(u.names.join(', '))}<small>${monthName(D.monthOf(u.date))}</small></span><span class="amt">${u.approx ? '≈ ' : ''}${about(u.amount, u.currency)}</span></li>`))}` : ''}
+      ${f.unassigned.length ? `<h3>Счёт выберешь при оплате</h3>${lackNote(today, f)}<p class="note">Приготовь эти суммы к указанному дню, на любом счёте или наличными.</p>${rows('unassigned', f.unassigned.map((u) => `<li class="row static"><time>${day(u.date)}</time><span class="main">${esc(u.names.join(', '))}<small>${monthName(D.monthOf(u.date))}</small></span><span class="amt">${u.approx ? '≈ ' : ''}${about(u.amount, u.currency)}</span></li>`))}` : ''}
     </section>` }, { id: 'months', name: 'По месяцам', body: `<section>
       <div class="table">
         <div class="tr th"><span>${esc(f.base)}</span><span>Доход</span><span>Расход</span><span>На конец</span></div>
@@ -256,7 +202,8 @@ const planDates = (app, fits, none) => {
     <p class="note">Здесь то, что ещё не отмечено, на срок прогноза: ${months} ${plural(months, 'месяц', 'месяца', 'месяцев')}. Просроченное стоит сегодняшним днём, доход — самой поздней датой. Переводы в суммы доходов и расходов не входят.</p>`;
 };
 export const plan = (app) => {
-  const { state, today, find, by = '' } = app;
+  const { state, today, months = 6, find, by = '' } = app;
+  const f = D.forecast(state, today, months);
   const rules = D.list(state, 'rule');
   const orphans = new Set(D.orphanRules(state, today).map((r) => r.id));
   const due = D.pending(state, today, D.addMonths(today, 12));
@@ -297,10 +244,8 @@ export const plan = (app) => {
   const part = (id, name, x) => ({ id, name, ...x, alert: lost(id) ? `без счёта: ${lost(id)}` : '' });
   const { month: i, base, missing: noRate } = total('income'); const { month: e, missing: noRate2 } = total('expense');
   return `<h1 class="title">План</h1>
-    ${twinNote(state, today)}
     <p class="lead">В среднем за месяц приходит ${about(i, base)}, уходит ${about(e, base)}. ${i >= e ? 'Остаётся' : 'Не хватает'} ${about(Math.abs(i - e), base)}.</p>
-    ${missingNote([...new Set([...noRate, ...noRate2])])}
-    ${by ? orphanNote(state, today) : ''}
+    ${noticeBlock(app, f, { calc: true })}${missingNote([...new Set([...noRate, ...noRate2])].filter((c) => !f.missing.includes(c)))}
     ${findBar(app, rules.length + goals.length, found)}${byBar(by, 'Записи')}
     ${by ? planDates(app, fits, none) : tabs('plan', 'Раздел плана', [
     part('income', 'Доходы', group('income', 'Зарплаты, контракты, проценты: всё, что приходит на счета.')),
@@ -315,14 +260,13 @@ export const plan = (app) => {
 
 // ---------- Напоминания ----------
 const DUE_FILTER = { rule: ['rule'], law: ['filing', 'tax'], own: ['own'] };
-const lawData = ({ law, year, month }) => `data-act="filing" data-id="${esc(law.id)}" data-year="${year}" data-month="${month ?? ''}"`;
 const dueRow = (state, x, today) => {
   if (x.kind === 'rule') return row(state, x.source, today);
   const r = x.source;
   const own = x.kind === 'own';
   const about = own ? [r.approx && 'дата примерная', r.freq === 'once' ? '' : freqText(r), r.note].filter(Boolean).join(', ') : `${x.kind === 'filing' ? 'подать' : 'налог'} за ${periodName(r)}${x.kind !== 'tax' ? '' : r.tax.state === 'paused' ? ', платёж на паузе' : ', сумма не указана'}`;
   const far = x.date > D.addMonths(today, 11) ? `<small>${x.date.slice(0, 4)}</small>` : '';
-  return `<li class="due"><button class="row" ${own ? `data-act="remind" data-id="${esc(r.id)}"` : lawData(r)}>
+  return `<li class="due"><button class="row" ${own ? `data-act="remind" data-id="${esc(r.id)}"` : filingData(r)}>
       <time datetime="${x.date}">${day(x.date)}${far}</time><span class="main">${esc(x.name)}</span>
       <span class="meta">${about ? `<small>${esc(about)}</small>` : ''}${x.state === 'late' ? '<em>срок прошёл</em>' : ''}</span></button>
     ${own ? tick(`data-act="reminded" data-id="${esc(r.id)}"`, x) : ''}</li>`;

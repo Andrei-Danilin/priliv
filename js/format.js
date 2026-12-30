@@ -31,6 +31,11 @@ const mon = df({ month: 'long' });
 const monS = df({ month: 'short' });
 const wd = df({ weekday: 'short' });
 export const day = (s) => dm.format(utc(s)).replace('.', '');
+const dmFull = df({ day: 'numeric', month: 'long' });
+/** «4 января». */
+export const dayFull = (s) => dmFull.format(utc(s));
+/** Срок и сколько до него: «4 января, через 5 дней». */
+export const dayLeft = (s, today) => { const n = diffDays(today, s); return n === 0 ? 'Сегодня' : `${dayFull(s)}, ${n === 1 ? 'завтра' : `через ${n} ${plural(n, 'день', 'дня', 'дней')}`}`; };
 /** С годом: для документов и сроков, которые бывают давними. */
 export const dayYear = (s) => `${day(s)} ${s.slice(0, 4)}`;
 export const monthName = (m) => { const s = mon.format(utc(`${m}-01`)); return s[0].toUpperCase() + s.slice(1); };

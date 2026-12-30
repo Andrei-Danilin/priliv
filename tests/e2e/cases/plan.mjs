@@ -4,6 +4,27 @@ import assert from 'node:assert/strict';
 import { tab, mk, shot, S, shutAll, save, fresh, acc, main, pick, restore, savedItems, narrow, U } from '../kit.mjs';
 
 export default {
+  'уведомления: срок, сворачивание и новое срочное': async () => {
+    for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
+      const p = await fresh(o); await acc(p, 'Один', '1000');
+      const own = async (name, date) => { await p.click('.bell'); await p.click('main .btn[data-act=remind]'); await p.fill('#sheet [name=name]', name); await p.fill('#sheet [name=start]', date); await save(p); await p.click('nav [data-go=home]'); };
+      const names = () => p.locator('.strip b').allInnerTexts();
+      await own('Скоро', '2026-12-30'); await own('Через месяц', '2027-01-20'); await own('Через два', '2027-02-10');
+      assert.deepEqual(await names(), ['Скоро']); await shot(p, `70-notices-week-${k}`, true);
+      await p.click('[data-act=span][data-k=month]'); assert.deepEqual(await names(), ['Скоро', 'Через месяц']);
+      await p.click('[data-act=span][data-k=two]'); assert.deepEqual(await names(), ['Скоро', 'Через месяц', 'Через два']);
+      // свёрнутое остаётся свёрнутым после перезагрузки, пока нет нового срочного
+      await p.click('.notes .head'); assert.deepEqual(await names(), []); assert.match(await p.locator('.notes').innerText(), /всего 3, ближайший срок 30 дек/);
+      await p.waitForTimeout(400); await p.reload(); await p.locator('.now').waitFor(); assert.deepEqual(await names(), []);
+      await own('Спокойное', '2026-12-31'); assert.deepEqual(await names(), []); await shot(p, `71-notices-folded-${k}`);
+      await own('Забытое', '2026-12-20'); assert.deepEqual(await names(), ['Забытое', 'Скоро', 'Спокойное']);
+      await p.locator('.strip', { hasText: 'Забытое' }).locator('.tick-btn').click(); assert.deepEqual(await names(), ['Скоро', 'Спокойное']);
+      // узкий экран: блок помещается, название не рассыпается по буквам рядом с длинной суммой
+      await p.click('nav [data-go=plan]'); await p.click('[data-act=rule][data-kind=expense]'); await p.fill('#sheet [name=name]', 'Большая покупка'); await p.fill('#sheet [name=amount]', '1300000'); await p.selectOption('#sheet [name=currency]', 'ARS'); await p.fill('#sheet [name=start]', '2027-01-03'); await pick(p, 'accountId', 'Один'); await save(p);
+      await p.click('nav [data-go=home]'); await p.setViewportSize({ width: 320, height: 700 });
+      assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= 320)); assert.ok(await p.locator('.due .main').first().evaluate((x) => x.clientWidth) >= 84); await shot(p, `72-notices-320-${k}`, true);
+    }
+  },
   'составной расход: группы, оплата, иерархия по месяцам, итоги, удаление': async () => {
     for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
       const p = await fresh(o); await acc(p, 'Счёт А', '5000'); const text = () => p.locator('main').innerText(); const go = (to) => p.click(`nav [data-go=${to}]`);
@@ -52,7 +73,7 @@ export default {
     await p.click('nav [data-go=plan]'); await p.click('#goals .btn'); await p.fill('#sheet [name=name]', 'Машина'); await sum('Конверт').fill('250'); await err(/не больше 200 USD/); await shutAll(p);
     await p.click('nav [data-go=home]'); await p.locator('main [data-act=account]', { hasText: 'Конверт' }).click(); assert.equal(await p.inputValue('#sheet [name=balance]'), '500'); assert.match(await S(p).innerText(), /отложено на цели 300 USD/);
     // денег на счёте стало меньше отложенного
-    await p.fill('#sheet [name=balance]', '100'); await save(p); await p.locator('main .alert', { hasText: 'Конверт: отложено больше, чем есть' }).click(); await sum('Конверт').fill('0'); await save(p); assert.match(await now(), /^400 USD/); assert.equal(await p.locator('main .alert').count(), 0);
+    await p.fill('#sheet [name=balance]', '100'); await save(p); await p.locator('main .strip', { hasText: 'Конверт: отложено больше, чем есть' }).click(); await sum('Конверт').fill('0'); await save(p); assert.match(await now(), /^400 USD/); assert.equal(await p.locator('main .strip').count(), 0);
     // примерная трата: без счёта, раз в год, в прогнозе со знаком ≈
     await p.click('nav [data-go=plan]'); await p.click('main [data-act=approx]'); assert.equal(await p.locator('#sheet h2').innerText(), 'Примерная трата'); assert.equal(await p.inputValue('#sheet [name=freq]'), 'month12'); await p.fill('#sheet [name=name]', 'Подарки'); await p.fill('#sheet [name=amount]', '200'); await p.fill('#sheet [name=start]', '2026-12-31'); await save(p);
     assert.match(await p.locator('main [data-panel=expense]').textContent(), /Подарки[\s\S]*≈ 200 USD/);
@@ -77,7 +98,7 @@ export default {
     await p.click('main .btn[data-act=remind]'); await p.click('#sheet [type=submit]'); assert.match(await p.locator('#sheet .err').innerText(), /Название/); await shutAll(p);
     await own('Документ <b>', '2026-12-30'); await own('Анкета', '2026-11-20', 'month1'); assert.equal(await badge(), '2');
     assert.match(await main(p), /Просрочено[\s\S]*20 дек[\s\S]*Анкета[\s\S]*срок прошёл[\s\S]*Ближайшие 30 дней[\s\S]*Документ <b>/);
-    await p.click('nav [data-go=home]'); assert.match(await p.locator('.alert.bad').innerText(), /Анкета: 20 дек/); await p.locator('.alert.warn', { hasText: 'Документ <b>' }).click(); await p.click('#sheet [data-mark]'); await S(p).waitFor({ state: 'hidden' }); assert.equal(await p.locator('.alert.warn').count(), 0);
+    await p.click('nav [data-go=home]'); assert.match(await p.locator('.strip.bad').innerText(), /Анкета\s+Срок был 20 декабря/); await p.locator('.strip.info .go', { hasText: 'Документ <b>' }).click(); await p.click('#sheet [data-mark]'); await S(p).waitFor({ state: 'hidden' }); assert.equal(await p.locator('.strip.info').count(), 0);
     await bell(); await p.locator('main .tick-btn').first().click(); assert.match(await p.locator('#toast').innerText(), /следующий раз 20 янв 2027/); assert.doesNotMatch(await main(p), /Просрочено/); assert.ok(!(await p.locator('.bell b').isVisible()));
     await p.click('main summary'); await p.locator('main details [data-act=remind]').click(); await p.click('#sheet [data-mark]'); await S(p).waitFor({ state: 'hidden' }); assert.equal(await badge(), '1');
     // правка заметки не сбивает дату повторяющегося
@@ -137,7 +158,7 @@ export default {
       assert.match(await main(p), /счёт при оплате/); assert.doesNotMatch(await main(p), /удалённый/);
       await p.locator('main [data-act=rule][data-id]').click(); assert.equal(await p.locator('#sheet [name=accountId]:checked').getAttribute('value'), ''); await save(p);
       await p.click('nav [data-go=forecast]'); assert.match(await main(p), /Счёт выберешь при оплате[\s\S]*5 янв[\s\S]*Школа[\s\S]*1\s240\s000/); assert.match(await main(p), /На расходы без счёта не хватит/); await fits('прогноз@320'); await shot(p, `51-later-forecast-${k}`, true);
-      await p.click('nav [data-go=home]'); assert.match(await main(p), /На расходы без счёта не хватит/); assert.equal(await p.locator('.alert', { hasText: 'удалён' }).count(), 0);
+      await p.click('nav [data-go=home]'); await p.locator('.notes .btn', { hasText: 'Позже двух месяцев не хватит денег: 1' }).click(); assert.match(await main(p), /На расходы без счёта не хватит/); await p.click('nav [data-go=home]'); assert.equal(await p.locator('.strip', { hasText: 'удалён' }).count(), 0);
       // счёт выбирают при оплате, сумма пересчитывается в его валюту
       const tick = () => p.locator('.tick-btn').first().click();
       await tick(); assert.equal(await val('amount'), '620 000'); assert.equal(await p.locator('#sheet [name=accountId]:checked').count(), 0);
@@ -197,7 +218,7 @@ export default {
       await budget('Рынок', 'Еда'); await p.click('#sheet [type=submit]');
       assert.match(await p.locator('#sheet .err').innerText(), /На категорию «Еда» уже есть бюджет «Продукты»/); await p.locator('#sheet .err').scrollIntoViewIfNeeded(); await shot(p, `26-budget-twin-${k}`);
       await p.selectOption('#sheet [name=category]', 'Дом'); await save(p);
-      assert.equal(await p.locator('main [data-act=rule]', { hasText: 'Рынок' }).count(), 1); assert.equal(await p.locator('.alert.warn').count(), 0);
+      assert.equal(await p.locator('main [data-act=rule]', { hasText: 'Рынок' }).count(), 1); assert.equal(await p.locator('.strip.warn').count(), 0);
       await p.locator('main [data-act=rule]', { hasText: 'Продукты' }).click(); await p.fill('#sheet [name=amount]', '350'); await save(p);
       await p.context().close();
     }

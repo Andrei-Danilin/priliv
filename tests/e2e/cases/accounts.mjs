@@ -45,7 +45,7 @@ export default {
       await err(/Выбери валюту/); await p.selectOption('#sheet [name=currency2]', 'USD'); await err(/Страна/); await p.selectOption('#sheet [name=country]', 'US'); await err(/«Мой <b> USD» уже есть/); await p.selectOption('#sheet [name=currency2]', 'USDC');
       await shot(p, `40-bank-new-${k}`); await fits('банк@320'); await save(p);
       const group = p.locator('main .bank').first(); await p.waitForFunction(() => /207/.test(document.querySelector('.now').innerText)); assert.match(await group.innerText(), /Мой <b>[\s\S]*207 USD[\s\S]*Доллар США[\s\S]*100 USD[\s\S]*Бразильский реал[\s\S]*540 BRL[\s\S]*USDC[\s\S]*7 USDC/);
-      assert.equal(await p.locator('.alert', { hasText: 'Нет курса' }).count(), 0); // курс новой валюты загружен сразу
+      assert.equal(await p.locator('.strip', { hasText: 'Нет курса' }).count(), 0); // курс новой валюты загружен сразу
       await p.click('[data-act=add]'); assert.equal(await p.locator('#sheet [name=accountId]').count(), 3); await p.fill('#sheet [name=amount]', '40'); await pick(p, 'accountId', 'Мой <b> BRL'); await shot(p, `41-bank-add-${k}`); await save(p); assert.match(await group.innerText(), /500 BRL/);
       // подписка списывается со счёта в банке и после переименования остаётся на нём
       await p.click('nav [data-go=plan]'); await p.locator('main [data-act=rule][data-kind=expense]').first().click(); await p.fill('#sheet [name=name]', 'Облако'); await p.fill('#sheet [name=amount]', '3'); await pick(p, 'accountId', 'Мой <b> BRL'); await p.selectOption('#sheet [name=category]', 'Подписки'); await save(p);
@@ -119,19 +119,19 @@ export default {
     // сервис: резидентства в анкете ещё нет
     await p.click('.gear'); await p.click('#sheet [data-x=services]'); await p.click('#sheet [data-new]'); await p.fill('#sheet [name=name]', 'Сервис <b>'); await p.selectOption('#sheet [name=country]', 'FR'); await p.fill('#sheet [name=docsUntil]', '2026-12-01'); await submit(); await p.locator('#sheet [data-id]').waitFor(); await shutAll(p);
     await p.locator('main [data-act=account]', { hasText: 'Один' }).click(); await p.selectOption('#sheet [name=serviceId]', { label: 'Сервис <b>' }); await save(p);
-    assert.match(await p.locator('.alert.warn').innerText(), /Сервис <b>: документы истекли/);
-    await p.click('.alert.warn'); assert.match(await body(), /здесь 99% всех денег/); await tab(p, 'seen'); assert.match(await body(), /Неизвестно, правила нет/); assert.match(await body(), /анкета сервиса не внесена/);
+    assert.match(await p.locator('.strip.warn').innerText(), /Сервис <b>: документы истекли/);
+    await p.click('.strip.warn'); assert.match(await body(), /здесь 99% всех денег/); await tab(p, 'seen'); assert.match(await body(), /Неизвестно, правила нет/); assert.match(await body(), /анкета сервиса не внесена/);
     // правило прямо из строки: пара стран уже заполнена
     await p.click('#sheet [data-see]'); assert.equal(await p.inputValue('#sheet [name=country]'), 'FR'); assert.equal(await p.inputValue('#sheet [name=toCountry]'), 'BR'); await p.selectOption('#sheet [name=state]', 'active'); await submit();
     await p.locator('#sheet [data-see]', { hasText: 'Передаётся' }).waitFor(); assert.match(await body(), /не подтверждено/); await shutAll(p);
     await p.click('.gear'); await p.click('#sheet [data-x=services]'); await p.click('#sheet [data-id]'); await p.locator('#sheet .check', { hasText: 'Бразилия' }).click(); await p.fill('#sheet [name=docsUntil]', '2029-01-01'); await submit(); await p.locator('#sheet [data-new]').waitFor(); await shutAll(p);
-    assert.equal(await p.locator('.alert.warn').count(), 0);
+    assert.equal(await p.locator('.strip.warn').count(), 0);
     // лимит на сервис превышен переводом
     await watch(); await tab(p, 'seen'); assert.doesNotMatch(await body(), /анкета сервиса/); await p.click('#sheet [data-list=limit]'); await p.click('#sheet [data-new]'); await p.fill('#sheet [name=name]', 'Месячный'); await p.fill('#sheet [name=amount]', '100'); await submit(); assert.match(await p.locator('#sheet .err').innerText(), /укажи сервис/);
     await p.selectOption('#sheet [name=target]', { label: 'Сервис: Сервис <b>' }); await submit(); await p.locator('#sheet [data-id]', { hasText: '100 USD в месяц' }).waitFor(); await shutAll(p);
     await p.click('[data-act=add]'); await p.locator('#sheet .seg label', { hasText: 'Перевод' }).click(); await p.fill('#sheet [name=amount]', '150'); await pick(p, 'accountId', 'Один'); await pick(p, 'toAccountId', 'Два'); await save(p);
-    assert.match(await p.locator('.alert.warn').innerText(), /Месячный: лимит превышен/);
-    await watch(); await p.click('#sheet [data-list=limit]'); await p.click('#sheet [data-id]'); await p.click('#sheet [data-del]'); await p.click('#sheet [data-del]'); assert.equal(await p.locator('#sheet [data-id]').count(), 0); await shutAll(p); assert.equal(await p.locator('.alert.warn').count(), 0);
+    assert.match(await p.locator('.strip.warn').innerText(), /Месячный: лимит превышен/);
+    await watch(); await p.click('#sheet [data-list=limit]'); await p.click('#sheet [data-id]'); await p.click('#sheet [data-del]'); await p.click('#sheet [data-del]'); assert.equal(await p.locator('#sheet [data-id]').count(), 0); await shutAll(p); assert.equal(await p.locator('.strip.warn').count(), 0);
   },
   'условия и документы счёта': async () => {
     const p = await fresh(); await acc(p, 'Один', '1000');
@@ -158,12 +158,12 @@ export default {
       await pay('Аренда'); await pay('Школа'); await p.click('nav [data-go=home]');
       await p.locator('main [data-act=account]', { hasText: 'Один' }).click(); await p.click('#sheet [data-del]'); await p.locator('#sheet [data-del]').scrollIntoViewIfNeeded(); await shot(p, `23-delete-${k}`); await shutAll(p);
       assert.match(await delAcc(p, 'Один'), /выпадут 2 записи плана/);
-      assert.match(await p.locator('.alert.warn').innerText(), /2 записи плана без счёта/); await shot(p, `24-orphans-${k}`, true);
-      await p.click('nav [data-go=forecast]'); assert.match(await p.locator('.alert.warn').innerText(), /не вошли в прогноз/);
-      await p.click('.alert.warn'); assert.equal(await p.locator('main em', { hasText: 'не в прогнозе' }).count(), 2); await shot(p, `25-orphans-plan-${k}`, true);
-      const fix = async (n) => { await p.click('nav [data-go=plan]'); await p.locator('main [data-act=rule]', { hasText: n }).click(); await p.click('#sheet [type=submit]'); assert.match(await p.locator('#sheet .err').innerText(), /Выбери счёт/); await pick(p, 'accountId', 'Два'); await save(p); await p.click('nav [data-go=home]'); };
-      await fix('Аренда'); assert.match(await p.locator('.alert.warn', { hasText: 'счёт удалён' }).innerText(), /Школа: счёт удалён/);
-      await fix('Школа'); assert.equal(await p.locator('.alert', { hasText: 'счёт удалён' }).count(), 0); assert.match(await main(p), /не хватит/);
+      assert.match(await p.locator('.strip.warn').innerText(), /2 записи плана без счёта/); await shot(p, `24-orphans-${k}`, true);
+      await p.click('nav [data-go=forecast]'); assert.match(await p.locator('.strip.warn').innerText(), /не вошли в прогноз/);
+      await p.click('.strip.warn'); assert.equal(await p.locator('main em', { hasText: 'не в прогнозе' }).count(), 2); await shot(p, `25-orphans-plan-${k}`, true);
+      const fix = async (n) => { await p.click('nav [data-go=plan]'); await p.locator('main .row[data-act=rule]', { hasText: n }).click(); await p.click('#sheet [type=submit]'); assert.match(await p.locator('#sheet .err').innerText(), /Выбери счёт/); await pick(p, 'accountId', 'Два'); await save(p); await p.click('nav [data-go=home]'); };
+      await fix('Аренда'); assert.match(await p.locator('.strip.warn', { hasText: 'счёт удалён' }).innerText(), /Школа: счёт удалён/);
+      await fix('Школа'); assert.equal(await p.locator('.strip', { hasText: 'счёт удалён' }).count(), 0); await p.click('[data-act=span][data-k=two]'); assert.match(await main(p), /не хватит/);
     }
   },
   'выравнивание: правка остатка пишет операцию с пометкой': async () => {
