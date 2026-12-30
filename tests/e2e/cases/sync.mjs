@@ -145,4 +145,29 @@ export default {
     await two.reload(); await two.locator('.sync.ok').waitFor(); assert.match(await main(two), /Три/);
     await one.setViewportSize({ width: 320, height: 700 }); assert.ok(await one.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   },
+  'синхронизация идёт в фоне: сообщение, ошибка листом, правка во время отправки': async () => {
+    const failed = (p) => p.locator('#sheet h2', { hasText: 'Не отправлено' });
+    const toast = (p) => p.locator('#toast.on', { hasText: 'Синхронизировано с GitHub' });
+    const p = await fresh(); await acc(p, 'Один', '1000'); await p.click('.gear'); await p.click('[data-x=github]'); await p.fill('#sheet [name=owner]', 'me'); await p.fill('#sheet [name=token]', 't0k'); await save(p); await toast(p).waitFor(); await p.locator('.sync.ok').waitFor();
+    await p.locator('#toast:not(.on)').waitFor({ state: 'attached' });
+    // пока идёт запрос, экран свободен: добавленный счёт не теряется и уходит следом
+    let free; gh.wait = new Promise((ok) => { free = ok; }); let n = gh.sha;
+    await p.click('#sync'); await p.locator('.sync.busy').waitFor(); assert.equal(await S(p).isVisible(), false);
+    await acc(p, 'Два', '5'); assert.match(await main(p), /Два/); assert.equal(gh.sha, n); assert.equal(await p.locator('.sync.busy').count(), 1);
+    gh.wait = null; free(); await toast(p).waitFor(); assert.equal(gh.sha, n + 1); await shot(p, '90-sync-toast');
+    const sent = JSON.parse(Buffer.from(gh.file, 'base64')); const names = Object.values((await open(await deriveVault(PW, sent.salt), sent)).items).filter((i) => i.type === 'account').map((i) => i.name).sort(); assert.deepEqual(names, ['Два', 'Один']);
+    // ошибка в фоне не закрывает начатый ввод, лист с ней появляется после
+    gh.down = true; await acc(p, 'Три', '7'); await p.click('.plus'); await p.fill('#sheet [name=amount]', '12'); await p.locator('.sync.error').waitFor({ state: 'attached', timeout: 8000 }); await p.waitForTimeout(300);
+    assert.equal(await p.inputValue('#sheet [name=amount]'), '12'); assert.equal(await failed(p).count(), 0); await p.click('#sheet [data-close]'); await failed(p).waitFor(); assert.match(await S(p).innerText(), /GitHub ответил 500/); assert.match(await S(p).innerText(), /сохранены на этом устройстве/); await shot(p, '91-sync-error');
+    // та же ошибка сама второй раз не появляется, на нажатие — отвечает
+    await p.click('#sheet [data-close]'); await p.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await p.waitForTimeout(800); assert.equal(await S(p).isVisible(), false); await p.click('#sync'); await failed(p).waitFor();
+    gh.down = false; n = gh.sha; await p.click('#sheet [data-x=again]'); await toast(p).waitFor(); assert.equal(gh.sha, n + 1); assert.equal(await S(p).isVisible(), false);
+    // из настроек: введённое остаётся, строка о состоянии обновляется, ответ виден поверх листа
+    gh.down = true; await p.click('.gear'); await p.fill('#sheet [name=rate_ARS]', '1500'); await tab(p, 'data'); await p.click('#sheet [data-x=now]'); await failed(p).waitFor(); gh.down = false; await p.click('#sheet [data-x=again]'); await toast(p).waitFor(); await p.locator('#sheet [data-sync]', { hasText: 'Всё сохранено' }).waitFor(); await shot(p, '92-sync-settings');
+    assert.ok(await p.evaluate(() => document.querySelector('#toast').matches(':popover-open'))); assert.equal(await p.inputValue('#sheet [name=rate_ARS]'), '1500'); await shutAll(p);
+    // без сети: сама молчит, на нажатие отвечает
+    await p.locator('#toast:not(.on)').waitFor({ state: 'attached' }); gh.cut = true; await acc(p, 'Четыре', '9'); await p.waitForTimeout(3500); assert.equal(await S(p).isVisible(), false); assert.equal(await p.locator('.sync.wait').count(), 1);
+    await p.emulateMedia({ colorScheme: 'dark' }); await p.click('#sync'); await failed(p).waitFor(); assert.match(await S(p).innerText(), /уйдут сами/); await shot(p, '93-sync-offline-dark');
+    n = gh.sha; await p.click('#sheet [data-close]'); gh.cut = false; await p.evaluate(() => window.dispatchEvent(new Event('online'))); await toast(p).waitFor(); assert.equal(gh.sha, n + 1); await shot(p, '94-sync-toast-dark');
+  },
 };
