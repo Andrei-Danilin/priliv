@@ -97,13 +97,16 @@ progress.over::-webkit-progress-value { background: var(--bad); }
 .alert.bad { background: var(--bad-bg); color: var(--bad); }
 .alert.warn { background: var(--warn-bg); color: var(--warn); margin-top: 12px; }
 
-/* блок уведомлений: полосы в духе MessageStrip */
-.notes { background: var(--surface); border-radius: 14px; padding: 0 10px 10px; margin-top: 14px; } .now + .notes { margin-top: 0; }
-.notes h2 { margin: 0 -10px; } .notes h2:last-child { margin-bottom: -10px; }
-.notes .head { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 52px; padding: 8px 16px 8px 14px; font-weight: 650; } .notes .head .main { flex: 1; min-width: 0; } .notes .head small { font-weight: 400; }
-.notes .head::after { content: ''; flex: none; width: 8px; height: 8px; border: solid var(--soft); border-width: 0 2px 2px 0; transform: translateY(-2px) rotate(45deg); } .notes .head[aria-expanded=true]::after { transform: translateY(2px) rotate(225deg); }
+/* сворачиваемый блок («Уведомления», «Сводка плана») и полосы в духе MessageStrip */
+.box { background: var(--surface); border-radius: 14px; padding: 0 10px 10px; margin-top: 14px; } .now + .box { margin-top: 0; }
+.box h2 { margin: 0 -10px; } .box h2:last-child { margin-bottom: -10px; }
+.box .head { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 52px; padding: 8px 16px 8px 14px; font-weight: 650; } .box .head .main { flex: 1; min-width: 0; } .box .head small { font-weight: 400; }
+.box .head::after { content: ''; flex: none; width: 8px; height: 8px; border: solid var(--soft); border-width: 0 2px 2px 0; transform: translateY(-2px) rotate(45deg); } .box .head[aria-expanded=true]::after { transform: translateY(2px) rotate(225deg); }
 .tally { flex: none; min-width: 26px; padding: 0 8px; border-radius: 13px; background: var(--bad); color: var(--surface); font-size: 14px; line-height: 26px; text-align: center; }
-.notes h3 { margin: 14px 4px 6px; font-size: 14px; font-weight: 600; color: var(--soft); } .notes .note { margin: 10px 4px 0; }
+.box h3 { margin: 14px 4px 6px; font-size: 14px; font-weight: 600; color: var(--soft); } .box .note { margin: 10px 4px 0; }
+.facts { padding: 0 4px; } .facts div { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 7px 0; } .facts div + div { border-top: 1px solid var(--line); }
+.facts dt { color: var(--soft); } .facts dd { margin: 0; font-weight: 600; text-align: right; } .facts small { display: block; font-weight: 400; }
+.how { margin: 0 -10px; } .how > summary { min-height: 44px; font-size: 15px; color: var(--soft); } .how > .strips { padding: 0 10px; }
 .strips { list-style: none; padding: 0; } .strips.alone { margin: 12px 0; }
 .strip { display: flex; border-radius: 10px; } .strip + .strip { margin-top: 6px; }
 .strip .go { flex: 1; min-width: 0; display: flex; gap: 10px; min-height: 48px; padding: 9px 10px; }

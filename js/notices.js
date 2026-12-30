@@ -2,7 +2,7 @@
 import * as D from './domain.js';
 import { esc, about, day, dayFull, dayLeft, periodName, plural } from './format.js';
 import { loudRisks } from './visibility.js';
-import { rows } from './lists.js';
+import { boxHead, rows } from './lists.js';
 
 /** Столько идёт самый долгий перевод с запасом: о нехватке денег предупреждаем за две недели. */
 export const MONEY_DAYS = 14;
@@ -96,7 +96,10 @@ const ICON = {
   info: ['К сведению', '<circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.5v.01"/>'],
 };
 export const tick = (attrs, { name, date }) => `<button class="tick-btn" ${attrs} aria-label="Отметить: ${esc(name)}, ${day(date)}">${svg('<path d="M6 12.5l4 4 8-9"/>')}</button>`;
-const strip = (n) => `<li class="strip ${n.level}"><button class="go" ${n.act}><span class="ico" role="img" aria-label="${ICON[n.level][0]}">${svg(ICON[n.level][1])}</span><span><b>${n.title}</b><small>${n.text}</small></span></button>${n.done ? tick(n.done, n) : ''}</li>`;
+const face = (n) => `<span class="ico" role="img" aria-label="${ICON[n.level][0]}">${svg(ICON[n.level][1])}</span><span><b>${n.title}</b><small>${n.text}</small></span>`;
+const strip = (n) => `<li class="strip ${n.level}"><button class="go" ${n.act}>${face(n)}</button>${n.done ? tick(n.done, n) : ''}</li>`;
+/** Пояснения такими же полосами, но без действия: [[заголовок, текст]]. */
+export const tips = (list) => `<ul class="strips">${list.map(([title, text]) => `<li class="strip info"><div class="go">${face({ level: 'info', title, text })}</div></li>`).join('')}</ul>`;
 const alone = (ns) => (ns.length ? `<ul class="strips alone">${ns.map((n) => strip({ level: 'warn', ...n })).join('')}</ul>` : '');
 /** Полосы прямо у списка, к которому относятся: своего блока там нет. */
 export const missingNote = (missing) => alone(missing.map(rate));
@@ -114,14 +117,14 @@ export const noticeBlock = (app, f, { calc = false } = {}) => {
   const open = isOpen(all, seen);
   const urgent = all.filter((n) => n.urgent).length;
   const next = all.find((n) => n.date >= today);
-  const head = `<h2><button class="head" data-act="notices" data-open="${open ? 1 : ''}" aria-expanded="${open}"><span class="main">Уведомления${open ? '' : `<small>${[urgent && `срочных ${urgent}`, `всего ${all.length}`, next && `ближайший срок ${day(next.date)}`].filter(Boolean).join(', ')}</small>`}</span>${!open && urgent ? `<b class="tally" aria-hidden="true">${urgent}</b>` : ''}</button></h2>`;
-  if (!open) return `<section class="notes">${head}</section>`;
+  const head = boxHead('notices', open, 'Уведомления', [urgent && `срочных ${urgent}`, `всего ${all.length}`, next && `ближайший срок ${day(next.date)}`].filter(Boolean).join(', '), urgent ? `<b class="tally" aria-hidden="true">${urgent}</b>` : '');
+  if (!open) return `<section class="box">${head}</section>`;
   const shown = within(all, today, span);
   const rest = all.length - shown.length;
   const groups = [['offer', 'Ждёт решения', (n) => n.offer], ['now', 'Нужно исправить', (n) => !n.offer && !n.date], ['late', 'Просрочено', (n) => n.late],
     ...SPANS.map(([id], i) => [id, `До ${dayFull(end[id])}`, (n) => n.date && !n.late && n.date <= end[id] && !(i && n.date <= end[SPANS[i - 1][0]])]),
     ['far', 'Позже', (n) => n.date > end.two]];
-  return `<section class="notes">${head}
+  return `<section class="box">${head}
     ${all.some((n) => n.date) ? `<div class="seg" role="group" aria-label="На какой срок">${SPANS.map(([id, name]) => `<button data-act="span" data-k="${id}" aria-pressed="${id === span}">${name}<small>${within(all, today, id).length}</small></button>`).join('')}</div>` : ''}
     ${groups.map(([id, name, fits]) => { const ns = shown.filter(fits); return ns.length ? `<h3>${name}</h3>${rows(`notes-${id}`, ns.map(strip), { cls: 'strips', must: ns.map((n) => n.urgent) })}` : ''; }).join('')}
     ${shown.length ? '' : `<p class="note">До ${dayFull(end[span])} ничего не требуется.</p>`}${rest ? `<p class="note">Дальше ещё ${rest}</p>` : ''}
