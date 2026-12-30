@@ -47,7 +47,7 @@ const OPEN = { rule: (a, rule) => ruleForm(a, { rule }), tx: (a, tx) => txForm(a
 
 const app = {
   state: D.emptyState(), vault: null, cfg: null, ai: null, inbox: D.emptyState(), demo: false, tab: 'home', today: D.localToday(),
-  months: Number(local.get('months', 6)) || 6, by: local.get('by', ''), seen: local.get('seen', ''), span: 'week', focus: '', filter: '', find: {}, findOpen: false, limit: OPS, sync: { status: 'off', text: '' }, unsaved: '',
+  months: Number(local.get('months', 6)) || 6, by: local.get('by', ''), seen: local.get('seen', ''), gist: local.get('gist', '1'), span: 'week', focus: '', filter: '', find: {}, findOpen: false, limit: OPS, sync: { status: 'off', text: '' }, unsaved: '',
   commit(fn, message) {
     app.state = fn(app.state);
     render(); persist(); scheduleSync();
@@ -147,7 +147,7 @@ const render = () => {
   app.today = D.localToday();
   const { html, due } = draw();
   show(html);
-  if (app.seen && $('.notes [aria-expanded=true]')) setSeen(''); // раскрыло новое срочное: дальше блок открыт, пока его не свернут
+  if (app.seen && $('[data-act=notices][aria-expanded=true]')) setSeen(''); // раскрыло новое срочное: дальше блок открыт, пока его не свернут
   document.querySelectorAll('nav [data-go], .top [data-go]').forEach((b) => (b.dataset.go === app.tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
   $('.bell b').textContent = due > 99 ? '99+' : due; $('.bell b').hidden = !due;
   $('.bell').setAttribute('aria-label', due ? `Напоминания, срочных: ${due}` : 'Напоминания');
@@ -680,6 +680,7 @@ const ACTIONS = {
   laws: () => lawsSheet(app),
   calendar: () => moduleSheet(app, 'calendar'),
   notices: (d) => { setSeen(d.open ? seenNow(notices(app)) : ''); render(); },
+  gist: (d) => { app.gist = d.open ? '' : '1'; local.set('gist', app.gist); render(); },
   span: (d) => { app.span = d.k; render(); },
   dueFilter: (d) => { app.dueFilter = d.k; render(); },
   rule: (d) => ruleForm(app, { rule: D.get(app.state, d.id) }),
