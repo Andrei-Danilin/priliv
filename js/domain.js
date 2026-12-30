@@ -686,7 +686,7 @@ export const subscriptions = (state, today) => {
 };
 /** Сколько записи плана стоят или приносят в среднем за месяц, в валюте итогов. Валюты без курса — в missing. */
 export const monthlyTotal = (state, rules, today) => {
-  const base = get(state, 'settings')?.base ?? 'USD';
+  const base = baseOf(state);
   const rates = ratesOf(state);
   const missing = new Set();
   let month = 0;
@@ -847,25 +847,44 @@ export const planEvents = (state, today, months, by) => forecast(state, today, m
   return out;
 }).sort((a, b) => a.date.localeCompare(b.date));
 
-/**
- * Записи по неделям или месяцам: { base, missing, groups: [{ key — первый день, list, income, expense, transfer }] }, суммы в валюте итогов по сегодняшнему курсу.
- * entries — [{ date, kind, amount, currency }], группы идут в порядке записей. Запись без суммы (срок, напоминание) в суммы не входит.
- */
-export const periods = (state, entries, by) => {
-  const base = get(state, 'settings')?.base ?? 'USD';
+/** Сложение записей [{ kind, amount, currency }] по видам в валюте cur. Запись без суммы (срок, напоминание) или без валюты (счёт удалён) пропускается. */
+const adder = (state, cur) => {
   const rates = ratesOf(state);
   const missing = new Set();
+  return { missing, zero: () => ({ income: 0, expense: 0, transfer: 0 }), add: (g, e) => {
+    if (e.amount === undefined || !e.currency) return;
+    const v = convert(e.amount, e.currency, cur, rates);
+    if (v === null) missing.add(rates[e.currency] ? cur : e.currency); else g[e.kind] += v;
+  } };
+};
+const baseOf = (state) => get(state, 'settings')?.base ?? 'USD';
+/**
+ * Записи по неделям или месяцам: { base, missing, groups: [{ key — первый день, list, income, expense, transfer }] }, суммы в валюте итогов по сегодняшнему курсу.
+ * entries — [{ date, kind, amount, currency }], группы идут в порядке записей.
+ */
+export const periods = (state, entries, by) => {
+  const base = baseOf(state);
+  const { missing, zero, add } = adder(state, base);
   const groups = new Map();
   for (const e of entries) {
     const key = by === 'week' ? weekOf(e.date) : `${monthOf(e.date)}-01`;
-    if (!groups.has(key)) groups.set(key, { key, list: [], income: 0, expense: 0, transfer: 0 });
+    if (!groups.has(key)) groups.set(key, { key, list: [], ...zero() });
     const g = groups.get(key);
     g.list.push(e);
-    if (e.amount === undefined || !e.currency) continue; // счёт удалён: валюта неизвестна
-    const v = convert(e.amount, e.currency, base, rates);
-    if (v === null) missing.add(rates[e.currency] ? base : e.currency); else g[e.kind] += v;
+    add(g, e);
   }
   return { base, missing: [...missing], groups: [...groups.values()] };
+};
+/** Сумма всего списка. Валюта у записей одна — сумма точная в ней (exact), разные — в валюте итогов по сегодняшнему курсу. n — у скольких записей есть сумма, lost — сколько из них не сложить: счёт удалён, валюта неизвестна. */
+export const totals = (state, entries) => {
+  const valued = entries.filter((e) => e.amount !== undefined);
+  const used = new Set(valued.map((e) => e.currency).filter(Boolean));
+  const exact = used.size === 1;
+  const currency = exact ? [...used][0] : baseOf(state);
+  const { missing, zero, add } = adder(state, currency);
+  const sum = zero();
+  for (const e of valued) add(sum, e);
+  return { ...sum, currency, exact, missing: [...missing], n: valued.length, lost: valued.filter((e) => !e.currency).length };
 };
 
 /** Расходы без счёта по месяцам и валютам: сколько приготовить и к какому дню. */
