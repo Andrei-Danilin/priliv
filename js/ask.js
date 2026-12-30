@@ -51,7 +51,7 @@ const plan = (state, { until }, today) => {
   const far = D.addDays(today, 366); // дальше считать долго, а ответа это не меняет
   const asked = day(until, 'until') ?? D.addDays(today, 60); const to = asked < far ? asked : far;
   return { until: to, events: D.pending(state, today, to).slice(0, ROWS).map((p) => filled({ name: p.rule.name, group: D.groupName(state, of(p.rule)), forWhom: p.people ? D.forWhom(state, { people: p.people }, HIDDEN) : null, kind: p.rule.kind, date: p.date, latest: p.latest === p.date ? null : p.latest, late: p.late, approximate: p.approx, spent: p.spent ? sumUp(p.spent) : null, amount: sumUp(p.amount), currency: p.rule.currency, category: p.rule.category, account: nameOf(state, p.rule.accountId), toAccount: nameOf(state, p.rule.toAccountId) })),
-    monthlyBudgets: D.list(state, 'rule').filter((r) => r.freq === 'budget' && !r.paused).map((r) => ({ name: r.name, category: r.category, amount: sumUp(r.amount), currency: r.currency })) };
+    monthlyBudgets: D.list(state, 'rule').filter((r) => r.freq === 'budget' && !r.paused).map((r) => ({ name: r.name, ...(r.byGroup ? { group: D.groupName(state, r.groupId) } : { category: r.category }), amount: sumUp(r.amount), currency: r.currency })) };
 };
 
 const goals = (state, _, today) => ({ goals: D.goals(state, today).map((g) => filled({ name: g.goal.name, need: g.goal.amount, currency: g.goal.currency, until: g.goal.date, comment: g.goal.note, saved: sumUp(g.saved), left: sumUp(g.left), perMonth: sumUp(g.monthly), noRate: g.missing.length ? g.missing : null,

@@ -107,7 +107,7 @@ export const analysis = (state, today, { ahead, back }) => {
       table(['Вид', 'Название', 'Сумма', 'Валюта', 'Как часто', 'Ближайшая дата', `В среднем за месяц, ${base}`, 'Счёт', 'Категория', 'Группа', 'Для кого', 'Состояние', 'Подробности'],
         rules.map((r) => [KIND[r.kind], r.name, n(D.amountAt(r, today)), r.currency, freqText(r), next[r.id]?.date, perMonth(r), where(r), r.category, group(r), forWhom({ ...r, people: D.fitPeople(r.people, r.amount, D.amountAt(r, today)) }), status(r), extra(r)]), 'План пуст.')),
     budgets.length && section(`Бюджеты на ${month}`,
-      table(['Название', 'Категория', 'План', 'Потрачено', 'Осталось', 'Валюта', 'Замечание'], budgets.map(({ r, b }) => [r.name, r.category, n(b.planned), n(b.spent), n(b.left), r.currency, b.missing.length ? `не учтены траты без курса: ${b.missing.join(', ')}` : '']))),
+      table(['Название', 'Категория', 'План', 'Потрачено', 'Осталось', 'Валюта', 'Замечание'], budgets.map(({ r, b }) => [r.name, r.byGroup ? `вся группа «${D.groupName(state, r.groupId)}»` : r.category, n(b.planned), n(b.spent), n(b.left), r.currency, b.missing.length ? `не учтены траты без курса: ${b.missing.join(', ')}` : '']))),
     section(`Прогноз по месяцам, ${base}`,
       `От ${today} до ${f.dates.at(-1)}. Доход учтён по самой поздней ожидаемой дате, просроченное — сегодняшним днём. Первый месяц — только оставшиеся дни.`,
       f.missing.length > 0 && `Не вошли суммы в валютах без курса: ${f.missing.join(', ')}.`,

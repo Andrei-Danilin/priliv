@@ -8,7 +8,7 @@ import { rows } from './lists.js';
 import { guessCategory, remindDate } from './hints.js';
 import { repeatFields, repeatInputs, readRepeat } from './repeat.js';
 import { duePreset, factPreset, lastPayment, readRule } from './entry.js';
-import { accOpts, groupInput, readGroup, remindBlock, KEPT } from './parts.js';
+import { accOpts, budgetOf, groupInput, readGroup, remindBlock, KEPT } from './parts.js';
 import { whoKit } from './who.js';
 import { txForm } from './txform.js';
 
@@ -131,15 +131,15 @@ export const ruleForm = (app, { rule, kind = 'expense', preset, fact, kinds, fol
       ${helper?.html ?? ''}
       <div class="two">${input('<i data-sumname>Сумма</i>', 'amount', field(who.shown), `${NUM} placeholder="0"`)}${select('Валюта', 'currency', D.currencies(state).map((c) => [c, c]), currency)}</div>
       ${r.kind === 'expense' ? `<div data-approx>${check('Сумма примерная', 'approx', r.approx, 'Войдёт в прогноз с пометкой ≈. Трат по ней можно записать несколько, пока не закроешь.')}</div>` : ''}
-      ${r.kind === 'expense' ? `<div data-inbudget>${check('Входит в бюджет категории', 'inBudget', r.inBudget, 'Бюджет уменьшится на эту сумму. Без отметки трата считается сверх него.')}</div>` : ''}
+      ${r.kind === 'expense' ? `<div data-inbudget>${check('<i data-within>Входит в месячный бюджет</i>', 'inBudget', r.inBudget, 'Он уменьшится на эту сумму. Без отметки трата считается сверх него.')}</div>` : ''}
       ${chips(r.kind === 'income' ? 'На счёт' : 'Со счёта', 'accountId', [...accOpts(state), ...(r.kind === 'expense' ? [['', 'Решу при оплате']] : [])], accountId)}
       <p class="note" data-later>В прогнозе сумма уменьшит общий остаток. Счёт выберешь, когда отметишь оплату.</p>
       ${r.kind === 'transfer' ? chips('На счёт', 'toAccountId', accOpts(state), toId) : ''}
-      ${r.kind === 'expense' ? select('Категория', 'category', cats.map((c) => [c, c]), r.category ?? (cats.includes('Другое') ? 'Другое' : cats[0])) : ''}
+      ${r.kind === 'expense' ? `<div data-cat>${select('Категория', 'category', cats.map((c) => [c, c]), r.category ?? (cats.includes('Другое') ? 'Другое' : cats[0]))}</div>` : ''}
       ${r.kind === 'transfer' ? '' : `${groupInput(state, D.groupName(state, r.groupId) || r.group || '')}${who.html}`}
       ${!rule && !sub && r.kind !== 'transfer' ? '<button type="button" class="btn ghost" data-more-part>Сохранить и добавить ещё часть</button>' : ''}
       ${repeatInputs(repeatFields(r), (f) => (sub ? f !== 'budget' && f !== 'once' : f !== 'budget' || r.kind === 'expense'))}
-      <p class="note" data-budget>Для трат без точной даты, например еды. Записанные расходы этой категории уменьшают остаток на месяц.</p>
+      ${r.kind === 'expense' ? `<div data-budget>${check('Лимит на всю группу', 'byGroup', r.byGroup)}<p class="note" data-counts></p></div>` : ''}
       ${input('<i data-start></i>', 'start', r.start, 'type="date" required')}
       ${r.kind === 'income' ? input('Может задержаться, дней', 'delay', r.delay || '', 'inputmode="numeric" autocomplete="off" placeholder="0"', 'Прогноз рассчитывает на самую позднюю дату.') : ''}
       ${r.kind === 'transfer' ? input('Потери на переводе, %', 'loss', field(r.loss), 'inputmode="decimal" autocomplete="off" placeholder="0"') : ''}
@@ -162,6 +162,11 @@ export const ruleForm = (app, { rule, kind = 'expense', preset, fact, kinds, fol
       sumWas = form.elements.amount.value;
       if (fact) showTop(form);
       showIf(form, '[data-budget]', v.freq === 'budget');
+      const wide = v.freq === 'budget' && !!v.byGroup;
+      if (r.kind === 'expense') {
+        showIf(form, '[data-cat]', !wide);
+        form.querySelector('[data-counts]').textContent = wide ? 'Остаток на месяц уменьшает каждая трата, у которой выбрана эта группа или вложенная в неё. Платежи из плана идут отдельно.' : 'Для трат без точной даты, например еды. Записанные расходы этой категории уменьшают остаток на месяц.';
+      }
       showIf(form, '[data-later]', v.accountId === '');
       showIf(form, '[data-custom]', v.freq === 'custom');
       form.querySelector('[data-start]').textContent = v.freq === 'once' ? 'Дата' : v.freq === 'budget' ? 'Считать с' : 'Ближайшая дата';
@@ -172,7 +177,9 @@ export const ruleForm = (app, { rule, kind = 'expense', preset, fact, kinds, fol
         if (hit) form.elements.category.value = hit;
       }
       showIf(form, '[data-approx]', D.canApprox({ ...rule, kind: r.kind, freq: ['once', 'budget'].includes(v.freq) ? v.freq : 'month', category: v.category }));
-      showIf(form, '[data-inbudget]', r.kind === 'expense' && v.freq === 'once' && (r.inBudget || D.hasBudget(state, form.elements.category.value, v.start)));
+      const budget = r.kind === 'expense' && v.freq === 'once' && budgetOf(state, { category: form.elements.category.value, date: v.start }, v.group, r.groupId);
+      showIf(form, '[data-inbudget]', r.kind === 'expense' && v.freq === 'once' && !!(r.inBudget || budget));
+      if (r.kind === 'expense') form.querySelector('[data-within]').textContent = budget ? `Входит в «${budget.name}»` : 'Входит в месячный бюджет';
       if (r.kind === 'expense') showIf(form, '[data-url]', !!r.url || !!v.url || target?.name === 'url' || form.elements.category.value === D.SUBSCRIPTIONS);
       if (target?.name === 'accountId' && v.accountId && !curTouched && !helper?.has('currency')) form.elements.currency.value = D.get(state, v.accountId).currency;
     },

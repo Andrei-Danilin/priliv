@@ -29,8 +29,8 @@ const broken = ({ state, today }, f) => {
   if (lost.length === 1) out.push({ key: `lost-${lost[0].id}`, calc: true, title: `${esc(lost[0].name)}: счёт удалён`, text: 'Эта сумма не вошла в прогноз. Выбрать другой счёт', act: `data-act="rule" data-id="${esc(lost[0].id)}"` });
   // Удалённый счёт убирает платежи из прогноза, об этом нельзя молчать
   if (lost.length > 1) out.push({ key: `lost-${lost.map((r) => r.id).join('-')}`, calc: true, title: `${lost.length} ${plural(lost.length, 'запись', 'записи', 'записей')} плана без счёта`, text: 'Счёт удалён, эти суммы не вошли в прогноз. Выбрать другой счёт', act: `data-go="plan" data-part="plan:${partOf(lost[0])}"` });
-  // Два бюджета на одну категорию остались с прошлых версий: показываем, а не убираем сами
-  for (const { category, rules: [first, ...rest] } of D.budgetTwins(state, today)) out.push({ key: `twin-${rest[0].id}`, calc: true, title: `Несколько бюджетов на категорию «${esc(category)}»`, text: `Траты вычитаются сначала из «${esc(first.name)}», остаток из «${esc(rest[0].name)}». Оставь один: второй удали или закончи`, act: `data-act="rule" data-id="${esc(rest[0].id)}"` });
+  // Два бюджета на одно и то же остались с прошлых версий или пришли с двух устройств: показываем, а не убираем сами
+  for (const { category, groupId, rules: [first, ...rest] } of D.budgetTwins(state, today)) out.push({ key: `twin-${rest[0].id}`, calc: true, title: groupId ? `Несколько лимитов на группу «${esc(D.groupName(state, groupId))}»` : `Несколько бюджетов на категорию «${esc(category)}»`, text: `Траты вычитаются сначала из «${esc(first.name)}», остаток из «${esc(rest[0].name)}». Оставь один: второй удали или закончи`, act: `data-act="rule" data-id="${esc(rest[0].id)}"` });
   out.push(...ahead(state, today));
   const bal = D.balances(state, today);
   for (const a of D.list(state, 'account').filter((x) => isOver(f, x, bal))) {
