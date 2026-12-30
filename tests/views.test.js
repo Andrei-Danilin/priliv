@@ -34,3 +34,18 @@ test('план: порядок по ближайшей дате, неотмеч�
   const html = plan({ state: s, today }); const at = ['Вчерашнее', 'Тридцатое', 'Восьмое', 'Оплачено'].map((n) => html.indexOf(n));
   assert.deepEqual(at, [...at].sort((x, y) => x - y)); assert.deepEqual([...html.matchAll(/class="row off"[^>]*data-id="(\w)"/g)].map((m) => m[1]), ['d']);
 });
+
+test('«плюс» добавляет то, что открыто на экране', () => {
+  const state = build(usd);
+  const at = (o, part) => { const { label, act, kind } = V.plusFor({ state, ...o }, part); return [label, act, kind]; };
+  for (const tab of ['home', 'forecast', 'ops']) assert.deepEqual(at({ tab }), ['Операция', 'operation', undefined]);
+  assert.deepEqual(at({ tab: 'ops', filter: 'income' }), ['Доход', 'operation', 'income']);
+  assert.deepEqual(at({ tab: 'ops', filter: 'adjust' }), ['Операция', 'operation', undefined]);
+  assert.deepEqual(at({ tab: 'home', filter: 'income' }), ['Операция', 'operation', undefined]); // фильтр «Операций» на другие экраны не действует
+  assert.deepEqual(at({ tab: 'plan' }, 'income'), ['Доход', 'planned', 'income']);
+  assert.deepEqual(at({ tab: 'plan' }, 'subs'), ['Подписка', 'subscription', undefined]);
+  assert.deepEqual(at({ tab: 'plan' }, 'goals'), ['Цель', 'goal', undefined]);
+  assert.deepEqual(at({ tab: 'plan' }, 'all'), ['В план', 'planned', undefined]);
+  assert.deepEqual(at({ tab: 'reminders' }), ['Напоминание', 'remind', undefined]);
+  assert.deepEqual(at({ tab: 'plan', state: build() }), ['Счёт', 'account', undefined]);
+});

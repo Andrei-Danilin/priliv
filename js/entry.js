@@ -189,6 +189,17 @@ export const lastPayment = (state, rule) => {
   return { before, sample: swap && D.get(state, swap.accountId) ? swap : null };
 };
 /**
+ * Новую запись плана начали вводить, а деньги уже ушли или пришли: введённое становится началом операции.
+ * due — сумма в другой валюте, чем у счёта: форма операции сама пересчитает её, когда выберут счёт.
+ */
+export const factPreset = (state, kind, v) => {
+  const amount = D.parseNum(v.amount);
+  const paid = D.get(state, v.accountId)?.currency;
+  const sum = amount > 0 ? D.convert(amount, v.currency, paid ?? v.currency, D.ratesOf(state)) : null;
+  const preset = { accountId: v.accountId || undefined, toAccountId: v.toAccountId, amount: sum === null ? undefined : tidy(sum), note: v.name.trim(), category: v.category, groupId: v.groupId || undefined };
+  return { kind, preset: Object.fromEntries(Object.entries(preset).filter(([, x]) => x)), ...(kind !== 'transfer' && amount > 0 && paid !== v.currency && { due: { amount, currency: v.currency } }) };
+};
+/**
  * Операция, которой подтверждается событие плана. У перевода с плановыми потерями «Пришло» уже с их учётом,
  * как в прогнозе: иначе галочка зачислила бы больше, чем обещал прогноз.
  */

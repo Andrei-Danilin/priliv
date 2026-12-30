@@ -112,8 +112,8 @@ const incomeFields = (t, laws, fxCurs) => `<div data-i><details class="more" ${t
     ${fxCurs.map((c) => `<div data-fx="${esc(c)}"><label class="f"><span data-fxname>Курс</span><input name="fx_${esc(c)}" value="${esc(exact(t.taxRates?.[c]))}" inputmode="decimal" autocomplete="off" placeholder="0"><small>Официальный курс на дату дохода, по правилам страны.</small></label></div>`).join('')}
     ${input('Удержанный налог', 'withheld', exact(t.withheld), 'inputmode="decimal" autocomplete="off" placeholder="0"', 'Если налог вычли до зачисления. В сумму операции он не входит.')}</details></div>`;
 
-/** due — сумма по плану { amount, currency }: пока её не поправили, она пересчитывается в валюту выбранного счёта. sample — обмен прошлой такой оплаты. */
-export const txForm = (app, { tx, kind = 'expense', preset, due, sample } = {}) => {
+/** done() — после записи, например закрыть форму, поверх которой открыта эта. due — сумма по плану { amount, currency }: пока её не поправили, она пересчитывается в валюту выбранного счёта. sample — обмен прошлой такой оплаты. */
+export const txForm = (app, { tx, kind = 'expense', preset, due, sample, done } = {}) => {
   const { state } = app;
   const accounts = D.list(state, 'account');
   if (!accounts.length) return app.bank();
@@ -289,6 +289,7 @@ export const txForm = (app, { tx, kind = 'expense', preset, due, sample } = {}) 
       const unused = linked && v.kind === 'expense' && !swap && !later ? linked.id : null;
       app.commit((x) => remind.save(saveTx(x, { tx: next, later, rule, swap, unused, cash: added && { service: purse, account: newCash } }), link),
         later ? `Запланировано на ${day(next.date)}` : rule ? 'Записано, повтор добавлен в план' : swap ? 'Записаны обмен и оплата' : 'Записано');
+      done?.();
       // У операции с повтором документ относится к самой записи плана: условия нужны и в следующий раз
       const reviews = helper.reviews(link);
       if (!reviews.length) return true;

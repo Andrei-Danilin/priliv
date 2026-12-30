@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
-import { shot, S, shutAll, save, fresh, acc, main, delAcc, pick, restore, savedItems, narrow, out } from '../kit.mjs';
+import { plus, shot, S, shutAll, save, fresh, acc, main, delAcc, pick, restore, savedItems, narrow, out } from '../kit.mjs';
 
 export default {
   'доходы, декларации и происхождение денег': async () => {
@@ -66,7 +66,7 @@ export default {
     for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
       const p = await fresh(o); await acc(p, 'Один', '1000');
       await p.click('[data-act=add]'); await p.fill('#sheet [name=amount]', '4,50'); await p.fill('#sheet [name=date]', '2026-12-20'); await save(p);
-      await p.click('nav [data-go=plan]'); await p.click('[data-act=rule][data-kind=income]'); await p.fill('#sheet [name=name]', 'Контракт'); await p.fill('#sheet [name=amount]', '500'); await p.fill('#sheet [name=start]', '2026-12-22'); await save(p);
+      await p.click('nav [data-go=plan]'); await plus(p, 'income'); await p.fill('#sheet [name=name]', 'Контракт'); await p.fill('#sheet [name=amount]', '500'); await p.fill('#sheet [name=start]', '2026-12-22'); await save(p);
       const upload = async (text) => { await p.click('nav [data-go=home]'); await p.locator('main [data-act=account]', { hasText: 'Один' }).click(); await p.click('#sheet [data-papers]'); await p.click('#sheet [data-new=csv]'); await p.setInputFiles('#sheet [name=file]', { name: 'x.csv', mimeType: 'text/csv', buffer: Buffer.from(text) }); await p.click('#sheet [type=submit]'); };
       await upload('просто текст'); await p.locator('#sheet .err:not([hidden])').waitFor(); assert.match(await p.locator('#sheet .err').innerText(), /Не нашёл/); await shutAll(p);
       const csv = 'Fecha;Concepto;Importe;Saldo\n19/12/2026;Café;-4,50;995,50\n20/12/2026;<b>Tienda</b>;-1.200,00;0\n21/12/2026;Comisión;-3,25;0\n23/12/2026;Cliente;500,00;0\n';

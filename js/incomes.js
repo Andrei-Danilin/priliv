@@ -110,7 +110,7 @@ export const filingSheet = (app, { id, year, month }) => {
 export const lawsSheet = (app) => {
   const laws = D.list(app.state, 'law').filter((l) => l.kind === 'declaration').sort((a, b) => a.name.localeCompare(b.name));
   const row = (l) => `<li><button type="button" class="row" data-id="${esc(l.id)}"><span class="main">${esc(l.name)}<small>${esc(countryName(l.country))}, ${TYPES.law.fields.scope.options[l.scope].toLowerCase()}</small><small>${l.every ? TYPES.law.fields.every.options[l.every].toLowerCase() : `сроки за ${(l.due ?? []).map((x) => x.year).sort().join(', ')}`}</small>${CHECK[D.checkState(app.state, l, app.today)] ?? ''}</span></button></li>`;
-  const s = sheet({ title: 'Декларации', back: () => lawsSheet(app), body: `${laws.length ? rows('laws', laws.map(row)) : '<p class="note">Запиши, какие декларации подаёшь и до какого числа. Приложение напомнит заранее.</p>'}<button type="button" class="btn ghost" data-new>Добавить декларацию</button>` });
+  const s = sheet({ title: 'Декларации', add: 'Добавить декларацию', back: () => lawsSheet(app), body: `${laws.length ? rows('laws', laws.map(row)) : '<p class="note">Запиши, какие декларации подаёшь и до какого числа. Приложение напомнит заранее.</p>'}` });
   s.form.addEventListener('click', (e) => { const b = e.target.closest('[data-id],[data-new]'); if (b) over(() => lawForm(app, D.get(app.state, b.dataset.id))); });
 };
 const LAGS = [[1, 'Прошлый период'], [0, 'Тот же период, в котором срок'], [2, 'Позапрошлый период']];

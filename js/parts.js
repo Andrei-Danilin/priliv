@@ -24,6 +24,7 @@ export const remindBlock = (app, link, about) => {
   return {
     html: '<div data-remind></div>',
     draw,
+    drafted: () => drafts.length > 0,
     start: (f) => {
       form = f; draw();
       form.querySelector('[data-remind]').onclick = (e) => {
