@@ -33,7 +33,7 @@ export const finder = (state, find, today) => {
   return (item, amount) => {
     const { texts, accounts, sums } = FACTS[item.type]?.(state, item, today) ?? { texts: [item.name], accounts: [], sums: [] };
     const own = item.type === 'reminder' ? D.remindedItem(state, item) : item; // напоминание — в группе своей записи
-    const text = low([...texts, D.groupName(state, of(own)), ...accounts.map((id) => D.get(state, id)?.name)].filter(Boolean).join(' '));
+    const text = low([...texts, D.groupName(state, of(own)), ...(D.peopleOf(state, own) ?? []).map((p) => D.get(state, p.id)?.name), ...accounts.map((id) => D.get(state, id)?.name)].filter(Boolean).join(' '));
     const fits = ([v, cur]) => (f.min === null || v >= f.min) && (f.max === null || v <= f.max) && (!f.currency || cur === f.currency);
     return f.words.every((w) => text.includes(w)) && mine(own) && (!f.accountId || accounts.includes(f.accountId))
       && ((f.min === null && f.max === null && !f.currency) || (amount === undefined ? sums : sums.map(([, cur]) => [amount, cur])).some(fits));

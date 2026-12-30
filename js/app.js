@@ -14,6 +14,8 @@ import { tabs, pick, refold, watchLists } from './lists.js';
 import { incomesSheet, lawsSheet, lawForm, filingSheet, moneySheet } from './incomes.js';
 import { goalForm } from './goals.js';
 import { groupSheet, newGroup } from './groups.js';
+import { personSheet } from './people.js';
+import { arrangeSheet, splitSheet } from './arrange.js';
 import { reminderForm, doneReminder } from './reminders.js';
 import { watchSheet, statusSheet, statusLabel, FORMS } from './visibility.js';
 import { drawChart } from './chart.js';
@@ -43,7 +45,7 @@ const local = { // мелкие настройки интерфейса; без 
 };
 
 /** Форма записи по её виду. */
-const OPEN = { rule: (a, rule) => ruleForm(a, { rule }), tx: (a, tx) => txForm(a, { tx }), service: serviceForm, route: tariffForm, group: (a, g) => groupSheet(a, g.id), term: paperForm, doc: paperForm, status: FORMS.status, law: (a, l) => (l.kind === 'declaration' ? lawForm : FORMS[l.kind])(a, l) };
+const OPEN = { rule: (a, rule) => ruleForm(a, { rule }), tx: (a, tx) => txForm(a, { tx }), service: serviceForm, route: tariffForm, group: (a, g) => groupSheet(a, g.id), person: (a, x) => personSheet(a, x.id), term: paperForm, doc: paperForm, status: FORMS.status, law: (a, l) => (l.kind === 'declaration' ? lawForm : FORMS[l.kind])(a, l) };
 
 const app = {
   state: D.emptyState(), vault: null, cfg: null, ai: null, inbox: D.emptyState(), demo: false, tab: 'home', today: D.localToday(),
@@ -104,6 +106,8 @@ const app = {
   planPart: (o) => over(() => ruleForm(app, o)),
   /** Закрыть листы и показать операции группы: сумма над списком считается по ним. */
   showOps: (groupId) => { while ($('#sheet').open) shut(); go('ops'); app.filter = ''; app.find = { groupId }; render(); },
+  /** Разделить операцию поверх её формы. done() закроет и форму: в ней старая сумма. */
+  split: (tx, done) => over(() => splitSheet(app, tx, done)),
   remind: (o) => over(() => reminderForm(app, o)),
   bank: (o) => bankForm(app, o),
   /** Переложить наличные: обычный перевод, счета уже выбраны. */
@@ -670,6 +674,8 @@ const ACTIONS = {
   compare: () => compareSheet(app),
   subscription: () => ruleForm(app, { fact: true, preset: { category: D.SUBSCRIPTIONS } }),
   group: (d) => (d.id ? groupSheet(app, d.id) : newGroup(app, { kind: d.kind })),
+  person: (d) => personSheet(app, d.id),
+  arrange: () => { pick(`arrange:${app.tab === 'plan' ? 'rule' : 'tx'}`); arrangeSheet(app); },
   goal: (d) => goalForm(app, D.get(app.state, d.id)),
   knowledge: () => knowledgeSheet(app),
   watch: () => watchSheet(app),

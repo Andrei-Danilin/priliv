@@ -2,7 +2,7 @@
 import fs from 'node:fs'; import path from 'node:path'; import { pathToFileURL } from 'node:url';
 import { TYPES } from '../js/schema.js';
 
-const KIND = { text: 'текст', url: 'адрес `http` или `https`', num: 'число', date: 'дата `ГГГГ-ММ-ДД`', bool: 'да или нет', country: 'код страны, две буквы', currency: 'код валюты', due: 'срок', index: 'объект', draft: 'объект', rates: 'объект', fx: 'объект', changes: 'список' };
+const KIND = { text: 'текст', url: 'адрес `http` или `https`', num: 'число', date: 'дата `ГГГГ-ММ-ДД`', bool: 'да или нет', country: 'код страны, две буквы', currency: 'код валюты', due: 'срок', people: 'список `{ id, amount }`, `id` записи `person`', index: 'объект', draft: 'объект', rates: 'объект', fx: 'объект', changes: 'список' };
 const value = (f) => {
   if (f.t === 'enum') return Object.entries(f.options).map(([k, v]) => `\`${k}\` — ${v}`).join('; ');
   if (f.t === 'ref') return `\`id\` записи \`${f.to}\``;

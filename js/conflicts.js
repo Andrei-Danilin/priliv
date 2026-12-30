@@ -71,6 +71,7 @@ const RULES = {
     near: (a, b, o) => overlap(a, b) && (!a.country || !b.country || a.country === b.country) && (!homed(a) || !homed(b) || o.place(a, b)) && alike(a.name, b.name, o.strict),
     facts: ['text'], text: 'name',
   },
+  person: { near: text('name'), facts: [] },
   group: { near: (a, b) => text('name')(a, b) && eq(a, b, 'parentId'), facts: [] },
   status: { near: (a, b) => eq(a, b, 'kind', 'country') && overlap(a, b), facts: ['from', 'to'] },
   filing: { near: (a, b) => eq(a, b, 'lawId', 'year', 'month'), facts: ['date'] },
@@ -153,7 +154,7 @@ export const inspect = (state, rows, today) => {
 
 // ---------- сравнение по смыслу ----------
 const COMPARED = ['term', 'route', 'law', 'note'];
-const HIDE = ['id', 'type', 'updatedAt', 'docId', 'page', 'url', 'quote', 'source', 'checkedOn', 'checkAgain', 'confirmed', 'share'];
+const HIDE = ['id', 'type', 'updatedAt', 'docId', 'page', 'url', 'quote', 'source', 'checkedOn', 'checkAgain', 'confirmed', 'share', 'people'];
 /**
  * Что уйдёт в ИИ для сравнения: { fresh, old }, записи с номерами n. Прежние берутся из снимка без личного
  * и только те, что касаются тех же сервисов и стран, что и новые.

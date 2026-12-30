@@ -7,8 +7,24 @@ import { readRepeat, repeatRule } from './repeat.js';
 const positive = (s, what = 'сумму') => { const v = D.parseNum(s); if (!(v > 0)) throw new Error(`Введи ${what} больше нуля`); return v; };
 const needAccount = (id) => { if (!id) throw new Error('Выбери счёт'); };
 // Поля, которыми управляет форма. Остальные поля записи правка не трогает.
-const TX_FORM = 'kind date accountId amount note category toAccountId toAmount route routeId loss fee feeCurrency feeAccountId exchangeId origin proof declarationIds withheld taxRates ruleId ruleDate inBudget adjust groupId'.split(' ');
-const RULE_FORM = 'kind name amount currency accountId toAccountId freq interval start end from paused category delay loss index url note approx inBudget groupId'.split(' ');
+const TX_FORM = 'kind date accountId amount note category toAccountId toAmount route routeId loss fee feeCurrency feeAccountId exchangeId origin proof declarationIds withheld taxRates ruleId ruleDate inBudget adjust groupId people'.split(' ');
+const RULE_FORM = 'kind name amount currency accountId toAccountId freq interval start end from paused category delay loss index url note approx inBudget groupId people'.split(' ');
+
+// ---------- для кого ----------
+/** Как поделена сумма: each — всем поровну, own — у каждого своя доля, all — одна на всех. */
+export const shareMode = (people, amount) => {
+  if (!people.some((p) => p.amount)) return people.length > 1 ? 'all' : 'each';
+  return people.length > 1 && people.every((p) => p.amount === people[0].amount) && D.near(people[0].amount * people.length, amount) ? 'each' : 'own';
+};
+/** Сумма всей записи и её люди. amount — число в поле суммы: при each это доля одного, own — доли в том же порядке, что ids. */
+export const sharePeople = ({ ids, mode, amount, own = [] }) => {
+  if (!ids.length) return { total: amount };
+  if (mode === 'own') return { total: amount, people: ids.map((id, i) => ({ id, amount: own[i] })) };
+  if (ids.length < 2 || mode === 'all') return { total: amount, people: ids.map((id) => ({ id })) };
+  return { total: Math.round(amount * ids.length * 1e8) / 1e8, people: ids.map((id) => ({ id, ...(amount > 0 && { amount }) })) };
+};
+/** Платят не за всех, кого ждёт план: доли остальных остаются в нём. due — люди события плана. */
+export const leftOut = (due, people) => (people?.length && due?.some((p) => p.amount) ? due.filter((p) => !people.some((x) => x.id === p.id)).map((p) => p.id) : []);
 
 // ---------- операция ----------
 /** Число в поле без округления: нетронутое поле не должно менять запись. */
@@ -86,6 +102,10 @@ export const readTx = ({ state, tx, t, v, id, accountId, today, currencyOf }) =>
   if (tx?.adjust && !next.adjust && next.category === D.ADJUST) throw new Error('Выбери категорию этого расхода');
   if (v.kind === 'expense' && t.inBudget) next.inBudget = true;
   if (v.kind !== 'transfer' && v.groupId) next.groupId = v.groupId;
+  if (v.kind !== 'transfer' && v.people) next.people = v.people;
+  if (v.partial && isAhead(v, tx, today)) throw new Error('Оплату не за всех запиши в тот день, когда она пройдёт');
+  if (v.partial) next.partial = true;
+  if (!next.people) delete next.partial; // оплачено за всех
   if (v.kind === 'income') {
     if (v.origin) next.origin = v.origin;
     if (v.proof.trim()) next.proof = v.proof.trim();
@@ -130,10 +150,10 @@ export const withRepeat = (tx, { freq, currency, today, id, later }) => {
 };
 /**
  * Всё, что записывается вместе с операцией. later — день не наступил, swap — обмен перед оплатой, unused — id обмена, которого, оказывается, не было,
- * cash — { service, account }: счёт наличных, заведённый прямо в форме.
+ * cash — { service, account }: счёт наличных, заведённый прямо в форме, add — новые группы и люди.
  */
-export const saveTx = (state, { tx, later, rule, swap, unused, cash }, now = Date.now()) => {
-  let out = unused ? D.remove(state, unused, now) : state;
+export const saveTx = (state, { tx, later, rule, swap, unused, cash, add = [] }, now = Date.now()) => {
+  let out = D.putAll(unused ? D.remove(state, unused, now) : state, add, now);
   if (cash) out = D.saveBank(out, { service: cash.service, add: [cash.account] }, now);
   return later && !rule ? D.toPlan(out, tx, now) : [swap, rule, later ? null : tx].filter(Boolean).reduce((s, i) => D.put(s, i, now), out);
 };
@@ -149,6 +169,7 @@ export const readRule = ({ state, rule, kind, v, id, today }) => {
   const next = { ...carry(rule, RULE_FORM), id, type: 'rule', kind, name, amount, currency: v.currency, ...(v.accountId && { accountId: v.accountId }), ...readRepeat(v), start: v.start };
   if (kind === 'expense') next.category = v.category;
   if (v.groupId) next.groupId = v.groupId;
+  if (v.people && kind !== 'transfer') next.people = v.people;
   if (v.approx && D.canApprox(next)) next.approx = true;
   if (v.inBudget && next.kind === 'expense' && next.freq === 'once') next.inBudget = true;
   if (v.url?.trim()) {
@@ -196,7 +217,7 @@ export const factPreset = (state, kind, v) => {
   const amount = D.parseNum(v.amount);
   const paid = D.get(state, v.accountId)?.currency;
   const sum = amount > 0 ? D.convert(amount, v.currency, paid ?? v.currency, D.ratesOf(state)) : null;
-  const preset = { accountId: v.accountId || undefined, toAccountId: v.toAccountId, amount: sum === null ? undefined : tidy(sum), note: v.name.trim(), category: v.category, groupId: v.groupId || undefined };
+  const preset = { accountId: v.accountId || undefined, toAccountId: v.toAccountId, amount: sum === null ? undefined : tidy(sum), note: v.name.trim(), category: v.category, group: v.group, people: sum === null ? v.people?.map((p) => ({ id: p.id })) : D.fitPeople(v.people, amount, tidy(sum)) };
   return { kind, preset: Object.fromEntries(Object.entries(preset).filter(([, x]) => x)), ...(kind !== 'transfer' && amount > 0 && paid !== v.currency && { due: { amount, currency: v.currency } }) };
 };
 /**
@@ -206,11 +227,13 @@ export const factPreset = (state, kind, v) => {
 export const duePreset = (state, rule, date, today) => {
   const { before, sample } = lastPayment(state, rule);
   const accountId = sample ? before.accountId : rule.accountId ?? before?.accountId; // у расхода без счёта — как в прошлый раз
-  const amount = D.isApprox(rule) ? NaN : D.amountAt(rule, date); // сколько ушло на самом деле, знает только владелец
+  const due = D.dueOf(state, rule, date);
+  const amount = D.isApprox(rule) ? NaN : due.amount; // сколько ушло на самом деле, знает только владелец
   const rates = D.ratesOf(state);
   const sum = (id) => { const x = D.convert(amount, rule.currency, id ? D.get(state, id)?.currency : rule.currency, rates); return x === null || Number.isNaN(x) ? undefined : x; };
   const preset = { kind: rule.kind, date: today, accountId, amount: sum(accountId), note: rule.name, category: rule.category, ruleId: rule.id, ruleDate: date, ...(rule.inBudget && { inBudget: true }) };
   if (preset.amount !== undefined) preset.amount = tidy(preset.amount);
+  if (due.people) preset.people = D.fitPeople(due.people, due.amount, preset.amount ?? due.amount);
   // Происхождение и декларации — как в прошлый раз, документ у каждого поступления свой
   const past = rule.kind === 'income' && D.list(state, 'tx').filter((t) => t.ruleId === rule.id).sort((a, b) => (a.date < b.date ? 1 : -1))[0];
   if (past) Object.assign(preset, { origin: past.origin, declarationIds: past.declarationIds });

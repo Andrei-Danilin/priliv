@@ -256,3 +256,5 @@ dialog header .link { white-space: nowrap; }
 .doc h1 { font-size: 28px; line-height: 1.2; margin: 24px 0 8px; } .doc h2 { font-size: 20px; margin: 28px 0 8px; }
 .doc p, .doc li { margin-bottom: 10px; } .doc ul { padding-left: 22px; } .doc section { margin-top: 48px; border-top: 1px solid var(--line); }
 .doc a, .gate a { color: var(--main); }
+.who .line { display: flex; gap: 8px; margin-top: 10px; } .who .line[hidden] { display: none; } .who .line input { flex: 1; min-width: 0; } .who .line .btn { width: auto; margin: 0; }
+.who .chips label { max-width: 100%; } .who .chips label span { overflow: hidden; text-overflow: ellipsis; } .who [data-split], .who [data-even], .who .two { margin-top: 12px; } .part .who, .part .two + .f { margin-top: 14px; }
