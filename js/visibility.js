@@ -25,12 +25,10 @@ const riskText = (r) => ({
   opening: () => [`${r.account.name}: начальный остаток не подтверждён`, r.legal ? 'отмечен легальным, документа нет' : 'не указано, откуда эти деньги'],
   income: () => [`${r.account.name}: нет подтверждения у доходов`, `${r.n} ${plural(r.n, 'доход', 'дохода', 'доходов')} за год`],
 })[r.kind]();
-/** Предупреждение на «Обзоре»: только то, что мешает уже сейчас. */
-export const riskAlert = (state, today) => {
-  const loud = D.risks(state, today).filter((r) => LOUD.includes(r.kind));
-  if (!loud.length) return '';
-  const [first] = loud.map(riskText);
-  return `<button class="alert warn" data-act="watch" data-part="watch:risks"><b>${esc(first[0])}</b><span>${loud.length > 1 ? `И ещё ${loud.length - 1}. ` : ''}Посмотреть риски</span></button>`;
+/** Для уведомлений: только то, что мешает уже сейчас. Повторяющийся платёж с заблокированного счёта — один раз. */
+export const loudRisks = (state, today) => {
+  const seen = new Set();
+  return D.risks(state, today).filter((r) => LOUD.includes(r.kind)).map((r) => ({ key: `risk-${r.kind}-${(r.rule ?? r.law ?? r.service).id}`, title: riskText(r)[0] })).filter(({ key }) => !seen.has(key) && seen.add(key));
 };
 
 // ---------- общий лист ----------

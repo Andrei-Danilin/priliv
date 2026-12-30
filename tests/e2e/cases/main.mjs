@@ -25,8 +25,10 @@ export default {
     assert.equal(await a.inputValue('#sheet [name=currency]'), 'ARS');
     await a.fill('#sheet [name=start]', '2027-01-10'); await shot(a, '02-rule'); await save(a);
     await a.click('nav [data-go=home]');
-    assert.match(await a.locator('.alert.bad').innerText(), /Pesobank: не хватит 500\s000 ARS/);
-    await a.click('.alert.bad'); assert.match(await a.inputValue('#sheet [name=amount]'), /500 000/); await shutAll(a);
+    // до нехватки 15 дней: на неделе её ещё нет
+    assert.match(await a.locator('main').innerText(), /До 2 января ничего не требуется/); await a.click('[data-act=span][data-k=month]');
+    assert.match(await a.locator('.strip.warn').innerText(), /Pesobank: не хватит 500\s000 ARS/);
+    await a.click('.strip.warn .go'); assert.match(await a.inputValue('#sheet [name=amount]'), /500 000/); await shutAll(a);
     // перевод
     await a.click('[data-act=add]');
     await a.locator('#sheet .seg span', { hasText: 'Перевод' }).click();
@@ -35,7 +37,7 @@ export default {
     await a.fill('#sheet [name=toAmount]', '1.700.000'); await a.locator('#sheet [name=route] + span', { hasText: 'P2P' }).click();
     assert.match(await a.locator('[data-loss]').textContent(), /Потери 2,5%/);
     await shot(a, '03-transfer'); await save(a);
-    assert.equal(await a.locator('.alert.warn').count(), 1); assert.equal(await a.locator('.alert.bad').count(), 0); // февраль всё равно не покрыт
+    assert.equal(await a.locator('.strip').count(), 0); await a.click('[data-act=span][data-k=two]'); assert.equal(await a.locator('.strip.warn').count(), 1); assert.equal(await a.locator('.strip.bad').count(), 0); // февраль всё равно не покрыт
     // подтверждение плана
     await a.click('.tick-btn'); assert.equal((await a.inputValue('#sheet [name=amount]')), '2 000 000'); await save(a);
     await a.click('nav [data-go=ops]'); assert.match(await a.locator('main').innerText(), /Аренда/); assert.match(await a.locator('main').innerText(), /потери 2,5%/);
