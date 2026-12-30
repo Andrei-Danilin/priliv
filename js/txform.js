@@ -8,7 +8,7 @@ import { receiptFill, transferFill } from './fill.js';
 import { frequent, lastLike, lastWay, transferHints, remindDate } from './hints.js';
 import { REPEAT, schedule, nextRepeat } from './repeat.js';
 import { exact, feeSource, isAhead, leftOut, lossText, readTx, saveTx, taxCurrencies, taxLaws, transferSums, withRepeat } from './entry.js';
-import { accOpts, groupInput, readGroup, remindBlock, KEPT } from './parts.js';
+import { accOpts, budgetOf, groupInput, readGroup, remindBlock, KEPT } from './parts.js';
 import { whoKit } from './who.js';
 
 /** Удалённый счёт остаётся в выборе только у операции, которая на нём записана. */
@@ -254,9 +254,10 @@ export const txForm = (app, { tx, kind = 'expense', preset, due, sample, done, f
         if (way) { setChip(form, 'route', way); v.route = way; }
       }
       const later = isAhead(v, tx, app.today);
+      const within = v.kind === 'expense' && !v.repeat && !t.ruleId && budgetOf(state, { category: v.category || 'Другое', date: v.date }, v.group, t.groupId);
       form.querySelector('[type=submit]').textContent = later ? 'Запланировать' : 'Сохранить';
       form.querySelector('header h2').textContent = later ? 'В план' : title;
-      form.querySelector('[data-ahead]').textContent = !later ? '' : `Этот день ещё не наступил, поэтому запись уйдёт в план. ${v.kind === 'income' ? 'Когда деньги придут' : v.kind === 'transfer' ? 'Когда переведёшь' : 'Когда оплатишь'}, отметь её галочкой.${v.kind === 'expense' && !v.repeat && !t.ruleId && D.hasBudget(state, v.category || 'Другое', v.date) ? ` Сумма войдёт в бюджет «${v.category || 'Другое'}».` : ''}`;
+      form.querySelector('[data-ahead]').textContent = !later ? '' : `Этот день ещё не наступил, поэтому запись уйдёт в план. ${v.kind === 'income' ? 'Когда деньги придут' : v.kind === 'transfer' ? 'Когда переведёшь' : 'Когда оплатишь'}, отметь её галочкой.${within ? ` Сумма войдёт в «${within.name}».` : ''}`;
       const via = v.kind === 'expense' && !!v.via && !later; // обмен записывается, когда он уже был
       showIf(form, '[data-x]', v.kind === 'expense' && !later); showIf(form, '[data-xf]', via);
       const pickAccount = (id) => { for (const el of form.querySelectorAll('[name=accountId]')) el.checked = el.value === id; v.accountId = id; };

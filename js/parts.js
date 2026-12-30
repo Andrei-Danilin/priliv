@@ -11,6 +11,8 @@ export const groupInput = (state, value = '', { name = 'group', label = 'Гру�
   ${list ? `<datalist id="groups">${D.groupOptions(state).map(([, name]) => `<option value="${esc(name)}"></option>`).join('')}</datalist>` : ''}`;
 /** { id, add }: id группы и записи, которых ещё нет. was — прежняя группа: название не меняли, значит, и она та же, даже если есть тёзка. */
 export const readGroup = (state, text = '', was) => (text && text === D.groupName(state, was) ? { id: was, add: [] } : D.groupFor(state, text, [uid(), uid()]));
+/** Бюджет или лимит группы, который уменьшит трата с введённой группой. was — прежняя группа. Новой группы ещё нет, поэтому у неё нет и лимита. */
+export const budgetOf = (state, tx, text, was) => D.budgetFor(state, { ...tx, groupId: text && text === D.groupName(state, was) ? was : text?.trim() ? D.findGroup(state, text)?.id : undefined });
 
 const MONTHS = 6;
 /** Итоги группы или человека по D.groupStats() и D.personStats(). */
