@@ -67,6 +67,15 @@ export const freqText = (r) => {
   return `${d} числа${n === 1 ? '' : `, раз в ${n} ${plural(n, 'месяц', 'месяца', 'месяцев')}`}`;
 };
 
+/** Нагрузка группы из D.groupLoad(): [сумма, «в месяц» или «разово»]. Нет таких сумм — пустой список. */
+const loadParts = ({ monthly, once, approx }, kind) => [[monthly, 'в месяц'], [once, 'разово']].filter(([t]) => t[kind])
+  .map(([t, word]) => [`${kind === 'income' ? '+' : approx ? '≈ −' : '−'}${about(t[kind], t.currency)}`, word]);
+export const loadText = (load, kind) => loadParts(load, kind).map((p) => p.join(' ')).join(', ');
+/** Коротко, для узкого заголовка группы. */
+export const loadHead = (load, kind) => loadText(load, kind).replace('в месяц', 'в мес.');
+/** То же для строки списка: пояснение под суммой. */
+export const loadRow = (load, kind) => loadParts(load, kind).map(([sum, word]) => `${sum}<small>${word}</small>`).join('');
+
 // ---------- цены ----------
 /** Цена тарифа одной строкой. */
 export const tariffText = (r) => [(r.feePct || !(r.feeFixed || r.markupPct)) && pct(r.feePct, 3), r.feeFixed && `${fine(r.feeFixed)} ${r.feeCurrency}`, r.markupPct != null && `курс ${pct(r.markupPct, 3)}`].filter(Boolean).join(' + ');

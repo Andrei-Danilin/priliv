@@ -18,6 +18,24 @@ test('суммы: в валюте итогов, без курса — в missing
   assert.equal(base, 'USD'); assert.deepEqual(missing, ['RUB']);
   assert.deepEqual(groups.map(({ list, ...g }) => ({ ...g, n: list.length })), [{ key: '2026-12-01', income: 10, expense: 5, transfer: 7, n: 3 }, { key: '2026-11-01', income: 0, expense: 0, transfer: 0, n: 2 }]);
 });
+test('сумма списка: одна валюта — точно в ней, разные — в валюте итогов, нет курса и удалённый счёт названы', () => {
+  const s = D.put(D.emptyState(), { id: 'rates', type: 'rates', values: { ARS: { v: 1000 } } }, 1);
+  const e = (kind, amount, currency) => ({ kind, amount, currency });
+  assert.deepEqual(D.totals(s, [e('expense', 1.5, 'RUB'), e('expense', 2, 'RUB'), { kind: 'expense' }]), { income: 0, expense: 3.5, transfer: 0, currency: 'RUB', exact: true, missing: [], n: 2, lost: 0 });
+  assert.deepEqual(D.totals(s, [e('expense', 5000, 'ARS'), e('income', 10, 'USD'), e('transfer', 7, 'USD'), e('expense', 1, 'RUB'), e('expense', 9, undefined)]), { income: 10, expense: 5, transfer: 7, currency: 'USD', exact: false, missing: ['RUB'], n: 5, lost: 1 });
+  assert.equal(D.totals(s, []).n, 0);
+});
+test('сумма показанных записей стоит над списком с фильтром и без него', () => {
+  const text = (h) => h.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').replace(/([−+]) /g, '$1');
+  const s = [['a', 'Чай', 10, 'once'], ['b', 'Чай', 5.5, 'once'], ['c', 'Обед', 100, 'month']].reduce((x, [id, name, amount, freq]) => D.put(x, { id, type: 'rule', kind: 'expense', name, amount, currency: 'USDT', freq, interval: 1, start: '2027-01-02' }, 1), D.put(D.emptyState(), { id: 'w', type: 'account', name: 'Кошелёк', currency: 'USDT', opening: 0 }, 1));
+  assert.match(text(plan({ state: s, today })), /Сумма: 3 записи повторы по одному разу −115,5 USDT/);
+  assert.match(text(plan({ state: s, today, find: { q: 'чай' } })), /Найдено: 2.*Сумма: 2 записи −15,5 USDT/);
+  assert.match(text(plan({ state: s, today, find: { q: 'чай' }, by: 'month', months: 2 })), /Сумма: 2 записи −15,5 USDT/);
+  const ops = D.put(D.put(s, { id: 't', type: 'tx', kind: 'expense', date: today, accountId: 'w', amount: 3 }, 1), { id: 'u', type: 'tx', kind: 'income', date: today, accountId: 'w', amount: 4 }, 1);
+  assert.match(text(operations({ state: ops, today })), /Сумма: 2 записи −3 USDT \+4 USDT/);
+  assert.match(text(remindersView({ state: s, today })), /Сумма: 3 записи −115,5 USDT/);
+  assert.doesNotMatch(operations({ state: s, today }), /class="sum"/);
+});
 test('план по месяцам сходится с прогнозом, бюджет по неделям делится без потерь', () => {
   const f = D.forecast(demo, today, 6);
   const by = (k) => D.periods(demo, D.planEvents(demo, today, 6, k), k).groups;
