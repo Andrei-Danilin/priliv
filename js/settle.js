@@ -48,7 +48,7 @@ export const settleSheet = (app, id) => {
     title: account.name, back: () => (D.get(app.state, id) ? settleSheet(app, id) : s.close()),
     body: `<p class="note">Выписка за ${dayYear(doc.from)} – ${dayYear(doc.to)}</p>${got ? `
       ${facts([got.bank === null ? fact('В банке', 'неизвестно', 'В выписке нет остатка') : fact(`В банке на ${day(doc.to)}`, money(got.bank, cur)), fact('В «Приливе»', money(got.app, cur)),
-        ...(got.diff === null ? [] : [fact('Разница', zero(got.diff) ? money(0, cur) : `<span class="neg">${signed(got.diff, cur)}</span>`, why(got, cur))])])}
+        ...(got.diff === null ? [] : [fact('Разница', zero(got.diff) ? money(0, cur) : `<span class="neg">${signed(got.diff, cur)}</span>`)])])}${why(got, cur) ? nothing(why(got, cur)) : ''}
       ${tabs(`settle-${id}`, 'Что показать', [{ id: 'missing', name: 'Нет у меня', n: got.missing.length, body: list },
         { id: 'extra', name: 'Нет в банке', n: got.extra.length, body: got.extra.length ? `<p class="note">Банк мог ещё не провести операцию, или она записана не на тот счёт.</p>${rows(`extra-${id}`, got.extra.map(({ t, amount }) => ownRow(t, amount, cur, day(t.date))))}` : nothing('Лишнего нет.') },
         { id: 'same', name: 'Сошлось', n: got.same.length, body: got.same.length ? rows(`same-${id}`, got.same.map((r) => ownRow(r.twin, r.amount, cur, `${day(r.date)}, в банке: ${name(r)}`))) : nothing('Пока ничего не совпало.') }])}
@@ -92,7 +92,7 @@ const closeSheet = (app, id, done) => {
     body: `${left.length ? `<section><h3>Останется не расписанным</h3>${rows(`left-${id}`, left.map((x) => `<li><div class="row"><span class="main">${esc(x.name)}<small>${count(x.n)}</small></span><span class="amt ${x.amount > 0 ? 'income' : ''}">${signed(x.amount, cur)}</span></div></li>`))}</section>` : ''}
       ${zero(got.earlier) ? '' : nothing(`Ещё ${signed(got.earlier, cur)} выписка не объясняет: это разница с прошлых периодов или неверный остаток.`)}
       ${zero(got.rest) ? nothing('Расписано всё, остаток не изменится.') : nothing(`Запишется одна операция «Не расписано по выписке» на ${signed(got.rest, cur)}. Строки останутся в выписке, расписать их можно и потом.`)}
-      ${got.bank === null ? '' : facts([fact(`Остаток на ${day(doc.to)}`, money(got.app + got.rest, cur), got.extra.length ? `В банке ${money(got.bank, cur)}. Разница ${signed(pending, cur)} — то, чего банк ещё не показал` : 'Как в банке')])}`,
+      ${got.bank === null ? '' : `${facts([fact(`Остаток на ${day(doc.to)}`, money(got.app + got.rest, cur))])}${nothing(got.extra.length ? `В банке ${money(got.bank, cur)}. Разница ${signed(pending, cur)} — то, чего банк ещё не показал.` : 'Как в банке.')}`}`,
     onSave: () => { app.commit((x) => closeDoc(x, D.get(x, id), app.today), 'Сверка закрыта'); done(); return false; },
   });
 };
