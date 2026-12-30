@@ -45,3 +45,15 @@ test('в js/config.js только открытый Client ID, без секре
   const config = read('js/config.js');
   assert.match(config, /GOOGLE_CLIENT_ID = '(\d+-[a-z\d]+\.apps\.googleusercontent\.com)?';/); assert.doesNotMatch(config, /GOCSPX|client_secret/i);
 });
+
+test('CLAUDE.md короткий: его читает каждый тред, подробности лежат в docs/', () => {
+  const text = read('CLAUDE.md');
+  assert.ok(Buffer.byteLength(text) <= 25000, 'CLAUDE.md больше 25 000 байт: перенеси подробности в файл темы в docs/');
+  const linked = new Set(text.match(/docs\/[\w-]+\.md/g));
+  assert.deepEqual([...linked].sort(), fs.readdirSync(path.join(root, 'docs')).filter((f) => f.endsWith('.md')).map((f) => `docs/${f}`).sort());
+});
+
+test('карта кода называет каждый файл из js/', () => {
+  const map = read('docs/code-map.md');
+  assert.deepEqual(modules.filter((f) => !map.includes(`\`js/${f}\``)), []);
+});
