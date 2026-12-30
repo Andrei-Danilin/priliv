@@ -186,6 +186,9 @@ dialog header .link { white-space: nowrap; }
 .find { margin: 14px 0; } .find .line { display: flex; gap: 4px; } .find .two { margin-top: 12px; }
 .find [type=search] { flex: 1; min-width: 0; min-height: 44px; padding: 9px 13px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); font-size: 17px; -webkit-appearance: none; appearance: none; }
 .find .btn { flex: none; width: auto; margin: 0; padding: 10px 8px 10px 12px; }
+/* сумма показанных записей над списком */
+.sum { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin: 12px 0; font-size: 17px; } .sum small { display: block; font-size: 15px; color: var(--soft); }
+.sum b { flex: none; max-width: 60%; font-weight: 650; text-align: right; } .sum b span:not([class]), .sum b .income { display: block; }
 .found { display: flex; align-items: center; justify-content: space-between; margin: 0; } .found .link { padding: 0 8px; font-size: 17px; }
 .big { display: block; }
 .big .line { display: flex; align-items: baseline; gap: 8px; border-bottom: 2px solid var(--line); }
