@@ -19,6 +19,7 @@ const count = (n) => `${n} ${plural(n, 'правка', 'правки', 'прав
 /** Значение поля для чтения. find(id) возвращает запись, на которую ссылается поле. Неверное значение показываем как есть. */
 const show = (v, f, find) => {
   if (v == null || v === '') return 'пусто';
+  if (f?.t === 'people' && Array.isArray(v)) return v.map((p) => { const x = find(p?.id); return `${x ? x.name : 'удалённый человек'}${p?.amount ? ` ${show(p.amount, null, find)}` : ''}`; }).join(', ');
   if (Array.isArray(v)) return v.length ? v.map((x) => show(x, { t: f?.of, to: f?.to }, find)).join(', ') : 'пусто';
   if (f?.t === 'ref') { const x = find(v); return x ? nameOf(x) || TYPES[x.type]?.label || 'запись' : 'удалённая запись'; }
   if (f?.t === 'enum') return Object.hasOwn(f.options, v) ? f.options[v] : String(v);

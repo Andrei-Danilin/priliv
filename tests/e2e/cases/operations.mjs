@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
-import { shot, S, shutAll, save, fresh, acc, main, delAcc, pick, restore, savedItems, narrow, out } from '../kit.mjs';
+import { plus, shot, S, shutAll, save, fresh, acc, main, delAcc, pick, restore, savedItems, narrow, out } from '../kit.mjs';
 
 export default {
   'доходы, декларации и происхождение денег': async () => {
@@ -66,7 +66,7 @@ export default {
     for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
       const p = await fresh(o); await acc(p, 'Один', '1000');
       await p.click('[data-act=add]'); await p.fill('#sheet [name=amount]', '4,50'); await p.fill('#sheet [name=date]', '2026-12-20'); await save(p);
-      await p.click('nav [data-go=plan]'); await p.click('[data-act=rule][data-kind=income]'); await p.fill('#sheet [name=name]', 'Контракт'); await p.fill('#sheet [name=amount]', '500'); await p.fill('#sheet [name=start]', '2026-12-22'); await save(p);
+      await p.click('nav [data-go=plan]'); await plus(p, 'income'); await p.fill('#sheet [name=name]', 'Контракт'); await p.fill('#sheet [name=amount]', '500'); await p.fill('#sheet [name=start]', '2026-12-22'); await save(p);
       const upload = async (text) => { await p.click('nav [data-go=home]'); await p.locator('main [data-act=account]', { hasText: 'Один' }).click(); await p.click('#sheet [data-papers]'); await p.click('#sheet [data-new=csv]'); await p.setInputFiles('#sheet [name=file]', { name: 'x.csv', mimeType: 'text/csv', buffer: Buffer.from(text) }); await p.click('#sheet [type=submit]'); };
       await upload('просто текст'); await p.locator('#sheet .err:not([hidden])').waitFor(); assert.match(await p.locator('#sheet .err').innerText(), /Не нашёл/); await shutAll(p);
       const csv = 'Fecha;Concepto;Importe;Saldo\n19/12/2026;Café;-4,50;995,50\n20/12/2026;<b>Tienda</b>;-1.200,00;0\n21/12/2026;Comisión;-3,25;0\n23/12/2026;Cliente;500,00;0\n';
@@ -148,11 +148,11 @@ export default {
       await q.fill('подар'); assert.match(await main(p), /Найдено: 1[\s\S]*Подарки/); assert.match(await sum(), /1 запись.* ≈ −300 USD/);
       await p.click('.bell'); await p.click('[data-act=findOpen]'); await p.fill('.find [name=min]', '300'); assert.equal(await count(), 'Найдено: 1'); await look(`93-filter-reminders-${k}`);
       // группировка одна на всех списках: суммы в заголовках, выбор переживает перезагрузку экрана и действует везде
-      await p.click('[data-act=findClear]'); await p.click('nav [data-go=ops]'); await p.click('[data-act=by][data-k=month]'); const head = () => p.locator('main summary').first().innerText();
+      await p.click('[data-act=findClear]'); await p.click('nav [data-go=ops]'); await p.click('[data-act=by][data-k=month]'); const head = () => p.locator('main details:not(.how) summary').first().innerText();
       assert.match(await head(), /Декабрь\s*этот месяц, 22 записи\s*−4\d\d USD/); assert.equal(await p.locator('main .inner li:visible').count(), 5); await look(`94-by-ops-${k}`);
       await q.fill('рынок'); assert.match(await head(), /2 записи\s*−8\d USD/); await q.fill('');
       await p.click('nav [data-go=plan]'); assert.equal(await p.locator('[data-act=by][data-k=month]').getAttribute('aria-pressed'), 'true'); assert.match(await head(), /Январь 2027\s*10 записей\s*≈ −\d+ USD/); await look(`95-by-plan-${k}`);
-      await p.click('[data-act=by][data-k=week]'); assert.match(await head(), /28 дек – 3 янв 2027/); await p.locator('main summary:visible').nth(1).click(); await p.locator('main .panel:not([hidden]) details[open]').nth(1).waitFor();
+      await p.click('[data-act=by][data-k=week]'); assert.match(await head(), /28 дек – 3 янв 2027/); await p.locator('main details:not(.how) summary:visible').nth(1).click(); await p.locator('main .panel:not([hidden]) details[open]').nth(1).waitFor();
       await p.locator('main .panel:not([hidden]) details').nth(1).locator('.inner .row').first().click(); await p.fill('#sheet [name=amount]', '77'); await save(p); assert.equal(await p.locator('main .panel:not([hidden]) details').nth(1).getAttribute('open'), ''); assert.match(await main(p), /77 USD/); await look(`96-by-plan-week-${k}`);
       await p.click('.bell'); assert.match(await main(p), /28 дек – 3 янв 2027[\s\S]*Кружок 1/); await look(`97-by-reminders-${k}`); await p.click('[data-act=by][data-k=""]'); assert.match(await main(p), /Ближайшие 30 дней/);
       await p.context().close();

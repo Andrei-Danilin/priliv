@@ -137,10 +137,16 @@ const near = (a, b, days) => Math.abs(diffDays(a, b)) <= days;
  * due — ожидаемое событие плана (сумма в пределах 5 %, до 10 дней). Каждая запись подходит только одной строке.
  */
 export const match = (state, account, rows, today) => {
-  const moves = list(state, 'tx').flatMap((t) => [
-    ...(t.accountId === account.id ? [{ t, amount: t.kind === 'income' ? t.amount : -t.amount }] : []),
-    ...(t.kind === 'transfer' && t.toAccountId === account.id ? [{ t, amount: t.toAmount }] : []),
-  ]);
+  // Разделённая операция в банке осталась одним списанием, поэтому её части складываются
+  const whole = new Map();
+  for (const t of list(state, 'tx').filter((x) => x.kind !== 'transfer' && x.accountId === account.id)) {
+    const key = `${t.splitId ?? t.id}|${t.date}`; const amount = t.kind === 'income' ? t.amount : -t.amount;
+    whole.set(key, { t: whole.get(key)?.t ?? t, amount: (whole.get(key)?.amount ?? 0) + amount });
+  }
+  const moves = [...whole.values(), ...list(state, 'tx').filter((t) => t.kind === 'transfer').flatMap((t) => [
+    ...(t.accountId === account.id ? [{ t, amount: -t.amount }] : []),
+    ...(t.toAccountId === account.id ? [{ t, amount: t.toAmount }] : []),
+  ])];
   const last = rows.reduce((m, r) => (r.date > m ? r.date : m), today);
   const due = pending(state, today, addDays(last, 10)).filter((p) => !p.approx && (paidLater(p.rule) || p.rule.accountId === account.id) && p.rule.kind !== 'transfer' && p.rule.currency === account.currency);
   const known = new Map(list(state, 'tx').filter((t) => t.note && t.category).sort((a, b) => a.updatedAt - b.updatedAt).map((t) => [t.note.toLowerCase(), t.category]));

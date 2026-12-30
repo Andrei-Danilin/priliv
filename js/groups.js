@@ -1,11 +1,12 @@
 // Листы групп: новый составной расход или доход одним действием, сама группа с частями и итогами, выбор записей из плана.
 import * as D from './domain.js';
 import { TYPES, carry, fresh, filled } from './schema.js';
-import { esc, about, freqText, loadRow, loadText, monthName } from './format.js';
+import { esc, about, freqText, loadRow, loadText } from './format.js';
 import { rows, tabs } from './lists.js';
 import { guessCategory } from './hints.js';
 import { sheet, over, input, select, check, uid, showIf } from './sheet.js';
-import { accOpts } from './parts.js';
+import { accOpts, statRows } from './parts.js';
+import { whoKit } from './who.js';
 import { readRepeat, FREQ } from './repeat.js';
 
 const NUM = 'inputmode="decimal" autocomplete="off" data-num placeholder="0"';
@@ -42,21 +43,26 @@ export const newGroup = (app, { kind = 'expense', parent } = {}) => {
   const ids = Array.from({ length: PARTS }, uid);
   let open = 2;
   let curTouched = false;
+  const kit = whoKit(state);
+  // Первая часть обычно на каждого, следующие, например дорога, общие
+  const who = ids.map((_, n) => kit.block({ key: String(n), field: `amount${n}`, together: n > 0 }));
   const touched = new Set(); // категории, выбранные руками
   const part = (n) => `<fieldset class="part" data-part="${n}"><legend>Часть ${n + 1}</legend>
     ${input('Что', `name${n}`, '', `maxlength="60" autocomplete="off" placeholder="${w.parts[n] ?? 'Ещё одна сумма'}"`)}
-    <div class="two short">${input('Сумма', `amount${n}`, '', NUM)}${select('Как часто', `freq${n}`, FREQ.filter(([f]) => f !== 'budget' && f !== 'custom'), n === 1 && spend ? 'week1' : 'month1')}</div>
+    <div class="two short">${input('<i data-sumname>Сумма</i>', `amount${n}`, '', NUM)}${select('Как часто', `freq${n}`, FREQ.filter(([f]) => f !== 'budget' && f !== 'custom'), n === 1 && spend ? 'week1' : 'month1')}</div>
     <div class="two even">${input('Ближайшая дата', `start${n}`, today, 'type="date"')}${spend ? select('Категория', `category${n}`, cats.map((c) => [c, c]), cats.includes('Другое') ? 'Другое' : cats[0]) : ''}</div>
+    ${who[n].html}
     ${spend ? check('Сумма примерная', `approx${n}`, false, 'Каждый раз выходит по-разному, например такси.') : ''}</fieldset>`;
   /** Заполненные части. Недописанная — ошибка, пустая пропускается. */
   const read = (v) => ids.flatMap((rid, n) => {
     const [name, sum] = [v[`name${n}`].trim(), v[`amount${n}`].trim()];
     if (!name && !sum) return [];
     if (!name) throw new Error(`Часть ${n + 1}: дай название`);
-    const value = D.parseNum(sum);
+    const { amount: whole, people } = who[n].read(v);
+    const value = D.parseNum(whole);
     if (!(value > 0)) throw new Error(`${name}: введи сумму больше нуля`);
     if (!v[`start${n}`]) throw new Error(`${name}: укажи дату`);
-    const r = { id: rid, type: 'rule', kind, name, amount: value, currency: v.currency, ...(v.accountId && { accountId: v.accountId }), ...readRepeat({ freq: v[`freq${n}`] }), start: v[`start${n}`], ...(spend && { category: v[`category${n}`] }) };
+    const r = { id: rid, type: 'rule', kind, name, amount: value, currency: v.currency, ...(v.accountId && { accountId: v.accountId }), ...readRepeat({ freq: v[`freq${n}`] }), start: v[`start${n}`], ...(spend && { category: v[`category${n}`] }), ...(people && { people }) };
     if (v[`approx${n}`] && D.canApprox(r)) r.approx = true;
     return [fresh(r)];
   });
@@ -77,6 +83,11 @@ export const newGroup = (app, { kind = 'expense', parent } = {}) => {
       if (target?.name === 'accountId' && v.accountId && !curTouched) v.currency = form.elements.currency.value = D.get(state, v.accountId).currency;
       if (key === 'category') touched.add(n);
       if (key === 'name' && spend && !touched.has(n)) { const c = guessCategory(state, target.value); if (c) v[`category${n}`] = form.elements[`category${n}`].value = c; }
+      form.querySelectorAll('[data-part]').forEach((at, i) => {
+        if (i) who[i].copy(form, v, who[0].ids(v));
+        who[i].sync(v, form, target, { cur: v.currency });
+        at.querySelector('[data-sumname]').textContent = who[i].each(v) ? 'Сумма каждому' : 'Сумма';
+      });
       let text = '';
       try {
         const load = D.groupLoad(state, [...read(v), ...taken(v, list).map((x) => D.get(state, x))], today);
@@ -88,9 +99,10 @@ export const newGroup = (app, { kind = 'expense', parent } = {}) => {
       const group = fresh({ id, type: 'group', ...filled({ name: v.name.trim(), parentId: parent?.id }) });
       const rules = read(v); const take = taken(v, list);
       if (!rules.length && !take.length) throw new Error('Добавь хотя бы одну часть');
-      app.commit((x) => D.saveGroup(x, group, { parent: v.parent, parentId, rules, take }), 'Добавлено в план');
+      app.commit((x) => D.saveGroup(D.putAll(x, kit.added(...rules.map((r) => r.people))), group, { parent: v.parent, parentId, rules, take }), 'Добавлено в план');
     },
   });
+  for (const w of who) w.bind(s.form);
   s.form.querySelector('[data-morepart]').onclick = () => { open += 1; s.form.dispatchEvent(new Event('input')); s.form.elements[`name${open - 1}`].focus(); };
   return s;
 };
@@ -110,7 +122,6 @@ const takeSheet = (app, group) => {
 };
 
 // ---------- группа ----------
-const MONTHS = 6;
 export const groupSheet = (app, id) => {
   const first = D.get(app.state, id);
   if (!first) return undefined;
@@ -129,16 +140,7 @@ export const groupSheet = (app, id) => {
       ${D.parentGroup(state, D.get(state, id)) ? '' : '<button type="button" class="btn ghost" data-x="inner">Составной расход или доход внутри</button>'}`;
   };
   const sums = () => {
-    const x = D.groupStats(app.state, id, app.today);
-    const month = D.monthOf(app.today);
-    const both = (t, rough = '') => [t.expense && `<span>${rough}−${about(t.expense, t.currency)}</span>`, t.income && `<span class="income">+${about(t.income, t.currency)}</span>`].filter(Boolean).join('<br>');
-    const now = x.months.find((m) => m.month === month);
-    const row = (title, note, sum) => `<li class="row static"><span class="main">${title}${note ? `<small>${note}</small>` : ''}</span><span class="amt">${sum || '—'}</span></li>`;
-    const past = x.months.filter((m) => m.month !== month).slice(0, MONTHS);
-    const missing = [...new Set([x.monthly, x.left, ...x.months].flatMap((t) => t.missing))];
-    return `<ul class="rows">${row('В среднем за месяц', 'по плану, без разовых', both(x.monthly, x.approx ? '≈ ' : ''))}${row(monthName(month), 'уже прошло', now && both(now))}${row('Ещё ожидается', `до конца месяца, вместе с неотмеченным`, both(x.left, x.approx && x.left.expense ? '≈ ' : ''))}</ul>
-      ${past.length ? `<h3>Прошлые месяцы</h3><ul class="rows">${past.map((m) => row(`${monthName(m.month)} ${m.month.slice(0, 4)}`, '', both(m))).join('')}</ul>` : ''}
-      ${missing.length ? `<p class="note">Без ${esc(missing.join(', '))}: нет курса.</p>` : ''}
+    return `${statRows(D.groupStats(app.state, id, app.today), app.today)}
       <button type="button" class="btn ghost" data-x="ops">Все операции группы</button>`;
   };
   const roots = D.list(app.state, 'group').filter((g) => g.id !== id && !D.parentGroup(app.state, g));

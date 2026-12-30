@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as D from '../js/domain.js';
 import { problems } from '../js/schema.js';
-import { readTx, readFee, readRule, lossText, saveTx, withRepeat } from '../js/entry.js';
+import { factPreset, readTx, readFee, readRule, lossText, saveTx, withRepeat } from '../js/entry.js';
 
 const today = '2026-12-26';
 const base = [
@@ -123,4 +123,16 @@ test('запись плана: индексация, период, второй 
   const old = readRule({ state, kind: 'expense', v: rent, id: 'a', today }); assert.equal(old.index.next, '2026-12-01');
   assert.equal(readRule({ state, rule: old, kind: 'expense', v: { ...rent, amount: '110' }, id: 'a', today }).index.next, '2027-03-01');
   assert.throws(() => readRule({ state, kind: 'expense', v: { ...rent, end: '2026-01-01' }, id: 'a', today }), /раньше первой/);
+});
+
+test('«Уже случилось»: введённое в форме плана переходит в операцию', () => {
+  const v = { name: ' Аренда ', amount: '100', currency: 'USD', accountId: 'u', category: 'Аренда', groupId: '' };
+  assert.deepEqual(factPreset(make(), 'expense', v), { kind: 'expense', preset: { accountId: 'u', amount: 100, note: 'Аренда', category: 'Аренда' } });
+  // счёт в другой валюте или ещё не выбран: сумму пересчитает форма операции
+  assert.deepEqual(factPreset(make(), 'expense', { ...v, accountId: 'e' }), { kind: 'expense', preset: { accountId: 'e', amount: 50, note: 'Аренда', category: 'Аренда' }, due: { amount: 100, currency: 'USD' } });
+  assert.deepEqual(factPreset(make(), 'expense', { ...v, accountId: '' }).due, { amount: 100, currency: 'USD' });
+  // без суммы и без курса число не выдумывается
+  assert.deepEqual(factPreset(make(), 'income', { name: '', amount: '', currency: 'USD', accountId: 'u' }), { kind: 'income', preset: { accountId: 'u' } });
+  assert.equal(factPreset(make(), 'expense', { ...v, currency: 'RUB' }).preset.amount, undefined);
+  assert.deepEqual(factPreset(make(), 'transfer', { name: 'Пополнить', amount: '10', currency: 'USD', accountId: 'u', toAccountId: 'e' }), { kind: 'transfer', preset: { accountId: 'u', toAccountId: 'e', amount: 10, note: 'Пополнить' } });
 });

@@ -28,13 +28,20 @@ test('сумма списка: одна валюта — точно в ней, �
 test('сумма показанных записей стоит над списком с фильтром и без него', () => {
   const text = (h) => h.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').replace(/([−+]) /g, '$1');
   const s = [['a', 'Чай', 10, 'once'], ['b', 'Чай', 5.5, 'once'], ['c', 'Обед', 100, 'month']].reduce((x, [id, name, amount, freq]) => D.put(x, { id, type: 'rule', kind: 'expense', name, amount, currency: 'USDT', freq, interval: 1, start: '2027-01-02' }, 1), D.put(D.emptyState(), { id: 'w', type: 'account', name: 'Кошелёк', currency: 'USDT', opening: 0 }, 1));
-  assert.match(text(plan({ state: s, today })), /Сумма: 3 записи повторы по одному разу −115,5 USDT/);
+  assert.match(text(plan({ state: s, today })), /Сумма: 3 записи −115,5 USDT/);
   assert.match(text(plan({ state: s, today, find: { q: 'чай' } })), /Найдено: 2.*Сумма: 2 записи −15,5 USDT/);
   assert.match(text(plan({ state: s, today, find: { q: 'чай' }, by: 'month', months: 2 })), /Сумма: 2 записи −15,5 USDT/);
   const ops = D.put(D.put(s, { id: 't', type: 'tx', kind: 'expense', date: today, accountId: 'w', amount: 3 }, 1), { id: 'u', type: 'tx', kind: 'income', date: today, accountId: 'w', amount: 4 }, 1);
   assert.match(text(operations({ state: ops, today })), /Сумма: 2 записи −3 USDT \+4 USDT/);
   assert.match(text(remindersView({ state: s, today })), /Сумма: 3 записи −115,5 USDT/);
   assert.doesNotMatch(operations({ state: s, today }), /class="sum"/);
+});
+test('сводка плана: средние за месяц, пояснения закрыты и зависят от вида списка', () => {
+  const text = (h) => h.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  const open = plan({ state: demo, today }); const how = (h) => h.match(/<details class="group how"[\s\S]*?<\/details>/)[0];
+  assert.match(text(open), /Приходит в месяц [\d ]+ USD Уходит в месяц [\d ]+ USD из них подписки [\d ]+ USD [\d ]+ USD в год Остаётся [\d ]+ USD/);
+  assert.doesNotMatch(how(open), /^<details[^>]* open/); assert.match(how(open), /считается один раз/); assert.match(how(plan({ state: demo, today, by: 'month', months: 2 })), /на срок прогноза: 2 месяца/);
+  const shut = plan({ state: demo, today, gist: '' }); assert.doesNotMatch(shut, /class="facts"|Как посчитано/); assert.match(text(shut), /Сводка плана остаётся [\d ]+ USD в месяц/);
 });
 test('план по месяцам сходится с прогнозом, бюджет по неделям делится без потерь', () => {
   const f = D.forecast(demo, today, 6);

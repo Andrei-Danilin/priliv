@@ -20,10 +20,11 @@ const fieldsOf = (type) => (typeof type === 'string' && Object.hasOwn(TYPES, typ
 /** Ссылки записи на другие записи: [{ field, to, id }]. */
 export const refs = (item) => Object.entries(TYPES[item?.type]?.fields ?? {}).flatMap(([field, f]) => {
   if (f.t === 'ref' && item[field]) return [{ field, to: f.to, id: item[field] }];
+  if (f.t === 'people' && Array.isArray(item[field])) return item[field].filter(isObj).map((p) => ({ field, to: 'person', id: p.id }));
   return f.of === 'ref' && Array.isArray(item[field]) ? item[field].map((id) => ({ field, to: f.to, id })) : [];
 });
 // Операция и напоминание остаются связаны с удалённой записью, это обычное дело
-const loose = (item, r) => item.type === 'reminder' || (item.type === 'tx' && r.field === 'ruleId');
+const loose = (item, r) => item.type === 'reminder' || (item.type === 'tx' && ['ruleId', 'splitId'].includes(r.field));
 const holds = (item, id) => refs(item).some((r) => r.id === id && !loose(item, r));
 
 /** Текст → файл правок. Агент может прислать его внутри блока ```json. */
@@ -101,7 +102,7 @@ export const prepare = (state, file, today) => {
 
 const relink = (item, ids) => {
   const out = { ...item };
-  for (const { field } of refs(item)) out[field] = Array.isArray(out[field]) ? out[field].map((x) => ids.get(x) ?? x) : ids.get(out[field]) ?? out[field];
+  for (const { field } of refs(item)) out[field] = Array.isArray(out[field]) ? out[field].map((x) => (isObj(x) ? { ...x, id: ids.get(x.id) ?? x.id } : ids.get(x) ?? x)) : ids.get(out[field]) ?? out[field];
   return out;
 };
 

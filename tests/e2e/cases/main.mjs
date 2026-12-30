@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
-import { mk, shot, shutAll, save, PW, restore, narrow, gh, out, U } from '../kit.mjs';
+import { plus, NEW_ACC, mk, shot, shutAll, save, PW, restore, narrow, gh, out, U } from '../kit.mjs';
 
 export default {
   'основной сценарий: вход, план, перевод, второе устройство, копия, офлайн': async () => {
@@ -12,14 +12,14 @@ export default {
     assert.match(await a.locator('#gate .err').textContent(), /12/);
     await a.fill('[name=password]', PW); await a.fill('[name=again]', PW); await a.click('#gate [type=submit]');
     await a.locator('text=Начни со счетов').waitFor();
-    const addAcc = async (n, c, b) => { await a.locator('main [data-act=account]').last().click(); await a.fill('#sheet [name=name]', n); await a.selectOption('#sheet [name=currency]', c); await a.fill('#sheet [name=balance]', b); await save(a); };
+    const addAcc = async (n, c, b) => { await a.locator(NEW_ACC).click(); await a.fill('#sheet [name=name]', n); await a.selectOption('#sheet [name=currency]', c); await a.fill('#sheet [name=balance]', b); await save(a); };
     await addAcc('Dollaria', 'USD', '3 000'); await addAcc('Pesobank', 'ARS', '1.500.000'); await addAcc('<b>Рублёв</b>', 'RUB', '80000');
     await a.waitForTimeout(300);
     assert.match(await a.locator('main').innerText(), /<b>Рублёв<\/b>/);
     // общий итог: 3000 + 1500000/1744 + 80000/82.4 = 4831
     assert.match((await a.locator('.now h1').innerText()).replace(/\s/g, ''), /4831USD/);
     // план
-    await a.click('nav [data-go=plan]'); await a.click('[data-act=rule][data-kind=expense]');
+    await a.click('nav [data-go=plan]'); await plus(a, 'expense');
     await a.fill('#sheet [name=name]', 'Аренда'); await a.fill('#sheet [name=amount]', '2000000');
     await a.locator('#sheet [name=accountId] + span', { hasText: 'Pesobank' }).click();
     assert.equal(await a.inputValue('#sheet [name=currency]'), 'ARS');
@@ -89,7 +89,7 @@ export default {
     await d.click('main [data-act=watch]'); await narrow(d, `45-watch-${k}`); await d.locator('#sheet [data-status]').scrollIntoViewIfNeeded(); await narrow(d, `46-watch-end-${k}`); await d.click('#sheet [data-see]'); await narrow(d, `47-exchange-${k}`); await shutAll(d);
     await d.click('main [data-act=watch]'); await d.click('#sheet [data-list=limit]'); await narrow(d, `48-limits-${k}`); await d.click('#sheet [data-id]'); await narrow(d, `49-limit-${k}`); await shutAll(d);
     await d.click('.gear'); await narrow(d, `57-settings-${k}`); await d.click('#sheet [data-x=status]'); await narrow(d, `58-status-${k}`); await d.click('#sheet [data-id]'); await narrow(d, `59-status-form-${k}`); await shutAll(d);
-    await d.click('.bell'); await shot(d, `53-reminders-${k}`, true); await d.click('main .btn[data-act=remind]'); await narrow(d, `54-reminder-${k}`); await shutAll(d);
+    await d.click('.bell'); await shot(d, `53-reminders-${k}`, true); await plus(d); await narrow(d, `54-reminder-${k}`); await shutAll(d);
     await d.click('main [data-act=filing]'); await narrow(d, `55-tax-${k}`); await shutAll(d); await d.click('main [data-act=calendar]'); await d.locator('#sheet [data-run]').waitFor(); await narrow(d, `56-calendar-${k}`); await shutAll(d);
     await d.click('nav [data-go=plan]'); await shot(d, `13-plan-${k}`, true);
     await d.locator('#subs [data-act=rule]', { hasText: 'Музыка' }).click(); await d.locator('#sheet [data-remind]').scrollIntoViewIfNeeded(); await narrow(d, `62-remind-rule-${k}`); await d.click('#sheet [data-r-id=""]'); await narrow(d, `63-remind-form-${k}`); await shutAll(d);

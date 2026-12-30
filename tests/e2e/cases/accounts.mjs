@@ -1,6 +1,6 @@
 // Счета, банки, наличные, документы счёта.
 import assert from 'node:assert/strict';
-import { tab, shot, S, shutAll, save, fresh, acc, main, delAcc, pick, savedItems, narrow } from '../kit.mjs';
+import { plus, NEW_ACC, addPaper, tab, shot, S, shutAll, save, fresh, acc, main, delAcc, pick, savedItems, narrow } from '../kit.mjs';
 
 export default {
   'сервисы, доступ, тарифы, комиссия и сравнение способов': async () => {
@@ -40,7 +40,7 @@ export default {
       const err = async (re) => { await p.click('#sheet [type=submit]'); await p.locator('#sheet .err:not([hidden])').waitFor(); assert.match(await p.locator('#sheet .err').innerText(), re); };
       const open = (t) => p.locator('main [data-act=account]', { hasText: t }).click();
       // одной формой: три валюты, одной из них ещё не было в списке
-      await p.locator('main [data-act=account]').last().click(); await p.fill('#sheet [name=name]', 'Мой <b>'); await p.fill('#sheet [name=balance]', '100'); assert.equal(await p.locator('#sheet [data-about]').isVisible(), false);
+      await p.locator(NEW_ACC).click(); await p.fill('#sheet [name=name]', 'Мой <b>'); await p.fill('#sheet [name=balance]', '100'); assert.equal(await p.locator('#sheet [data-about]').isVisible(), false);
       await p.click('#sheet [data-more]'); await p.click('#sheet [data-more]'); await p.selectOption('#sheet [name=currency1]', 'BRL'); await p.fill('#sheet [name=balance1]', '540'); await p.fill('#sheet [name=balance2]', '7');
       await err(/Выбери валюту/); await p.selectOption('#sheet [name=currency2]', 'USD'); await err(/Страна/); await p.selectOption('#sheet [name=country]', 'US'); await err(/«Мой <b> USD» уже есть/); await p.selectOption('#sheet [name=currency2]', 'USDC');
       await shot(p, `40-bank-new-${k}`); await fits('банк@320'); await save(p);
@@ -48,26 +48,26 @@ export default {
       assert.equal(await p.locator('.strip', { hasText: 'Нет курса' }).count(), 0); // курс новой валюты загружен сразу
       await p.click('[data-act=add]'); assert.equal(await p.locator('#sheet [name=accountId]').count(), 3); await p.fill('#sheet [name=amount]', '40'); await pick(p, 'accountId', 'Мой <b> BRL'); await shot(p, `41-bank-add-${k}`); await save(p); assert.match(await group.innerText(), /500 BRL/);
       // подписка списывается со счёта в банке и после переименования остаётся на нём
-      await p.click('nav [data-go=plan]'); await p.locator('main [data-act=rule][data-kind=expense]').first().click(); await p.fill('#sheet [name=name]', 'Облако'); await p.fill('#sheet [name=amount]', '3'); await pick(p, 'accountId', 'Мой <b> BRL'); await p.selectOption('#sheet [name=category]', 'Подписки'); await save(p);
+      await p.click('nav [data-go=plan]'); await plus(p, 'expense'); await p.fill('#sheet [name=name]', 'Облако'); await p.fill('#sheet [name=amount]', '3'); await pick(p, 'accountId', 'Мой <b> BRL'); await p.selectOption('#sheet [name=category]', 'Подписки'); await save(p);
       assert.match(await p.locator('main [data-act=rule]', { hasText: 'Облако' }).innerText(), /Мой <b> BRL[\s\S]*3 BRL/); await p.click('nav [data-go=home]');
       // банк целиком: название и остатки вместе, операция на месте
       await p.click('main [data-act=bank]'); await p.fill('#sheet [name=name]', 'Другой'); await p.fill('#sheet [name=bal0]', '150'); await shot(p, `42-bank-edit-${k}`); await save(p);
       assert.match(await group.innerText(), /Другой[\s\S]*150 USD[\s\S]*500 BRL/); await p.click('nav [data-go=ops]'); assert.match(await main(p), /Другой BRL/); await p.click('nav [data-go=plan]'); assert.match(await p.locator('main [data-act=rule]', { hasText: 'Облако' }).innerText(), /Другой BRL/); await shot(p, `49-bank-plan-${k}`, true); await p.click('nav [data-go=home]');
       // уже внесённые отдельные счета становятся одним банком
-      await acc(p, 'Старый USD', '1000'); await p.locator('main [data-act=account]').last().click(); await p.fill('#sheet [name=name]', 'Старый EUR'); await p.selectOption('#sheet [name=currency]', 'EUR'); await p.fill('#sheet [name=balance]', '20'); await save(p); await p.click('[data-act=add]'); await p.fill('#sheet [name=amount]', '10'); await pick(p, 'accountId', 'Старый USD'); await save(p);
+      await acc(p, 'Старый USD', '1000'); await p.locator(NEW_ACC).click(); await p.fill('#sheet [name=name]', 'Старый EUR'); await p.selectOption('#sheet [name=currency]', 'EUR'); await p.fill('#sheet [name=balance]', '20'); await save(p); await p.click('[data-act=add]'); await p.fill('#sheet [name=amount]', '10'); await pick(p, 'accountId', 'Старый USD'); await save(p);
       await open('Старый USD'); await p.click('#sheet [data-bank]'); assert.equal(await p.inputValue('#sheet [name=name]'), 'Старый'); await p.locator('#sheet .seg span', { hasText: 'Кошелёк' }).click(); assert.ok(await p.locator('#sheet details .check', { hasText: 'Старый EUR' }).locator('input').isChecked());
       await p.selectOption('#sheet [name=currency]', 'ARS'); await p.fill('#sheet [name=balance]', '5000'); await shot(p, `43-bank-join-${k}`); await fits('присоединение@320'); await save(p);
       const old = p.locator('main .bank').nth(1); assert.match(await old.innerText(), /Старый[\s\S]*990 USD[\s\S]*20 EUR[\s\S]*5\s000 ARS/); await shot(p, `44-bank-home-${k}`, true); await fits('обзор@320');
       await p.waitForTimeout(400); await p.reload(); await p.locator('.now').waitFor(); assert.match(await old.innerText(), /990 USD/);
       // название существующего банка само выбирает его
-      await p.locator('main [data-act=account]').last().click(); await p.fill('#sheet [name=name]', 'другой'); assert.equal(await p.locator('#sheet [name=serviceId] option:checked').innerText(), 'Другой'); await p.selectOption('#sheet [name=currency]', 'EUR'); await save(p); assert.match(await group.innerText(), /Другой[\s\S]*Евро/);
+      await p.locator(NEW_ACC).click(); await p.fill('#sheet [name=name]', 'другой'); assert.equal(await p.locator('#sheet [name=serviceId] option:checked').innerText(), 'Другой'); await p.selectOption('#sheet [name=currency]', 'EUR'); await save(p); assert.match(await group.innerText(), /Другой[\s\S]*Евро/);
     }
   },
   'наличные: места, валюты, переложить': async () => {
     for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
       const p = await fresh(o);
       const add = async (name, rows) => {
-        await p.locator('main [data-act=account]').last().click(); await p.locator('#sheet .seg span', { hasText: 'Наличные' }).click(); await p.fill('#sheet [name=name]', name);
+        await p.locator(NEW_ACC).click(); await p.locator('#sheet .seg span', { hasText: 'Наличные' }).click(); await p.fill('#sheet [name=name]', name);
         for (const [i, [cur, sum]] of rows.entries()) { if (i) await p.click('#sheet [data-more]'); await p.selectOption(`#sheet [name=currency${i || ''}]`, cur); await p.fill(`#sheet [name=balance${i || ''}]`, sum); }
         assert.equal(await p.locator('#sheet [name=country]').isVisible(), false); await shot(p, `45-cash-new-${k}`); await save(p);
       };
@@ -136,10 +136,10 @@ export default {
   'условия и документы счёта': async () => {
     const p = await fresh(); await acc(p, 'Один', '1000');
     const papers = async () => { await p.click('nav [data-go=home]'); await p.locator('main [data-act=account]', { hasText: 'Один' }).click(); await p.click('#sheet [data-papers]'); };
-    const submit = async () => { await p.click('#sheet [type=submit]'); await p.locator('#sheet [data-new=term]').waitFor(); };
-    await papers(); await p.click('#sheet [data-new=doc]'); await p.fill('#sheet [name=name]', 'Тарифы <b>'); await p.click('#sheet [type=submit]'); assert.match(await p.locator('#sheet .err').innerText(), /Дата документа/);
+    const submit = async () => { await p.click('#sheet [type=submit]'); await p.locator('#sheet [data-tab=terms]').waitFor(); };
+    await papers(); await addPaper(p, 'docs'); await p.fill('#sheet [name=name]', 'Тарифы <b>'); await p.click('#sheet [type=submit]'); assert.match(await p.locator('#sheet .err').innerText(), /Дата документа/);
     await p.fill('#sheet [name=date]', '2026-12-01'); await submit(); await tab(p, 'docs'); assert.match(await S(p).innerText(), /Тарифы <b>/);
-    await p.click('#sheet [data-new=term]'); await p.click('#sheet [type=submit]'); assert.match(await p.locator('#sheet .err').innerText(), /Значение: не заполнено/);
+    await addPaper(p, 'terms'); await p.click('#sheet [type=submit]'); assert.match(await p.locator('#sheet .err').innerText(), /Значение: не заполнено/);
     assert.equal(await p.locator('#sheet [name=currency]').isVisible(), false);
     await p.fill('#sheet [name=value]', '1,125'); await p.fill('#sheet [name=min]', '10'); assert.equal(await p.locator('#sheet [name=currency]').isVisible(), true);
     await p.fill('#sheet [name=text]', 'Только SWIFT'); await p.click('#sheet summary'); await p.selectOption('#sheet [name=docId]', { label: 'Тарифы <b>' }); await p.fill('#sheet [name=page]', '3'); await shot(p, '27-term'); await submit();
@@ -154,7 +154,7 @@ export default {
   'платежи удалённого счёта не исчезают молча': async () => {
     for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
       const p = await fresh(o); await acc(p, 'Один', '5000'); await acc(p, 'Два', '3000');
-      const pay = async (n) => { await p.click('nav [data-go=plan]'); await p.click('[data-act=rule][data-kind=expense]'); await p.fill('#sheet [name=name]', n); await p.fill('#sheet [name=amount]', '900'); await pick(p, 'accountId', 'Один'); await p.fill('#sheet [name=start]', '2027-01-10'); await save(p); };
+      const pay = async (n) => { await p.click('nav [data-go=plan]'); await plus(p, 'expense'); await p.fill('#sheet [name=name]', n); await p.fill('#sheet [name=amount]', '900'); await pick(p, 'accountId', 'Один'); await p.fill('#sheet [name=start]', '2027-01-10'); await save(p); };
       await pay('Аренда'); await pay('Школа'); await p.click('nav [data-go=home]');
       await p.locator('main [data-act=account]', { hasText: 'Один' }).click(); await p.click('#sheet [data-del]'); await p.locator('#sheet [data-del]').scrollIntoViewIfNeeded(); await shot(p, `23-delete-${k}`); await shutAll(p);
       assert.match(await delAcc(p, 'Один'), /выпадут 2 записи плана/);

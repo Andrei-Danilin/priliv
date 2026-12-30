@@ -36,6 +36,8 @@ export const rows = (key, items, { must = [], cls = 'rows' } = {}) => {
 };
 /** Группа, которая раскрывается нажатием: раскрытая остаётся такой и после правки записи. first — открыта сразу, cls — ещё один класс. */
 export const fold = (key, head, body, first, cls = '') => `<details class="group ${cls}" data-fold="${esc(key)}" ${folds.get(key) ?? first ? 'open' : ''}><summary class="row">${head}</summary>${body}</details>`;
+/** Заголовок блока, который сворачивается целиком («Уведомления», «Сводка плана»). act переключает, note видно в свёрнутом, mark — готовый HTML справа. */
+export const boxHead = (act, open, title, note = '', mark = '') => `<h2><button class="head" data-act="${act}" data-open="${open ? 1 : ''}" aria-expanded="${open}"><span class="main">${title}${open || !note ? '' : `<small>${note}</small>`}</span>${open ? '' : mark}</button></h2>`;
 const label = (open, rest) => (open ? 'Свернуть' : `Показать ещё ${rest}`);
 
 /** Одно на страницу: вкладки и кнопки списков работают и на экранах, и на листах. */

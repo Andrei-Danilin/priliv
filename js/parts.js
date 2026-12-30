@@ -1,12 +1,30 @@
 // Части, общие для форм операции и записи плана: выбор счёта и группы, напоминания к записи.
 import * as D from './domain.js';
-import { esc, dayYear } from './format.js';
-import { select } from './fields.js';
+import { esc, dayYear, about, monthName } from './format.js';
+import { input } from './fields.js';
 import { remindTexts } from './hints.js';
+import { uid } from './sheet.js';
 
 export const accOpts = (state) => D.accountGroups(state).flatMap((g) => g.accounts).map((a) => [a.id, a.name]);
-/** Выбор группы. Групп ещё нет — поля нет: их заводят в «Плане» составным расходом. */
-export const groupSelect = (state, id) => (D.list(state, 'group').length ? select('Группа', 'groupId', [['', 'Без группы'], ...D.groupOptions(state)], D.get(state, id)?.id ?? '') : '');
+/** Группа вписывается или выбирается из списка. Новую заводит readGroup() вместе с записью. */
+export const groupInput = (state, value = '', { name = 'group', label = 'Группа', list = true } = {}) => `${input(label, name, value, 'maxlength="123" autocomplete="off" list="groups" placeholder="Скалолазание или Дети / Школа"')}
+  ${list ? `<datalist id="groups">${D.groupOptions(state).map(([, name]) => `<option value="${esc(name)}"></option>`).join('')}</datalist>` : ''}`;
+/** { id, add }: id группы и записи, которых ещё нет. was — прежняя группа: название не меняли, значит, и она та же, даже если есть тёзка. */
+export const readGroup = (state, text = '', was) => (text && text === D.groupName(state, was) ? { id: was, add: [] } : D.groupFor(state, text, [uid(), uid()]));
+
+const MONTHS = 6;
+/** Итоги группы или человека по D.groupStats() и D.personStats(). */
+export const statRows = (x, today) => {
+  const month = D.monthOf(today);
+  const both = (t, rough = '') => [t.expense && `<span>${rough}−${about(t.expense, t.currency)}</span>`, t.income && `<span class="income">+${about(t.income, t.currency)}</span>`].filter(Boolean).join('<br>');
+  const now = x.months.find((m) => m.month === month);
+  const row = (title, note, sum) => `<li class="row static"><span class="main">${title}${note ? `<small>${note}</small>` : ''}</span><span class="amt">${sum || '—'}</span></li>`;
+  const past = x.months.filter((m) => m.month !== month).slice(0, MONTHS);
+  const missing = [...new Set([x.monthly, x.left, ...x.months].flatMap((t) => t.missing))];
+  return `<ul class="rows">${row('В среднем за месяц', 'по плану, без разовых', both(x.monthly, x.approx ? '≈ ' : ''))}${row(monthName(month), 'уже прошло', now && both(now))}${row('Ещё ожидается', 'до конца месяца, вместе с неотмеченным', both(x.left, x.approx && x.left.expense ? '≈ ' : ''))}</ul>
+    ${past.length ? `<h3>Прошлые месяцы</h3><ul class="rows">${past.map((m) => row(`${monthName(m.month)} ${m.month.slice(0, 4)}`, '', both(m))).join('')}</ul>` : ''}
+    ${missing.length ? `<p class="note">Без ${esc(missing.join(', '))}: нет курса.</p>` : ''}`;
+};
 
 /**
  * Кнопка «Добавить напоминание» и несделанные напоминания записи. link — к чему они относятся: { ruleId } или { txId }.
@@ -24,6 +42,7 @@ export const remindBlock = (app, link, about) => {
   return {
     html: '<div data-remind></div>',
     draw,
+    drafted: () => drafts.length > 0,
     start: (f) => {
       form = f; draw();
       form.querySelector('[data-remind]').onclick = (e) => {

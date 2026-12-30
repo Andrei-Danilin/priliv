@@ -54,12 +54,15 @@ export const remove = (state, id, now = Date.now()) => {
   const own = prev.type === 'doc' ? filesOf(state, id) : link ? papersOf(state, id) : [];
   const rest = own.reduce((s, i) => remove(s, i.id, now), link ? unlink(state, link, id, now) : state);
   const next = put(rest, { id, type: prev.type, deleted: true }, now);
-  return prev.type === 'rule' && prev.groupId ? keepGroup(state, next, now) : next;
+  return prev.type === 'rule' && (prev.groupId || prev.people) ? keepOwn(state, next, now) : next;
 };
-/** Операции, которые были в группе только через удалённую запись плана, остаются в ней: иначе прошлые месяцы группы обнулились бы. */
-const keepGroup = (before, after, now) => {
+/** Группа и люди, которые операция получала от удалённой записи плана, остаются у неё самой: иначе прошлые месяцы обнулились бы. */
+const keepOwn = (before, after, now) => {
   const [was, is] = [grouper(before), grouper(after)];
-  return list(after, 'tx').filter((t) => was(t) && !is(t)).reduce((s, t) => put(s, { ...t, groupId: was(t) }, now), after);
+  return list(after, 'tx').reduce((s, t) => {
+    const own = { ...(was(t) && !is(t) && { groupId: was(t) }), ...(!t.people && peopleOf(before, t) && { people: peopleOf(before, t) }) };
+    return Object.keys(own).length ? put(s, { ...t, ...own }, now) : s;
+  }, after);
 };
 /** Исходники документа: описания, само содержимое лежит отдельно. */
 export const filesOf = (state, docId) => list(state, 'file').filter((f) => f.docId === docId);
@@ -367,17 +370,132 @@ export const groupLoad = (state, rules, today) => {
     once: totals(state, rules.filter((r) => r.freq === 'once').map(entry)), approx: rules.some(isApprox),
   };
 };
-/** Итоги группы: groupLoad() действующих записей, left — что ещё ожидается в этом месяце по прогнозу, months — прошедшее по месяцам, новые первыми. */
-export const groupStats = (state, id, today) => {
-  const mine = inGroup(state, id);
+/** Итоги: groupLoad() действующих записей, left — что ещё ожидается в этом месяце по прогнозу, months — прошедшее по месяцам, новые первыми. part(запись, сумма) — сколько из суммы сюда входит. */
+const statsOf = (state, today, part) => {
   const active = activeRules(state, today);
   const months = {};
-  for (const t of list(state, 'tx')) if (t.date <= today && mine(t)) (months[monthOf(t.date)] ??= []).push({ kind: t.kind, amount: t.amount, currency: state.items[t.accountId]?.currency });
-  const ahead = forecast(state, today, 0).months[0].events.filter((e) => mine(get(state, e.ruleId ?? e.txId)));
+  for (const t of list(state, 'tx')) {
+    const amount = t.date <= today ? part(t, t.amount) : 0;
+    if (amount) (months[monthOf(t.date)] ??= []).push({ kind: t.kind, amount, currency: state.items[t.accountId]?.currency });
+  }
+  const ahead = forecast(state, today, 0).months[0].events.map((e) => ({ ...e, amount: part({ ...get(state, e.ruleId ?? e.txId), ...(e.people && { people: e.people, amount: e.amount }) }, e.amount) })).filter((e) => e.amount);
   return {
-    ...groupLoad(state, list(state, 'rule').filter((r) => active.has(r.id) && mine(r)), today),
+    ...groupLoad(state, list(state, 'rule').filter((r) => active.has(r.id)).map((r) => ({ ...r, amount: part(r, r.amount) })).filter((r) => r.amount), today),
     left: totals(state, ahead), months: Object.keys(months).sort().reverse().map((month) => ({ month, ...totals(state, months[month]) })),
   };
+};
+export const groupStats = (state, id, today) => { const mine = inGroup(state, id); return statsOf(state, today, (item, amount) => (mine(item) ? amount : 0)); };
+/** Группа по тому, что вписали: «Скалодром» или «Дети / Скалодром». null — такой ещё нет. */
+export const findGroup = (state, text) => {
+  const same = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
+  const all = list(state, 'group');
+  return all.find((g) => same(groupName(state, g.id), text)) ?? all.find((g) => same(g.name, text)) ?? null;
+};
+/** Группы, которых не хватает для вписанного названия: { id, add }. id — сама группа, add — новые записи, верхняя первой. ids — id для новых. */
+export const groupFor = (state, text, ids) => {
+  const names = text.split(' / ').map((x) => x.trim()).filter(Boolean);
+  if (!names.length) return { add: [] };
+  const found = findGroup(state, names.join(' / '));
+  if (found) return { id: found.id, add: [] };
+  if (names.length > 2) throw new Error('Группы вкладываются не глубже двух уровней');
+  if (names.some((n) => n.length > 60)) throw new Error('Название группы: не длиннее 60 знаков');
+  if (names.length === 1) return { id: ids[0], add: [{ id: ids[0], type: 'group', name: names[0] }] };
+  const root = list(state, 'group').find((g) => !parentGroup(state, g) && g.name.toLowerCase() === names[0].toLowerCase());
+  const up = root ?? { id: ids[1], type: 'group', name: names[0] };
+  return { id: ids[0], add: [...(root ? [] : [up]), { id: ids[0], type: 'group', name: names[1], parentId: up.id }] };
+};
+export const putAll = (state, items, now = Date.now()) => items.reduce((s, i) => put(s, i, now), state);
+
+// ---------- люди: для кого ----------
+// Группа отвечает «на что», people — «для кого»: [{ id, amount }] — у каждого своя доля, [{ id }] — сумма общая на всех.
+// Запись при этом одна: один платёж, одна строка плана. Доли считаются от суммы записи, поэтому индексация растит и их.
+const cents = (v) => Math.round(v * 1e8) / 1e8;
+/** Одна и та же сумма: разница только от округления. */
+export const near = (a, b) => Math.abs(a - b) <= Math.max(Math.abs(a), Math.abs(b)) * 1e-6;
+/** «Аня, Боря и Вера». */
+export const listNames = (names) => (names.length > 1 ? `${names.slice(0, -1).join(', ')} и ${names.at(-1)}` : names.join(''));
+export const persons = (state) => list(state, 'person').sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+/** Доли в новой сумме: 50 и 50 из 100 → 60 и 60 из 120. */
+export const fitPeople = (people, from, to) => (people?.some((p) => p.amount) && to > 0 && from > 0 && from !== to ? people.map((p) => ({ id: p.id, amount: cents((p.amount * to) / from) })) : people);
+/** Люди записи. Операция без своей отметки берёт их из записи плана, с долями от своей суммы. */
+export const peopleOf = (state, item) => {
+  if (!item || item.kind === 'transfer') return undefined;
+  if (item.people?.length || item.type !== 'tx') return item.people?.length ? item.people : undefined;
+  const rule = get(state, item.ruleId);
+  return rule ? fitPeople(rule.people, rule.amount, item.amount) : undefined;
+};
+/** Сумма по тем, кому она досталась: [{ who: [id], amount }]. Пустой who — общее. Двое в who — потрачено на них вместе, на доли не делится. */
+export const shareOut = (state, item, amount = item.amount) => {
+  const people = peopleOf(state, item) ?? [];
+  if (!people.some((p) => p.amount)) return [{ who: people.map((p) => p.id).sort(), amount }];
+  const given = people.reduce((s, p) => s + p.amount, 0);
+  const k = amount / Math.max(given, item.amount); // сумму могли поправить мимо долей: больше самой траты они не дадут
+  const rest = amount - given * k;
+  return [...people.map((p) => ({ who: [p.id], amount: p.amount * k })), ...(rest > amount * 1e-9 ? [{ who: [], amount: rest }] : [])];
+};
+/**
+ * Строки по людям: [{ key, who: [id], list }] — сначала каждый по имени, потом общее на нескольких, в конце без отметки.
+ * entries — любые строки с amount, item(строка) — её запись. Строка с долями попадает к каждому со своей частью суммы.
+ */
+export const byPeople = (state, entries, item = (x) => x) => {
+  const out = new Map();
+  for (const e of entries) {
+    for (const { who, amount } of shareOut(state, item(e), e.amount)) {
+      const key = who.join('+');
+      if (!out.has(key)) out.set(key, { key, who, list: [] });
+      out.get(key).list.push({ ...e, amount });
+    }
+  }
+  const name = (g) => g.who.map((id) => get(state, id)?.name ?? '').sort((a, b) => a.localeCompare(b)).join(', ');
+  const place = (g) => g.who.length || Infinity;
+  return [...out.values()].sort((a, b) => (place(a) === place(b) ? name(a).localeCompare(name(b)) : place(a) - place(b)));
+};
+const personName = (state, id, lost) => get(state, id)?.name ?? lost;
+/** Подпись строки из byPeople(). lost — вместо имени, которого не видно. */
+export const whoTitle = (state, who, lost = 'удалённый человек') => (who.length ? `${listNames(who.map((id) => personName(state, id, lost)).sort((a, b) => a.localeCompare(b)))}${who.length > 1 ? ' вместе' : ''}` : 'Вся семья');
+/** Люди записи одной строкой для таблиц и агента: «Аня 50000; Боря 30000», без долей — «Аня и Боря вместе». */
+export const forWhom = (state, item, lost) => {
+  const people = peopleOf(state, item);
+  if (!people) return '';
+  return people.some((p) => p.amount) ? people.map((p) => `${personName(state, p.id, lost ?? 'удалённый человек')} ${p.amount}`).join('; ') : whoTitle(state, people.map((p) => p.id), lost);
+};
+/** Сумма поровну. Остаток от округления достаётся последнему. */
+export const evenly = (ids, amount) => {
+  const step = amount >= ids.length ? 100 : 1e8;
+  const part = Math.floor((amount / ids.length) * step + 1e-6) / step;
+  return ids.map((id, i) => ({ id, amount: i < ids.length - 1 ? part : cents(amount - part * (ids.length - 1)) }));
+};
+/** Итоги человека: только его доли. Общее с другими считается отдельно. */
+export const personStats = (state, id, today) => statsOf(state, today, (item, amount) => shareOut(state, item, amount).filter((x) => x.who.length === 1 && x.who[0] === id).reduce((s, x) => s + x.amount, 0));
+/** Человека больше нет в списке: записи остаются, его доля становится общей. */
+export const removePerson = (state, id, now = Date.now()) => remove([...list(state, 'rule'), ...list(state, 'tx')].filter((i) => i.people?.some((p) => p.id === id)).reduce((s, { people, ...i }) => {
+  const rest = people.filter((p) => p.id !== id);
+  return put(s, rest.length ? { ...i, people: rest } : i, now);
+}, state), id, now);
+
+// ---------- разложить и разделить уже внесённое ----------
+/** Записи без группы. Операция по записи плана получает группу от неё, поэтому в списке стоит сама запись плана. */
+export const ungrouped = (state) => {
+  const of = grouper(state);
+  const free = (i) => i.kind !== 'transfer' && !i.adjust && !of(i);
+  return { tx: list(state, 'tx').filter((t) => free(t) && !get(state, t.ruleId)).sort((a, b) => b.date.localeCompare(a.date) || b.updatedAt - a.updatedAt), rule: list(state, 'rule').filter(free).sort((a, b) => a.name.localeCompare(b.name)) };
+};
+/** Отмеченным записям — группа и люди. Чего не выбрали, то не меняется. even — сумму каждой записи поделить между людьми поровну; бюджет на доли не делится. */
+export const arrange = (state, ids, { groupId, who = [], even }, now = Date.now()) => ids.map((id) => get(state, id)).filter(Boolean)
+  .reduce((s, i) => put(s, { ...i, ...(groupId && { groupId }), ...(who.length && { people: even && who.length > 1 && i.freq !== 'budget' ? evenly(who, i.amount) : who.map((p) => ({ id: p })) }) }, now), state);
+/** Можно ли разделить операцию: перевод, выравнивание и оплата по плану — одно целое. */
+export const canSplit = (state, tx) => tx.kind !== 'transfer' && !tx.adjust && !get(state, tx.ruleId);
+/**
+ * Делит операцию на части с тем же днём и счётом. Остаток счёта не меняется: сумма частей обязана совпасть.
+ * parts — [{ id, amount, … }]. Первая остаётся прежней записью, с её чеком и обменом; у всех общий splitId, чтобы выписка узнала одно списание.
+ */
+export const splitTx = (state, id, parts, now = Date.now()) => {
+  const tx = get(state, id);
+  if (parts.length < 2) throw new Error('Нужны хотя бы две части');
+  if (Math.abs(parts.reduce((s, p) => s + p.amount, 0) - tx.amount) > 1e-7) throw new Error('Сумма частей должна совпасть с суммой операции');
+  const { note, category, groupId, people, amount, ...first } = tx;
+  const { exchangeId, withheld, updatedAt, ...rest } = first;
+  return putAll(state, parts.map((p, i) => ({ ...(i ? rest : first), splitId: tx.splitId ?? id, ...p, id: i ? p.id : id })), now);
 };
 /**
  * Записывает группу и её части одним действием. parent — название верхней группы: есть такая — берём её, нет — заводим с id parentId.
@@ -592,8 +710,31 @@ const APPROX_DAYS = 30;
 const APPROX_DONE = 0.95;
 /** Трату раз в неделю закрывает уже следующий раз: иначе за месяц накопились бы остатки прошлых поездок. */
 const approxOver = ({ rule, date }, today) => addDays(date, APPROX_DAYS) < today || (rule.freq === 'week' && addDays(date, 7 * (rule.interval || 1)) <= today);
+/** За кого уже оплачено событие плана, если платили не за всех: { 'id|дата': Set(id) }. */
+const partly = (state) => {
+  const out = {};
+  for (const t of list(state, 'tx')) {
+    if (!t.partial || !get(state, t.ruleId) || isApprox(get(state, t.ruleId))) continue;
+    const paid = out[`${t.ruleId}|${t.ruleDate}`] ??= new Set();
+    for (const p of t.people ?? []) paid.add(p.id);
+  }
+  return out;
+};
+/** Что осталось оплатить: { amount, people }. paid — за кого уже платили, их доли из суммы уходят. */
+const unpaid = (rule, date, paid = new Set()) => {
+  const full = amountAt(rule, date);
+  const people = fitPeople(rule.people, rule.amount, full);
+  const gone = (people ?? []).filter((p) => paid.has(p.id));
+  if (!gone.length) return { amount: full, people };
+  const rest = people.filter((p) => !paid.has(p.id));
+  const amount = cents(full - gone.reduce((s, p) => s + (p.amount ?? 0), 0));
+  return { amount: rest.length || amount > full * 1e-6 ? amount : 0, people: rest.length ? rest : undefined };
+};
+/** Сумма и люди события плана: у оплаченного не за всех — только оставшиеся. */
+export const dueOf = (state, rule, date) => unpaid(rule, date, partly(state)[`${rule.id}|${date}`]);
 const doneSet = (state, today) => new Set([
-  ...list(state, 'tx').filter((t) => t.ruleId && !isApprox(get(state, t.ruleId))).map((t) => `${t.ruleId}|${t.ruleDate}`),
+  ...list(state, 'tx').filter((t) => t.ruleId && !t.partial && !isApprox(get(state, t.ruleId))).map((t) => `${t.ruleId}|${t.ruleDate}`),
+  ...Object.entries(partly(state)).filter(([key, who]) => { const [id, date] = key.split('|'); return unpaid(get(state, id), date, who).amount <= 0; }).map(([key]) => key),
   ...Object.entries(approxSpent(state)).filter(([, x]) => x.spent >= amountAt(x.rule, x.date) * APPROX_DONE || approxOver(x, today)).map(([key]) => key),
 ]);
 
@@ -616,14 +757,16 @@ export const orphanRules = (state, today) => {
 /** Ещё не подтверждённые события плана (кроме бюджетов) с номинальной датой не позже to. У примерной траты amount — остаток, spent — уже потрачено. */
 export const pending = (state, today, to) => {
   const done = doneSet(state, today);
-  const partly = approxSpent(state);
+  const used = approxSpent(state);
+  const paid = partly(state);
   const out = [];
   for (const rule of list(state, 'rule')) {
     if (rule.freq === 'budget' || rule.paused || !hasAccounts(state, rule)) continue;
     for (const date of openDates(rule, done, to)) {
       const latest = rule.kind === 'income' ? addDays(date, rule.delay || 0) : date;
-      const { spent = 0, missing = [] } = partly[`${rule.id}|${date}`] ?? {};
-      out.push({ rule, date, latest, when: maxDate(latest, today), late: latest < today, amount: amountAt(rule, date) - spent, ...(isApprox(rule) && { approx: true, spent, missing }) });
+      const { spent = 0, missing = [] } = used[`${rule.id}|${date}`] ?? {};
+      const { amount, people } = unpaid(rule, date, paid[`${rule.id}|${date}`]);
+      out.push({ rule, date, latest, when: maxDate(latest, today), late: latest < today, amount: amount - spent, ...(people && { people }), ...(isApprox(rule) && { approx: true, spent, missing }) });
     }
   }
   return out.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.rule.name.localeCompare(b.rule.name)));
@@ -847,7 +990,7 @@ export const forecast = (state, today, months) => {
     if (p.when > end) continue;
     const { rule } = p;
     const acc = byId[rule.accountId];
-    const ev = { date: p.when, kind: rule.kind, name: ruleTitle(state, rule), amount: p.amount, currency: rule.currency, late: p.late, ruleId: rule.id, ...(p.approx && { approx: true }) };
+    const ev = { date: p.when, kind: rule.kind, name: ruleTitle(state, rule), amount: p.amount, currency: rule.currency, late: p.late, ruleId: rule.id, ...(p.people && { people: p.approx ? fitPeople(p.people, amountAt(rule, p.date), p.amount) : p.people }), ...(p.approx && { approx: true }) };
     for (const c of p.missing ?? []) missing.add(c);
     if (paidLater(rule)) {
       ev.value = toBase(p.amount, rule.currency);
@@ -1139,6 +1282,8 @@ export const toPlan = (state, tx, now = Date.now()) => {
     if (tx.category) own.category = tx.category;
     const groupId = tx.kind !== 'transfer' && (tx.groupId ?? rule?.groupId);
     if (groupId) own.groupId = groupId;
+    const people = peopleOf(state, tx);
+    if (people) own.people = people;
     if (tx.kind === 'expense' && (tx.ruleId ? tx.inBudget : hasBudget(state, tx.category, tx.date))) own.inBudget = true;
     if (tx.kind === 'transfer') {
       const fair = convert(tx.amount, currency, get(state, tx.toAccountId).currency, ratesOf(state));
@@ -1223,10 +1368,10 @@ export const csvCell = (v) => { let s = String(v ?? ''); if (/^[=+@-]/.test(s) &
 export const toCsv = (state) => {
   const name = (id) => state.items[id]?.name ?? '';
   const cur = (id) => state.items[id]?.currency ?? '';
-  const rows = [['date', 'kind', 'account', 'amount', 'currency', 'to_account', 'to_amount', 'to_currency', 'category', 'route', 'loss_pct', 'note', 'fee', 'fee_currency', 'adjustment', 'group']];
+  const rows = [['date', 'kind', 'account', 'amount', 'currency', 'to_account', 'to_amount', 'to_currency', 'category', 'route', 'loss_pct', 'note', 'fee', 'fee_currency', 'adjustment', 'group', 'people']];
   const of = grouper(state);
   for (const t of list(state, 'tx').sort((a, b) => (a.date < b.date ? -1 : 1))) {
-    rows.push([t.date, t.kind, name(t.accountId), t.amount, cur(t.accountId), name(t.toAccountId), t.toAmount, cur(t.toAccountId), t.category, t.route, t.loss?.toFixed(2), t.note, t.fee, t.fee ? t.feeCurrency ?? cur(t.accountId) : '', t.adjust ? 'yes' : '', groupName(state, of(t))]);
+    rows.push([t.date, t.kind, name(t.accountId), t.amount, cur(t.accountId), name(t.toAccountId), t.toAmount, cur(t.toAccountId), t.category, t.route, t.loss?.toFixed(2), t.note, t.fee, t.fee ? t.feeCurrency ?? cur(t.accountId) : '', t.adjust ? 'yes' : '', groupName(state, of(t)), forWhom(state, t)]);
   }
   return rows.map((r) => r.map(csvCell).join(',')).join('\n');
 };

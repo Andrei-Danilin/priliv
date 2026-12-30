@@ -78,7 +78,7 @@ const lines = (small) => small.filter(Boolean).map((t) => `<small>${esc(t)}</sma
 const listSheet = (app, key) => {
   const { title, add, hint, row } = LISTS[key];
   const items = D.list(app.state, 'law').filter((i) => i.kind === key).map((i) => ({ i, r: row(app, i) })).sort((a, b) => a.r[0].localeCompare(b.r[0]));
-  const s = sheet({ title, back: () => listSheet(app, key), body: `${items.length ? rows(key, items.map(({ i, r: [name, small, amt] }) => `<li><button type="button" class="row ${i.to < app.today ? 'off' : ''}" data-id="${esc(i.id)}"><span class="main">${esc(name)}${lines(small)}${CHECK[D.checkState(app.state, i, app.today)] ?? ''}</span><span class="amt">${esc(amt)}</span></button></li>`)) : `<p class="note">${hint}</p>`}<button type="button" class="btn ghost" data-new>${add}</button>` });
+  const s = sheet({ title, add, back: () => listSheet(app, key), body: `${items.length ? rows(key, items.map(({ i, r: [name, small, amt] }) => `<li><button type="button" class="row ${i.to < app.today ? 'off' : ''}" data-id="${esc(i.id)}"><span class="main">${esc(name)}${lines(small)}${CHECK[D.checkState(app.state, i, app.today)] ?? ''}</span><span class="amt">${esc(amt)}</span></button></li>`)) : `<p class="note">${hint}</p>`}` });
   s.form.addEventListener('click', (e) => { const b = e.target.closest('[data-id],[data-new]'); if (b) over(() => FORMS[key](app, D.get(app.state, b.dataset.id))); });
 };
 
