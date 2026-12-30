@@ -33,7 +33,7 @@ export default {
   id: 'calendar',
   title: 'Сроки в календарь',
   about: 'Сроки из «Напоминаний» на год вперёд, файлом для календаря iPhone. Календарь напомнит, даже если приложение закрыто. Файл не зашифрован, а названия увидит сервис, где хранится календарь.',
-  reads: ['law', 'filing', 'reminder', 'rule', 'account', 'tx'],
+  reads: ['law', 'filing', 'reminder', 'rule', 'group', 'account', 'tx'],
   private: true, // подачи деклараций и свои напоминания — личные записи
   options: () => [
     { name: 'what', label: 'Что выгрузить', options: [['all', 'Всё'], ['own', 'Без расходов плана']], value: 'all' },

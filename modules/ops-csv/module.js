@@ -5,8 +5,8 @@ import { stateOf } from '../../js/snapshot.js';
 export default {
   id: 'ops-csv',
   title: 'Операции в CSV',
-  about: 'Все операции одной таблицей: дата, счёт, сумма, валюта, категория, заметка. Файл не зашифрован.',
-  reads: ['tx', 'account'],
+  about: 'Все операции одной таблицей: дата, счёт, сумма, валюта, категория, группа, заметка. Файл не зашифрован.',
+  reads: ['tx', 'account', 'rule', 'group'],
   private: false,
   options: () => [],
   // \ufeff — чтобы таблицы открыли файл в UTF-8

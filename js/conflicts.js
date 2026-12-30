@@ -71,6 +71,7 @@ const RULES = {
     near: (a, b, o) => overlap(a, b) && (!a.country || !b.country || a.country === b.country) && (!homed(a) || !homed(b) || o.place(a, b)) && alike(a.name, b.name, o.strict),
     facts: ['text'], text: 'name',
   },
+  group: { near: (a, b) => text('name')(a, b) && eq(a, b, 'parentId'), facts: [] },
   status: { near: (a, b) => eq(a, b, 'kind', 'country') && overlap(a, b), facts: ['from', 'to'] },
   filing: { near: (a, b) => eq(a, b, 'lawId', 'year', 'month'), facts: ['date'] },
 };

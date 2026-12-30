@@ -6,7 +6,7 @@ import { filled, isShared, TYPES } from './schema.js';
 import { entries, isNote, noteState, search, topics } from './notes.js';
 import { tidy } from './format.js';
 
-const READS = ['account', 'service', 'tx', 'rule', 'goal', 'reserve', 'route', 'law', 'term', 'note', 'status', 'filing'];
+const READS = ['account', 'service', 'tx', 'rule', 'group', 'goal', 'reserve', 'route', 'law', 'term', 'note', 'status', 'filing'];
 const PERIODS = 12; // последних сроков одной декларации
 const NOTES = 8; // записей базы знаний с текстом в одном ответе
 const ROWS = 50; // операций в одном ответе
@@ -46,23 +46,28 @@ const forecast = (state, { months }, today) => {
 };
 
 const plan = (state, { until }, today) => {
+  const of = D.grouper(state);
   const far = D.addDays(today, 366); // дальше считать долго, а ответа это не меняет
   const asked = day(until, 'until') ?? D.addDays(today, 60); const to = asked < far ? asked : far;
-  return { until: to, events: D.pending(state, today, to).slice(0, ROWS).map((p) => filled({ name: p.rule.name, kind: p.rule.kind, date: p.date, latest: p.latest === p.date ? null : p.latest, late: p.late, approximate: p.approx, spent: p.spent ? sumUp(p.spent) : null, amount: sumUp(p.amount), currency: p.rule.currency, category: p.rule.category, account: nameOf(state, p.rule.accountId), toAccount: nameOf(state, p.rule.toAccountId) })),
+  return { until: to, events: D.pending(state, today, to).slice(0, ROWS).map((p) => filled({ name: p.rule.name, group: D.groupName(state, of(p.rule)), kind: p.rule.kind, date: p.date, latest: p.latest === p.date ? null : p.latest, late: p.late, approximate: p.approx, spent: p.spent ? sumUp(p.spent) : null, amount: sumUp(p.amount), currency: p.rule.currency, category: p.rule.category, account: nameOf(state, p.rule.accountId), toAccount: nameOf(state, p.rule.toAccountId) })),
     monthlyBudgets: D.list(state, 'rule').filter((r) => r.freq === 'budget' && !r.paused).map((r) => ({ name: r.name, category: r.category, amount: sumUp(r.amount), currency: r.currency })) };
 };
 
 const goals = (state, _, today) => ({ goals: D.goals(state, today).map((g) => filled({ name: g.goal.name, need: g.goal.amount, currency: g.goal.currency, until: g.goal.date, comment: g.goal.note, saved: sumUp(g.saved), left: sumUp(g.left), perMonth: sumUp(g.monthly), noRate: g.missing.length ? g.missing : null,
   where: g.parts.map((p) => ({ account: p.account.name, amount: sumUp(p.amount), currency: p.account.currency })) })) });
 
-const GROUPS = { month: (t) => D.monthOf(t.date), category: (t) => t.category ?? (t.adjust ? D.ADJUST : 'без категории'), account: (t, s) => nameOf(s, t.accountId) };
+const GROUPS = { month: (t) => D.monthOf(t.date), category: (t) => t.category ?? (t.adjust ? D.ADJUST : 'без категории'), account: (t, s) => nameOf(s, t.accountId), group: (t, s, of) => D.groupName(s, of(t)) || 'без группы' };
 const operations = (state, a) => {
   const [from, to] = [day(a.from, 'from'), day(a.to, 'to')];
   const acc = a.account ? account(state, a.account) : null;
   const cur = base(state); const rates = D.ratesOf(state);
+  const of = D.grouper(state);
+  const known = D.groupOptions(state).filter(([id, name]) => low(name) === low(a.inGroup) || low(D.get(state, id).name) === low(a.inGroup));
+  if (a.inGroup && !known.length) throw new Error(`Группы «${a.inGroup}» нет. Есть: ${D.groupOptions(state).map(([, name]) => name).join(', ')}`);
+  const inside = known.map(([id]) => D.inGroup(state, id));
   const cats = [...new Set([...D.categories(state), ...D.list(state, 'tx').map((t) => t.category).filter(Boolean)])];
   if (a.category && !cats.some((c) => low(c) === low(a.category))) throw new Error(`Категории «${a.category}» нет. Есть: ${cats.join(', ')}`);
-  const found = D.list(state, 'tx').filter((t) => (!a.kind || t.kind === a.kind) && (!from || t.date >= from) && (!to || t.date <= to) && (!acc || t.accountId === acc.id || t.toAccountId === acc.id)
+  const found = D.list(state, 'tx').filter((t) => (!a.kind || t.kind === a.kind) && (!from || t.date >= from) && (!to || t.date <= to) && (!acc || t.accountId === acc.id || t.toAccountId === acc.id) && (!a.inGroup || inside.some((has) => has(t)))
     && (!a.category || low(t.category) === low(a.category)) && (!a.text || low(t.note).includes(low(a.text)))).sort((x, y) => y.date.localeCompare(x.date) || y.updatedAt - x.updatedAt);
   const total = (list) => {
     const byCurrency = {}; let inBase = 0; let noRate = 0;
@@ -76,8 +81,8 @@ const operations = (state, a) => {
   };
   const split = (list, key) => { const m = new Map(); for (const t of list) { const k = key(t); m.set(k, [...(m.get(k) ?? []), t]); } return [...m]; };
   const group = Object.hasOwn(GROUPS, a.group ?? '') ? GROUPS[a.group] : null;
-  return { base: cur, from, to, totals: split(found, (t) => t.kind).map(([kind, list]) => ({ kind, ...total(list), ...(group && { groups: split(list, (t) => group(t, state)).map(([name, l]) => ({ name, ...total(l) })) }) })),
-    ...(!group && { shown: Math.min(found.length, ROWS), rows: found.slice(0, ROWS).map((t) => filled({ date: t.date, kind: t.kind, amount: t.amount, currency: D.get(state, t.accountId)?.currency, account: nameOf(state, t.accountId), toAccount: nameOf(state, t.toAccountId), received: t.toAmount, toCurrency: D.get(state, t.toAccountId)?.currency, way: t.route, lostPct: sumUp(t.loss), category: t.category, note: t.note, adjustment: t.adjust })) }) };
+  return { base: cur, from, to, totals: split(found, (t) => t.kind).map(([kind, list]) => ({ kind, ...total(list), ...(group && { groups: split(list, (t) => group(t, state, of)).map(([name, l]) => ({ name, ...total(l) })) }) })),
+    ...(!group && { shown: Math.min(found.length, ROWS), rows: found.slice(0, ROWS).map((t) => filled({ date: t.date, kind: t.kind, amount: t.amount, currency: D.get(state, t.accountId)?.currency, account: nameOf(state, t.accountId), toAccount: nameOf(state, t.toAccountId), received: t.toAmount, toCurrency: D.get(state, t.toAccountId)?.currency, way: t.route, lostPct: sumUp(t.loss), category: t.category, group: D.groupName(state, of(t)), note: t.note, adjustment: t.adjust })) }) };
 };
 
 const ways = (state, { from, to, amount }) => {
@@ -122,7 +127,7 @@ const LIST = [
   fn('plan', 'План и просроченное', 'Ожидаемые доходы, платежи и переводы по плану, что опаздывает, месячные бюджеты.', { until: str('До какой даты, ГГГГ-ММ-ДД. Без неё 60 дней, не дальше года') }, plan),
   fn('goals', 'Цели', 'На что владелец копит, сколько уже отложено, на каких счетах и сколько осталось.', {}, goals),
   fn('operations', 'Операции', `Прошлые операции: итоги по видам и до ${ROWS} последних записей. Нужны только итоги — укажи group, тогда самих записей не будет. Это лучше, если записи не нужны для ответа. adjustment и категория «${D.ADJUST}» — разница, когда владелец поправил остаток счёта: на что ушли или откуда пришли деньги, неизвестно.`, {
-    kind: str('Вид', { enum: ['income', 'expense', 'transfer'] }), from: str('С даты, ГГГГ-ММ-ДД'), to: str('По дату, ГГГГ-ММ-ДД'), category: str('Категория расхода, точно'), account: str('Название счёта'), text: str('Часть заметки'),
+    kind: str('Вид', { enum: ['income', 'expense', 'transfer'] }), from: str('С даты, ГГГГ-ММ-ДД'), to: str('По дату, ГГГГ-ММ-ДД'), category: str('Категория расхода, точно'), account: str('Название счёта'), text: str('Часть заметки'), inGroup: str('Название группы — составного расхода, дохода или того, на кого тратят. Вложенные входят'),
     group: str('Разбить итоги', { enum: Object.keys(GROUPS) }) }, operations),
   fn('transfer_ways', 'Способы перевода', 'Чем дешевле перевести сумму между двумя счетами: цена по тарифам и средние потери прошлых переводов.', { from: str('Счёт отправки'), to: str('Счёт получения'), amount: { type: 'number', description: 'Сумма в валюте счёта отправки' } }, ways, ['from', 'to', 'amount']),
   fn('knowledge', 'База знаний', 'Записи владельца о переводах, банках, налогах, ИП, гражданствах и декларациях вместе с тарифами и условиями. Ищи здесь правила, требования, сроки и инструкции. Без query и topic — список тем и заголовков.', { query: str('Одно-три ключевых слова, без лишних'), topic: str('Тема точно, как в списке') }, knowledge),
