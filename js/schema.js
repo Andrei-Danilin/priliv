@@ -37,9 +37,21 @@ export const isShared = (i) => i?.share === true && Object.hasOwn(TYPES[i.type]?
 const PERIOD = { from: date('Действует с'), to: date('Действует по', { hint: 'Пусто — действует сейчас' }) };
 
 /** Документ и условие относятся к сервису, счёту или записи плана. */
+const PEOPLE = { t: 'people', label: 'Для кого', kinds: ['income', 'expense'], hint: 'Записи { id, amount } о людях person. Сумма есть у всех — у каждого своя доля в валюте записи, вместе не больше суммы записи; остаток общий. Сумм нет — трата общая на всех перечисленных. Меняешь сумму записи — поменяй и доли' };
+/** Доли не больше суммы записи, а у бюджета их нет: он считается целиком. */
+const shared = (i) => {
+  const own = Array.isArray(i.people) ? i.people.filter((p) => p?.amount) : [];
+  if (own.length && i.freq === 'budget') return 'Для кого: у траты «понемногу весь месяц» долей не бывает';
+  return own.reduce((s, p) => s + p.amount, 0) > i.amount * (1 + 1e-6) + 1e-7 ? 'Для кого: доли вместе больше суммы' : '';
+};
+
 const placed = (i) => (!i.serviceId && !i.accountId && !i.ruleId && !i.txId ? 'Укажи сервис, счёт, запись плана или операцию' : '');
 
 export const TYPES = {
+  person: {
+    label: 'Человек', private: true,
+    fields: { name: text('Имя', { req: true, max: 40, hint: 'Тот, на кого тратят или кто получает: ребёнок, супруг, ты сам' }), ...SHARE },
+  },
   status: {
     label: 'Гражданство или резидентство', private: true, order: [Object.keys(PERIOD)],
     fields: {
@@ -179,7 +191,11 @@ export const TYPES = {
       adjust: bool('Выравнивание', { kinds: ['income', 'expense'], owner: true, hint: 'Владелец поправил остаток счёта, это разница. Что это было, неизвестно, и настоящим доходом она не считается' }),
       docId: ref('doc', 'Выписка', { owner: true, hint: 'Из какой выписки загружена операция' }),
       groupId: ref('group', 'Группа', { kinds: ['income', 'expense'], hint: 'Для операции не из плана. Операция с ruleId входит в группу своей записи плана сама' }),
+      people: { ...PEOPLE, hint: `${PEOPLE.hint}. Пусто у операции с ruleId — как в записи плана` },
+      partial: bool('Оплачено не за всех', { kinds: ['income', 'expense'], owner: true, hint: 'Доли остальных ждут оплаты в плане' }),
+      splitId: ref('tx', 'Часть операции', { kinds: ['income', 'expense'], owner: true, hint: 'Одно списание, которое владелец разделил на несколько операций' }),
     },
+    check: shared,
   },
   rule: {
     label: 'Запись плана', order: [['start', 'end']],
@@ -195,12 +211,14 @@ export const TYPES = {
       approx: bool('Сумма примерная', { kinds: ['expense'], hint: 'Подарки, отпуск: точной суммы нет. Трат по такой записи может быть несколько, каждая уменьшает остаток суммы' }),
       inBudget: bool('Входит в бюджет категории', { kinds: ['expense'], hint: 'Только для разовой траты: бюджет той же категории уменьшается на её сумму' }),
       groupId: ref('group', 'Группа', { kinds: ['income', 'expense'], hint: 'Частью какого составного расхода или дохода это является. Категория при этом своя' }),
+      people: PEOPLE,
       url: url('Адрес сервиса', { kinds: ['expense'], hint: 'Полный адрес с https://, без логина и пароля' }), note: text('Заметка'),
       delay: num('Может задержаться, дней', { kinds: ['income'], int: true, max: 366 }),
       loss: num('Потери на переводе, %', { kinds: ['transfer'], max: 99 }),
       index: { t: 'index', label: 'Индексация', hint: '{ pct, every, next }: рост в % (больше −100 и до 1000), раз в сколько месяцев (целое, до 120), ближайшее повышение' },
       draft: { t: 'draft', label: 'Подробности для операции', private: true, owner: true, hint: 'Поля операции, которую внесли будущей датой: происхождение, декларации, способ, комиссия, курс перевода. Подставляются при оплате' },
     },
+    check: shared,
   },
   group: {
     label: 'Группа',
@@ -322,6 +340,8 @@ const OK = {
   ref: (v) => typeof v === 'string',
   enum: (v, f) => typeof v === 'string' && Object.hasOwn(f.options, v),
   list: (v, f) => Array.isArray(v) && v.every((x) => OK[f.of](x, {})),
+  people: (v) => Array.isArray(v) && v.length > 0 && v.every((p) => isObj(p) && typeof p.id === 'string' && !!p.id && (p.amount === undefined || (isNum(p.amount) && p.amount > 0)))
+    && new Set(v.map((p) => p.id)).size === v.length && new Set(v.map((p) => p.amount === undefined)).size === 1,
   due: (v) => isObj(v) && Number.isInteger(v.year) && isDate(v.date),
   fx: (v) => isObj(v) && Object.entries(v).every(([c, x]) => isCurrency(c) && isNum(x) && x > 0),
   draft: (v) => isObj(v) && Object.entries(v).every(([k, x]) => { const f = Object.hasOwn(TYPES.tx.fields, k) && TYPES.tx.fields[k]; return !!f && OK[f.t](x, f); }),

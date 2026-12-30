@@ -83,7 +83,7 @@ export const reviewStatement = async (app, accountId, found, source, done, note 
       const doc = { id: uid(), type: 'doc', kind: 'statement', name: 'Выписка', accountId, from: dates[0], to: dates.at(-1), hash, keep };
       const txs = list.map((r) => ({
         id: uid(), type: 'tx', kind: r.amount > 0 ? 'income' : 'expense', date: r.date, accountId, amount: Math.abs(r.amount), docId: doc.id,
-        ...(r.text && { note: r.text }), ...(r.amount < 0 && { category: r.category ?? 'Другое' }), ...(r.due && { ruleId: r.due.rule.id, ruleDate: r.due.date }),
+        ...(r.text && { note: r.text }), ...(r.amount < 0 && { category: r.category ?? 'Другое' }), ...(r.due && { ruleId: r.due.rule.id, ruleDate: r.due.date, ...(r.due.people && { people: D.fitPeople(r.due.people, r.due.amount, Math.abs(r.amount)) }) }),
       }));
       const wrong = [doc, ...txs].flatMap((i) => problems(i))[0];
       if (wrong) throw new Error(wrong.text);

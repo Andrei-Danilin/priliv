@@ -63,6 +63,6 @@ test('событие в валюте без курса не показано н�
 test('текст пользователя не ломает таблицу, удалённый счёт назван', () => {
   const state = D.remove(build(usd, ars, tx('1', 'expense', '2026-12-01', 'u', 0.00000005, { category: 'a|b', note: 'раз\n## два' }), tx('2', 'expense', '2026-12-02', 'p', 3, { category: 'Еда' })), 'p', 2);
   const { text } = run(state);
-  assert.ok(text.includes('| 2026-12-01 | расход | Счёт | 0.00000005 | USD | a\\|b |  | раз ## два |')); assert.match(text, /удалённый счёт/);
+  assert.ok(text.includes('| 2026-12-01 | расход | Счёт | 0.00000005 | USD | a\\|b |  |  | раз ## два |')); assert.match(text, /удалённый счёт/);
 });
 test('без счетов файл не собирается, а просит их добавить', () => assert.throws(() => run(D.emptyState()), /добавь/));

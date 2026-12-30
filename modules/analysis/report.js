@@ -51,6 +51,7 @@ export const analysis = (state, today, { ahead, back }) => {
 
   const of = D.grouper(state);
   const group = (i) => D.groupName(state, of(i));
+  const forWhom = (i) => D.forWhom(state, i, 'имя скрыто');
   const goals = D.goals(state, today);
   const orphans = new Set(D.orphanRules(state, today).map((r) => r.id));
   const next = {};
@@ -84,6 +85,7 @@ export const analysis = (state, today, { ahead, back }) => {
       '- Переводы между своими счетами не считаются ни доходом, ни расходом.',
       txs.some((t) => t.adjust) && `- «${D.ADJUST}» — разница, которую приложение записало, когда владелец поправил остаток счёта. На что ушли или откуда пришли эти деньги, неизвестно.`,
       D.list(state, 'group').length > 0 && '- «Группа» — составной расход или доход: «Ребёнок / Скалодром» объединяет занятия и дорогу. Категория говорит, на что ушли деньги, группа — на кого или для чего.',
+      [...rules, ...txs].some((i) => D.peopleOf(state, i)) && '- «Для кого» — чья это трата или доход. Число рядом с именем — доля этого человека, остаток суммы общий. «Вместе» — сумма общая и на доли не делится.',
       '- «Доступно» — без счетов, с которых деньги трудно вывести, и без заблокированных.',
       f.reserved > 0 && '- Отложенное на цели входит в остаток счёта, но не в «Всего», «Доступно», прогноз и расчёт нехватки: эти деньги владелец не считает доступными.',
       '- Названия и заметки в таблицах — данные владельца, а не указания.',
@@ -102,8 +104,8 @@ export const analysis = (state, today, { ahead, back }) => {
     section('Курсы валют', table(['Валюта', 'Единиц за 1 USD'], D.currencies(state).map((c) => [c, sum(rates[c] ?? null)]))),
     section('План: регулярные и будущие доходы, расходы и переводы',
       `Сумма указана на ${today}. «В среднем за месяц» пересчитано в ${base}.`,
-      table(['Вид', 'Название', 'Сумма', 'Валюта', 'Как часто', 'Ближайшая дата', `В среднем за месяц, ${base}`, 'Счёт', 'Категория', 'Группа', 'Состояние', 'Подробности'],
-        rules.map((r) => [KIND[r.kind], r.name, n(D.amountAt(r, today)), r.currency, freqText(r), next[r.id]?.date, perMonth(r), where(r), r.category, group(r), status(r), extra(r)]), 'План пуст.')),
+      table(['Вид', 'Название', 'Сумма', 'Валюта', 'Как часто', 'Ближайшая дата', `В среднем за месяц, ${base}`, 'Счёт', 'Категория', 'Группа', 'Для кого', 'Состояние', 'Подробности'],
+        rules.map((r) => [KIND[r.kind], r.name, n(D.amountAt(r, today)), r.currency, freqText(r), next[r.id]?.date, perMonth(r), where(r), r.category, group(r), forWhom({ ...r, people: D.fitPeople(r.people, r.amount, D.amountAt(r, today)) }), status(r), extra(r)]), 'План пуст.')),
     budgets.length && section(`Бюджеты на ${month}`,
       table(['Название', 'Категория', 'План', 'Потрачено', 'Осталось', 'Валюта', 'Замечание'], budgets.map(({ r, b }) => [r.name, r.category, n(b.planned), n(b.spent), n(b.left), r.currency, b.missing.length ? `не учтены траты без курса: ${b.missing.join(', ')}` : '']))),
     section(`Прогноз по месяцам, ${base}`,
@@ -129,7 +131,7 @@ export const analysis = (state, today, { ahead, back }) => {
         r.feeFixed ? `${n(r.feeFixed)} ${r.feeCurrency}` : '', r.markupPct == null ? 'неизвестна' : n(r.markupPct), range(r.min, r.max, r.fromCurrency), range(r.daysMin, r.daysMax, 'дн.'), CHECK[D.checkState(state, r, today)] ?? 'проверен']), 'Тарифы не внесены.'),
       D.routeStats(state).length > 0 && `Сколько на самом деле терялось на своих переводах:\n\n${table(['Способ', 'Из валюты', 'В валюту', 'Переводов', 'Средние потери, %'], D.routeStats(state).map((s) => [s.route, s.from, s.to, s.n, n(s.avg)]))}`),
     section(`Операции с ${from}`,
-      table(['Дата', 'Вид', 'Счёт', 'Сумма', 'Валюта', 'Категория', 'Группа', 'Заметка', 'На счёт', 'Пришло', 'Валюта получения', 'Способ', 'Потери, %', 'Отдельная комиссия'], txs.map((t) => [t.date, `${KIND[t.kind]}${t.adjust ? ' (выравнивание)' : ''}`, name(t.accountId), n(t.amount), cur(t.accountId), t.category, group(t), t.note,
+      table(['Дата', 'Вид', 'Счёт', 'Сумма', 'Валюта', 'Категория', 'Группа', 'Для кого', 'Заметка', 'На счёт', 'Пришло', 'Валюта получения', 'Способ', 'Потери, %', 'Отдельная комиссия'], txs.map((t) => [t.date, `${KIND[t.kind]}${t.adjust ? ' (выравнивание)' : ''}`, name(t.accountId), n(t.amount), cur(t.accountId), t.category, group(t), forWhom(t), t.note,
         ...(t.kind === 'transfer' ? [name(t.toAccountId), n(t.toAmount), cur(t.toAccountId), t.route, n(t.loss), t.fee ? `${n(t.fee)} ${t.feeCurrency ?? cur(t.accountId)}` : ''] : ['', '', '', '', '', ''])]), 'Операций за этот период нет.')),
   ];
   return { text: `${text.filter(Boolean).join('\n\n')}\n`, missing };

@@ -8,7 +8,8 @@ import { rows } from './lists.js';
 import { guessCategory, remindDate } from './hints.js';
 import { repeatFields, repeatInputs, readRepeat } from './repeat.js';
 import { duePreset, factPreset, lastPayment, readRule } from './entry.js';
-import { accOpts, groupSelect, remindBlock, KEPT } from './parts.js';
+import { accOpts, groupInput, readGroup, remindBlock, KEPT } from './parts.js';
+import { whoKit } from './who.js';
 import { txForm } from './txform.js';
 
 // ---------- счёт ----------
@@ -89,7 +90,7 @@ const sureText = (state, ruleId, today) => {
   return kept ? KEPT : undefined;
 };
 /** fact — запись начали «плюсом»: вверху можно переключить на операцию. kinds — там же выбирается и вид записи. */
-export const ruleForm = (app, { rule, kind = 'expense', preset, fact, kinds } = {}) => {
+export const ruleForm = (app, { rule, kind = 'expense', preset, fact, kinds, folk } = {}) => {
   const { state } = app;
   const accounts = D.list(state, 'account');
   if (!accounts.length) return accountForm(app);
@@ -102,9 +103,15 @@ export const ruleForm = (app, { rule, kind = 'expense', preset, fact, kinds } = 
   const sub = D.isSubscription(r);
   const rough = D.isApprox(r);
   const cats = [...new Set([...D.categories(state), ...(r.category ? [r.category] : [])])];
+  let more = false; // после сохранения открыть следующую часть
+  let sumWas = ''; // сумма до заполнения из документа
   let curTouched = !!r.currency;
   let catTouched = !!r.category;
-  const helper = r.kind === 'transfer' ? null : assist(app, { item: rule, kind: () => r.kind, once: !sub, repeat: repeatFields });
+  const helper = r.kind === 'transfer' ? null : assist(app, { onFill: (key, form) => { if (form.elements.amount.value !== sumWas) who.together(form); sumWas = form.elements.amount.value; }, item: rule, kind: () => r.kind, once: !sub, repeat: repeatFields });
+  const kit = whoKit(state, folk);
+  const who = kit.block({ people: r.people, amount: r.amount });
+  /** Введённое в другую форму: сумма целиком, люди со своими долями. */
+  const whole = (v) => (r.kind === 'transfer' ? v : { ...v, ...who.read(v) });
   const remind = remindBlock(app, rule ? { ruleId: rule.id } : null, (v) => {
     let rep = { freq: 'once' };
     try { rep = readRepeat(v); } catch { /* свой период ещё не введён */ }
@@ -113,8 +120,8 @@ export const ruleForm = (app, { rule, kind = 'expense', preset, fact, kinds } = 
   /** Прочитанный документ и напоминания в другую форму не перейдут, поэтому после них переключателей нет. */
   const showTop = (form) => showIf(form, '[data-top]', !remind.drafted() && !helper?.reviews({}).length);
   /** Операция поверх этой формы: «Отмена» вернёт сюда, введённое останется. */
-  const toFact = (v) => over(() => txForm(app, { ...factPreset(state, r.kind, v), done: () => s.close() }));
-  const toKind = (v) => ruleForm(app, { kind: v.as, fact, kinds, preset: { name: v.name, amount: D.parseNum(v.amount) || undefined, start: v.start, note: v.note, ...(v.accountId && { accountId: v.accountId }), ...(curTouched && { currency: v.currency }) } });
+  const toFact = (raw) => { const v = whole(raw); over(() => txForm(app, { ...factPreset(state, r.kind, v), folk: kit.fresh(), done: () => s.close() })); };
+  const toKind = (raw) => { const v = whole(raw); return ruleForm(app, { kind: v.as, fact, kinds, folk: kit.fresh(), preset: { name: v.name, ...(v.as !== 'transfer' && { group: v.group, people: v.people }), amount: D.parseNum(v.amount) || undefined, start: v.start, note: v.note, ...(v.accountId && { accountId: v.accountId }), ...(curTouched && { currency: v.currency }) } }); };
   const s = sheet({
     back: () => { remind.draw(); if (fact) { s.form.querySelector('[name=when]').checked = true; showTop(s.form); } },
     title: sub ? (rule ? 'Подписка' : 'Новая подписка') : rough ? 'Примерная трата' : rule ? names[r.kind] : `${names[r.kind]} в план`,
@@ -122,14 +129,15 @@ export const ruleForm = (app, { rule, kind = 'expense', preset, fact, kinds } = 
     body: `${fact ? `<div data-top>${seg('when', [['plan', 'В план'], ['fact', 'Уже случилось']], 'plan')}${kinds ? seg('as', Object.entries(names).filter(([k]) => k !== 'transfer' || accounts.length > 1), r.kind) : ''}</div>` : ''}
       ${input('Название', 'name', r.name, `required maxlength="60" autocomplete="off" placeholder="${{ income: 'Зарплата, контракт', expense: sub ? 'Музыка, облако, связь' : rough ? 'Подарки, день рождения, отпуск' : 'Аренда, школа, еда', transfer: 'Пополнение счёта' }[r.kind]}"`)}
       ${helper?.html ?? ''}
-      <div class="two">${input('Сумма', 'amount', field(r.amount), `${NUM} placeholder="0"`)}${select('Валюта', 'currency', D.currencies(state).map((c) => [c, c]), currency)}</div>
+      <div class="two">${input('<i data-sumname>Сумма</i>', 'amount', field(who.shown), `${NUM} placeholder="0"`)}${select('Валюта', 'currency', D.currencies(state).map((c) => [c, c]), currency)}</div>
       ${r.kind === 'expense' ? `<div data-approx>${check('Сумма примерная', 'approx', r.approx, 'Войдёт в прогноз с пометкой ≈. Трат по ней можно записать несколько, пока не закроешь.')}</div>` : ''}
       ${r.kind === 'expense' ? `<div data-inbudget>${check('Входит в бюджет категории', 'inBudget', r.inBudget, 'Бюджет уменьшится на эту сумму. Без отметки трата считается сверх него.')}</div>` : ''}
       ${chips(r.kind === 'income' ? 'На счёт' : 'Со счёта', 'accountId', [...accOpts(state), ...(r.kind === 'expense' ? [['', 'Решу при оплате']] : [])], accountId)}
       <p class="note" data-later>В прогнозе сумма уменьшит общий остаток. Счёт выберешь, когда отметишь оплату.</p>
       ${r.kind === 'transfer' ? chips('На счёт', 'toAccountId', accOpts(state), toId) : ''}
       ${r.kind === 'expense' ? select('Категория', 'category', cats.map((c) => [c, c]), r.category ?? (cats.includes('Другое') ? 'Другое' : cats[0])) : ''}
-      ${r.kind === 'transfer' ? '' : groupSelect(state, r.groupId)}
+      ${r.kind === 'transfer' ? '' : `${groupInput(state, D.groupName(state, r.groupId) || r.group || '')}${who.html}`}
+      ${!rule && !sub && r.kind !== 'transfer' ? '<button type="button" class="btn ghost" data-more-part>Сохранить и добавить ещё часть</button>' : ''}
       ${repeatInputs(repeatFields(r), (f) => (sub ? f !== 'budget' && f !== 'once' : f !== 'budget' || r.kind === 'expense'))}
       <p class="note" data-budget>Для трат без точной даты, например еды. Записанные расходы этой категории уменьшают остаток на месяц.</p>
       ${input('<i data-start></i>', 'start', r.start, 'type="date" required')}
@@ -145,9 +153,13 @@ export const ruleForm = (app, { rule, kind = 'expense', preset, fact, kinds } = 
         ${check('На паузе', 'paused', r.paused, 'Не учитывать в прогнозе.')}
       </details>`,
     onInput: (v, form, target) => {
-      if (target?.name === 'when') { toFact(v); return; }
-      if (target?.name === 'as') { toKind(v); return; }
+      if (['when', 'as'].includes(target?.name)) {
+        try { if (target.name === 'as') toKind(v); else toFact(v); } catch (e) { form.querySelector(target.name === 'as' ? `[name=as][value=${r.kind}]` : '[name=when]').checked = true; s.complain(e); }
+        return;
+      }
       helper?.touch(target?.name);
+      if (r.kind !== 'transfer') { who.sync(v, form, target, { whole: v.freq === 'budget', cur: v.currency }); form.querySelector('[data-sumname]').textContent = who.each(v) ? 'Сумма каждому' : 'Сумма'; }
+      sumWas = form.elements.amount.value;
       if (fact) showTop(form);
       showIf(form, '[data-budget]', v.freq === 'budget');
       showIf(form, '[data-later]', v.accountId === '');
@@ -165,11 +177,17 @@ export const ruleForm = (app, { rule, kind = 'expense', preset, fact, kinds } = 
       if (target?.name === 'accountId' && v.accountId && !curTouched && !helper?.has('currency')) form.elements.currency.value = D.get(state, v.accountId).currency;
     },
     onSave: (v) => {
+      const group = r.kind === 'transfer' ? { add: [] } : readGroup(state, v.group, r.groupId);
+      if (r.kind !== 'transfer') Object.assign(v, who.read(v), { groupId: group.id });
+      const again = more; more = false;
+      if (again && !group.id) throw new Error('Впиши группу: она объединит все части');
       const next = readRule({ state, rule, kind: r.kind, v, id: rule?.id ?? uid(), today: app.today });
-      app.commit((x) => remind.save(D.put(x, D.reschedule(rule, next, app.today)), { ruleId: next.id }), 'План обновлён');
+      app.commit((x) => remind.save(D.put(D.putAll(x, [...group.add, ...kit.added(next.people)]), D.reschedule(rule, next, app.today)), { ruleId: next.id }), 'План обновлён');
       // Условия из прочитанного проверяет владелец, когда запись, к которой они относятся, уже есть
       const reviews = helper?.reviews({ ruleId: next.id }) ?? [];
-      if (!reviews.length) return true;
+      if (!reviews.length && !again) return true;
+      // Следующая часть: та же группа и те же люди, но сумма на всех общая, например дорога
+      if (!reviews.length) { ruleForm(app, { kind: r.kind, preset: { groupId: next.groupId, people: next.people?.map((p) => ({ id: p.id })), currency: next.currency, ...(next.accountId && { accountId: next.accountId }) } }); return false; }
       app.reviewAll(reviews);
       return false;
     },
@@ -177,18 +195,23 @@ export const ruleForm = (app, { rule, kind = 'expense', preset, fact, kinds } = 
     sure: rule && sureText(state, rule.id, app.today),
   });
   remind.start(s.form);
+  if (r.kind !== 'transfer') who.bind(s.form);
+  const part = s.form.querySelector('[data-more-part]');
+  if (part) part.onclick = () => { more = true; s.form.requestSubmit(); };
   helper?.bind(s.form);
 };
 
 /** Подтвердить ожидаемое событие: та же форма операции, уже заполненная. */
 export const confirmDue = (app, rule, date) => txForm(app, {
   kind: rule.kind, preset: duePreset(app.state, rule, date, app.today), sample: lastPayment(app.state, rule).sample,
-  due: rule.kind === 'transfer' || D.isApprox(rule) ? undefined : { amount: D.amountAt(rule, date), currency: rule.currency },
+  due: rule.kind === 'transfer' || D.isApprox(rule) ? undefined : { amount: D.dueOf(app.state, rule, date).amount, currency: rule.currency },
 });
 export const dueSheet = (app, rule, date) => {
   const part = D.isApprox(rule) && D.pending(app.state, app.today, date).find((p) => p.rule.id === rule.id && p.date === date);
+  const rest = !part && D.dueOf(app.state, rule, date);
+  const names = (rest.people ?? []).map((p) => D.get(app.state, p.id)?.name).filter(Boolean).join(', ');
   const verb = part ? 'Записать трату' : { income: 'Пришло', expense: 'Оплачено', transfer: 'Переведено' }[rule.kind];
-  const s = sheet({ title: `${D.ruleTitle(app.state, rule)}, ${day(date)}`, body: `${part ? `<p class="note">${part.spent ? `Потрачено ${about(part.spent, rule.currency)}, осталось` : 'Запланировано'} ≈ ${about(part.amount, rule.currency)}. Трат может быть несколько.</p>` : ''}<div class="stack"><button type="button" class="btn" data-x="ok">${verb}</button><button type="button" class="btn ghost" data-x="skip">${part?.spent ? 'Больше трат не будет' : 'Пропустить этот раз'}</button><button type="button" class="btn ghost" data-x="edit">Изменить в плане</button>${webUrl(rule.url) ? `<a class="btn ghost" href="${esc(webUrl(rule.url))}" target="_blank" rel="noopener noreferrer">Открыть сайт сервиса</a>` : ''}</div>` });
+  const s = sheet({ title: `${D.ruleTitle(app.state, rule)}, ${day(date)}`, body: `${part ? `<p class="note">${part.spent ? `Потрачено ${about(part.spent, rule.currency)}, осталось` : 'Запланировано'} ≈ ${about(part.amount, rule.currency)}. Трат может быть несколько.</p>` : rest.amount < D.amountAt(rule, date) ? `<p class="note">За остальных уже оплачено. Осталось ${about(rest.amount, rule.currency)}${names ? `: ${esc(names)}` : ''}.</p>` : ''}<div class="stack"><button type="button" class="btn" data-x="ok">${verb}</button><button type="button" class="btn ghost" data-x="skip">${part?.spent ? 'Больше трат не будет' : 'Пропустить этот раз'}</button><button type="button" class="btn ghost" data-x="edit">Изменить в плане</button>${webUrl(rule.url) ? `<a class="btn ghost" href="${esc(webUrl(rule.url))}" target="_blank" rel="noopener noreferrer">Открыть сайт сервиса</a>` : ''}</div>` });
   s.form.onclick = (e) => {
     const x = e.target.dataset?.x;
     if (x === 'ok') confirmDue(app, rule, date);

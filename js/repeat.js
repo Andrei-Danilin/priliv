@@ -28,7 +28,7 @@ export const REPEAT = [['', 'Не повторять'], ...FREQ.filter(([f]) => 
  */
 export const repeatRule = (tx, freq, currency, today, id) => ({
   id, type: 'rule', kind: tx.kind, name: tx.note || tx.category || 'Доход', amount: tx.amount, currency, accountId: tx.accountId, ...schedule(freq), start: tx.date,
-  ...(tx.category && { category: tx.category }), ...(tx.groupId && { groupId: tx.groupId }), ...(tx.date < today && { from: today }),
+  ...(tx.category && { category: tx.category }), ...(tx.groupId && { groupId: tx.groupId }), ...(tx.people && { people: tx.people }), ...(tx.date < today && { from: today }),
 });
 export const nextRepeat = (rule, today) => {
   const from = rule.start < today ? today : D.addDays(rule.start, 1);

@@ -67,7 +67,7 @@ test('итоги, выгрузки и подсказки отличают выр
   const two = D.moveBalance(s, 'e', 7, { today }, 10);
   assert.deepEqual(D.adjusted(two, '2026-12'), [{ currency: 'EUR', spent: 0, got: 7 }, { currency: 'USD', spent: 100, got: 0 }]); assert.deepEqual(D.adjusted(two, '2026-11'), []);
   assert.deepEqual(facts(two, '2026-12-01', today).map((g) => [g.kind, g.category]).sort(), [['expense', D.ADJUST], ['income', D.ADJUST]]);
-  assert.match(D.toCsv(s), /,adjustment,group\n.*,yes,$/); assert.equal(D.itemName(all(move(build(usd), 5))[0]), D.ADJUST);
+  assert.match(D.toCsv(s), /,adjustment,group,people\n.*,yes,,$/); assert.equal(D.itemName(all(move(build(usd), 5))[0]), D.ADJUST);
   assert.equal(answer(s, today, 'operations', {}).rows[0].adjustment, true);
   const noted = [1, 2].reduce((x, n) => D.put(x, { id: `t${n}`, type: 'tx', kind: 'expense', date: today, accountId: 'u', amount: 5, category: 'Еда', note: 'Рынок', adjust: true }), s);
   assert.deepEqual(frequent(noted, 'expense', today), []);

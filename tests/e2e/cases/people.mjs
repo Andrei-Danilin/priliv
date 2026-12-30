@@ -1,0 +1,83 @@
+// Люди и доли: одна сумма на нескольких, оплата не за всех, вид «Люди», разложить и разделить уже внесённое.
+import assert from 'node:assert/strict';
+import { S, acc, fresh, narrow, plus, save, savedItems, shot, shutAll, tab } from '../kit.mjs';
+
+const live = async (p) => Object.values(await savedItems(p)).filter((i) => !i.deleted);
+const chip = (p, name, n = '') => p.locator(`#sheet [data-who="${n}"] .chips label`, { hasText: name }).click();
+const person = async (p, name, n = '') => { await p.click(`#sheet [data-who="${n}"] [data-more-who]`); await p.fill(`#sheet [name=newwho${n}]`, name); await p.click(`#sheet [data-who="${n}"] [data-add-who]`); };
+const mode = (p, value, n = '') => p.locator(`#sheet [name=split${n}][value=${value}] + span`).click();
+const text = (p) => p.locator('main').innerText();
+const fits = async (p, n) => { await p.setViewportSize({ width: 320, height: 700 }); assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${n}@320`); await shot(p, `${n}-320`, true); await p.setViewportSize({ width: 390, height: 844 }); await shot(p, n, true); };
+
+export default {
+  'люди: одна сумма с долями, следующая часть, оплата не за всех, вид «Люди»': async () => {
+    for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
+      const p = await fresh(o); await acc(p, 'Счёт', '5000');
+      await p.click('nav [data-go=plan]'); assert.equal(await p.locator('main [data-act=by][data-k=people]').count(), 0);
+      await plus(p, 'expense'); await p.fill('#sheet [name=name]', 'Занятия'); await p.fill('#sheet [name=start]', '2026-12-26');
+      await person(p, 'Аня <b>'); await person(p, 'Боря'); await p.fill('#sheet [name=amount]', '56');
+      assert.match(await p.locator('#sheet [data-share]').innerText(), /2 × 56 = 112 USD/); assert.equal(await p.locator('#sheet [data-sumname]').innerText(), 'Сумма каждому');
+      await narrow(p, `120-people-form-${k}`);
+      // «Разные»: общая сумма складывается, остаток общий
+      await mode(p, 'own'); assert.equal(await p.inputValue('#sheet [name=amount]'), '112'); await p.fill('#sheet [name=own_1]', '60'); assert.equal(await p.inputValue('#sheet [name=amount]'), '116');
+      await p.fill('#sheet [name=amount]', '120'); assert.match(await p.locator('#sheet [data-share]').innerText(), /Поделено 116 из 120 USD, остальное общее/); await narrow(p, `121-people-own-${k}`);
+      await p.fill('#sheet [name=amount]', '100'); await p.click('#sheet [type=submit]'); await p.locator('#sheet .err', { hasText: 'больше суммы' }).waitFor();
+      await p.fill('#sheet [name=amount]', '112'); await mode(p, 'each'); assert.equal(await p.inputValue('#sheet [name=amount]'), '56');
+      // следующая часть: группа обязательна и переходит вместе с людьми, сумма общая
+      await p.click('#sheet [data-more-part]'); await p.locator('#sheet .err', { hasText: 'Впиши группу' }).waitFor(); await p.fill('#sheet [name=group]', 'Дети / Скалодром'); await p.click('#sheet [data-more-part]');
+      await p.waitForFunction(() => document.querySelector('#sheet [name=name]').value === ''); assert.equal(await p.inputValue('#sheet [name=group]'), 'Дети / Скалодром');
+      await p.fill('#sheet [name=name]', 'Такси'); await p.fill('#sheet [name=amount]', '16'); assert.match(await p.locator('#sheet [data-share]').innerText(), /общая/); await save(p);
+      assert.match(await text(p), /Дети[\s\S]*Скалодром[\s\S]*Занятия[\s\S]*Аня <b> и Боря по 56 USD[\s\S]*−112/); await fits(p, `122-people-plan-${k}`);
+      const plan = await live(p); const rule = plan.find((i) => i.name === 'Занятия'); assert.equal(rule.amount, 112); assert.deepEqual(rule.people.map((x) => x.amount), [56, 56]);
+      assert.equal(plan.filter((i) => i.type === 'person').length, 2); assert.equal(plan.filter((i) => i.type === 'group').length, 2); assert.ok(!plan.find((i) => i.name === 'Такси').people[0].amount);
+      // правка без изменений ничего не портит
+      await p.locator('main [data-act=rule]', { hasText: 'Занятия' }).click(); assert.equal(await p.inputValue('#sheet [name=amount]'), '56'); await save(p);
+      assert.deepEqual((await live(p)).find((i) => i.name === 'Занятия').people, rule.people);
+      await p.click('main [data-act=by][data-k=people]');
+      assert.match(await text(p), /Аня <b>[\s\S]*Занятия[\s\S]*из 112 USD[\s\S]*−56[\s\S]*Боря[\s\S]*Аня <b> и Боря вместе[\s\S]*Такси/); await fits(p, `123-people-view-${k}`);
+      // оплата: за одного, доля второго ждёт
+      await p.click('nav [data-go=home]'); await p.locator('main .due', { hasText: 'Занятия' }).first().locator('.tick-btn').click(); assert.equal(await p.inputValue('#sheet [name=amount]'), '56');
+      await chip(p, 'Боря'); assert.match(await p.locator('#sheet [data-left]').innerText(), /Боря: оплата останется в плане/); await narrow(p, `124-people-pay-${k}`); await save(p);
+      const row = p.locator('main .due', { hasText: 'Занятия' }).first(); assert.match(await row.innerText(), /−56[\s\S]*Боря 56/); assert.match(await p.locator('.now h1').innerText(), /4.944/);
+      await row.locator('.tick-btn').click(); assert.equal(await p.inputValue('#sheet [name=amount]'), '56'); await save(p); assert.match(await p.locator('.now h1').innerText(), /4.888/);
+      assert.equal(await p.locator('main .due', { hasText: 'Занятия' }).count(), 0);
+      // операции по людям, карточка человека
+      await p.click('nav [data-go=ops]'); assert.match(await text(p), /Аня <b>[\s\S]*−56 USD\s*декабрь/i); await fits(p, `125-people-ops-${k}`);
+      await p.locator('main [data-act=person]').first().click(); assert.match(await S(p).innerText(), /Только его доли[\s\S]*−56 USD/); await narrow(p, `126-person-${k}`);
+      await p.fill('#sheet [name=name]', 'Боря'); await p.click('#sheet [type=submit]'); await p.locator('#sheet .err', { hasText: 'уже есть' }).waitFor();
+      await p.click('#sheet [data-del]'); await p.click('#sheet [data-del]'); await S(p).waitFor({ state: 'hidden' }); assert.ok(!(await text(p)).includes('Аня'));
+      const after = await live(p); assert.equal(after.filter((i) => i.type === 'tx').length, 2); assert.equal(after.find((i) => i.name === 'Занятия').amount, 112);
+      // в напоминаниях вида «Люди» нет
+      await p.click('.bell'); assert.equal(await p.locator('main [data-act=by][data-k=people]').count(), 0); assert.equal(await p.locator('main [data-act=by][aria-pressed=true]').getAttribute('data-k'), '');
+    }
+  },
+  'люди: разложить старые операции и разделить одну на части': async () => {
+    for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
+      const p = await fresh(o); await acc(p, 'Счёт', '5000');
+      const spend = async (note, amount) => { await p.click('[data-act=add]'); await p.fill('#sheet [name=amount]', amount); await p.fill('#sheet [name=note]', note); await save(p); };
+      await p.click('nav [data-go=ops]'); await spend('Скалодром', '128'); await spend('Форма', '30'); await spend('Кофе', '4');
+      await p.click('main [data-act=arrange]'); await p.click('#sheet [type=submit]'); await p.locator('#sheet .err', { hasText: 'Отметь' }).waitFor();
+      await p.locator('#sheet .pick', { hasText: 'Форма' }).click(); await p.fill('#sheet [name=q]', 'скало'); assert.equal(await p.locator('#sheet [data-list=tx] .pick').count(), 1); await p.fill('#sheet [name=q]', '');
+      assert.ok(await p.locator('#sheet .pick', { hasText: 'Форма' }).locator('input').isChecked());
+      await p.fill('#sheet [name=group]', 'Школа'); await person(p, 'Аня'); await person(p, 'Боря'); await narrow(p, `127-arrange-${k}`);
+      await p.click('#sheet [type=submit]'); await p.waitForFunction(() => document.querySelectorAll('#sheet [data-list=tx] .pick').length === 2); assert.equal(await p.inputValue('#sheet [name=group]'), 'Школа'); await shutAll(p);
+      let items = await live(p); const school = items.find((i) => i.name === 'Школа'); const form = items.find((i) => i.note === 'Форма'); assert.equal(form.groupId, school.id); assert.deepEqual(form.people.map((x) => x.amount), [15, 15]);
+      // разделить: первая часть — остаток
+      await p.locator('main [data-act=tx]', { hasText: 'Скалодром' }).click(); await p.click('#sheet [data-cut]'); await p.fill('#sheet [name=note1]', 'Такси'); await p.fill('#sheet [name=amount1]', '16'); assert.equal(await p.inputValue('#sheet [name=amount0]'), '112');
+      await p.fill('#sheet [name=group0]', 'Скалолазание'); await p.fill('#sheet [name=group1]', 'Скалолазание'); await chip(p, 'Аня', '0'); await chip(p, 'Боря', '0'); await mode(p, 'each', '0'); assert.equal(await p.inputValue('#sheet [name=amount0]'), '56');
+      assert.equal(await p.locator('#sheet [data-left]').innerText(), ''); await narrow(p, `128-split-${k}`);
+      await p.fill('#sheet [name=amount1]', '20'); assert.equal(await p.inputValue('#sheet [name=amount0]'), '54'); await p.fill('#sheet [name=amount0]', '56'); assert.match(await p.locator('#sheet [data-left]').innerText(), /Лишние 4/); await p.click('#sheet [type=submit]'); await p.locator('#sheet .err', { hasText: 'совпасть' }).waitFor();
+      await p.fill('#sheet [name=amount1]', '16'); await p.click('#sheet [type=submit]'); await S(p).waitFor({ state: 'hidden' });
+      items = await live(p); const parts = items.filter((i) => i.splitId); assert.deepEqual(parts.map((i) => i.amount).sort((a, b) => a - b), [16, 112]); assert.equal(items.filter((i) => i.name === 'Скалолазание').length, 1); assert.equal(new Set(parts.map((i) => i.groupId)).size, 1);
+      await p.click('nav [data-go=home]'); assert.match(await p.locator('.now h1').innerText(), /4.838/);
+      // у оплаты с общим остатком снятый человек уносит только свою долю
+      await p.click('nav [data-go=plan]'); await plus(p, 'expense'); await p.fill('#sheet [name=name]', 'Лагерь'); await p.fill('#sheet [name=start]', '2026-12-27'); await p.fill('#sheet [name=amount]', '100'); await chip(p, 'Аня'); await chip(p, 'Боря'); await mode(p, 'own');
+      await p.fill('#sheet [name=own_0]', '50'); await p.fill('#sheet [name=own_1]', '60'); await p.fill('#sheet [name=amount]', '120'); await save(p); await p.click('nav [data-go=home]'); const camp = p.locator('main .due', { hasText: 'Лагерь' }).first(); await camp.locator('.tick-btn').click();
+      await chip(p, 'Боря'); assert.equal(await p.inputValue('#sheet [name=amount]'), '50'); await chip(p, 'Боря'); assert.equal(await p.inputValue('#sheet [name=amount]'), '120'); await chip(p, 'Боря'); await save(p); assert.match(await camp.innerText(), /−70/);
+      // составной расход: люди первой части переходят в следующие, там сумма общая
+      await p.click('nav [data-go=plan]'); await tab(p, 'expense'); await p.click('main [data-act=group][data-kind=expense]'); await p.fill('#sheet [name=name]', 'Бассейн'); await p.fill('#sheet [name=name0]', 'Уроки'); await p.fill('#sheet [name=amount0]', '40'); await chip(p, 'Аня', '0'); await chip(p, 'Боря', '0');
+      await p.fill('#sheet [name=name1]', 'Дорога'); await p.fill('#sheet [name=amount1]', '5'); await narrow(p, `129-composite-${k}`); await save(p);
+      items = await live(p); assert.equal(items.find((i) => i.name === 'Уроки').amount, 80); const road = items.find((i) => i.name === 'Дорога'); assert.equal(road.amount, 5); assert.equal(road.people.length, 2);
+    }
+  },
+};
