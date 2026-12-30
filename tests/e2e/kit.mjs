@@ -46,9 +46,11 @@ export const mk = async (o = {}) => {
   const j = (r, status, b) => r.fulfill({ status, headers: cors, contentType: 'application/json', body: JSON.stringify(b ?? {}) });
   await c.route('https://open.er-api.com/**', (r) => j(r, 200, { rates: { EUR: 0.934, RUB: 82.4, ARS: 1630, BRL: 5.4 } }));
   await c.route('https://dolarapi.com/**', (r) => j(r, 200, [{ casa: 'cripto', compra: 1744, venta: 1750 }, { casa: 'blue', compra: 1685, venta: 1705 }]));
-  await c.route('https://api.github.com/**', (r) => {
+  await c.route('https://api.github.com/**', async (r) => {
     const q = r.request();
     if (q.method() === 'OPTIONS') return j(r, 204);
+    if (gh.wait) await gh.wait; // запрос идёт долго
+    if (gh.cut) return r.abort('internetdisconnected');
     if (gh.down) return j(r, 500);
     if (q.headers().authorization !== 'Bearer t0k') return j(r, 401);
     if (q.url().endsWith('/priliv-data')) return j(r, 200, { private: true });
@@ -106,7 +108,7 @@ export const mk = async (o = {}) => {
   }
   for (const act of ['click', 'fill', 'selectOption']) p[act] = (sel, ...args) => p.locator(sel).first()[act](...args);
   p.on('pageerror', (e) => errors.push(e.message));
-  p.on('console', (m) => { if (m.type() === 'error' && !/404|401|403|500|status of 400/.test(m.text())) errors.push(m.text()); });
+  p.on('console', (m) => { if (m.type() === 'error' && !/404|401|403|500|status of 400|INTERNET_DISCONNECTED/.test(m.text())) errors.push(m.text()); });
   return p;
 };
 export const shot = async (p, n, full = false) => { await p.waitForTimeout(300); return p.screenshot({ path: path.join(out, `${n}.png`), fullPage: full }); };
