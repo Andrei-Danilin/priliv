@@ -10,6 +10,12 @@ const typed = (state, kind) => D.list(state, 'tx').filter((t) => t.kind === kind
 /** Последняя такая же операция: по ней заполняются категория и счёт. */
 export const lastLike = (state, kind, note) => (same(note) ? typed(state, kind).find((t) => same(t.note) === same(note)) ?? null : null);
 
+/** Категория по названию расхода: как у прошлой такой же траты, иначе название само её содержит («Школа Марии» → «Школа»). */
+export const guessCategory = (state, name, cats = D.categories(state)) => {
+  const last = lastLike(state, 'expense', name)?.category;
+  return cats.includes(last) ? last : cats.find((c) => same(name).includes(same(c)));
+};
+
 /** Операции, которые повторялись за последние 90 дней, частые первыми. От каждой — самая новая запись. */
 export const frequent = (state, kind, today, limit = 4) => {
   const found = new Map();

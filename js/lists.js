@@ -34,8 +34,8 @@ export const rows = (key, items, { must = [], cls = 'rows' } = {}) => {
   const open = unfolded.has(key);
   return `<ul class="${cls}">${items.map((x, i) => (hide(i) ? x.replace('<li', `<li data-rest ${open ? '' : 'hidden'}`) : x)).join('')}</ul>${rest > 0 ? `<button type="button" class="btn ghost" data-unfold="${esc(key)}" aria-expanded="${open}">${label(open, rest)}</button>` : ''}`;
 };
-/** Группа, которая раскрывается нажатием: раскрытая остаётся такой и после правки записи. first — открыта сразу. */
-export const fold = (key, head, body, first) => `<details class="group" data-fold="${esc(key)}" ${folds.get(key) ?? first ? 'open' : ''}><summary class="row">${head}</summary>${body}</details>`;
+/** Группа, которая раскрывается нажатием: раскрытая остаётся такой и после правки записи. first — открыта сразу, cls — ещё один класс. */
+export const fold = (key, head, body, first, cls = '') => `<details class="group ${cls}" data-fold="${esc(key)}" ${folds.get(key) ?? first ? 'open' : ''}><summary class="row">${head}</summary>${body}</details>`;
 const label = (open, rest) => (open ? 'Свернуть' : `Показать ещё ${rest}`);
 
 /** Одно на страницу: вкладки и кнопки списков работают и на экранах, и на листах. */

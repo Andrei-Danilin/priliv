@@ -13,6 +13,7 @@ import { home, plan, forecastView, remindersView, chartData, operations, OPS } f
 import { tabs, pick, refold, watchLists } from './lists.js';
 import { incomesSheet, lawsSheet, lawForm, filingSheet, moneySheet } from './incomes.js';
 import { goalForm } from './goals.js';
+import { groupSheet, newGroup } from './groups.js';
 import { reminderForm, doneReminder } from './reminders.js';
 import { watchSheet, statusSheet, statusLabel, FORMS } from './visibility.js';
 import { drawChart } from './chart.js';
@@ -39,7 +40,7 @@ const local = { // мелкие настройки интерфейса; без 
 };
 
 /** Форма записи по её виду. */
-const OPEN = { rule: (a, rule) => ruleForm(a, { rule }), tx: (a, tx) => txForm(a, { tx }), service: serviceForm, route: tariffForm, term: paperForm, doc: paperForm, status: FORMS.status, law: (a, l) => (l.kind === 'declaration' ? lawForm : FORMS[l.kind])(a, l) };
+const OPEN = { rule: (a, rule) => ruleForm(a, { rule }), tx: (a, tx) => txForm(a, { tx }), service: serviceForm, route: tariffForm, group: (a, g) => groupSheet(a, g.id), term: paperForm, doc: paperForm, status: FORMS.status, law: (a, l) => (l.kind === 'declaration' ? lawForm : FORMS[l.kind])(a, l) };
 
 const app = {
   state: D.emptyState(), vault: null, cfg: null, ai: null, inbox: D.emptyState(), demo: false, tab: 'home', today: D.localToday(),
@@ -96,6 +97,10 @@ const app = {
   exportAll: (priv) => app.download(`priliv-agent-${app.today}.json`, 'application/json', app.exportText(priv)),
   agent: () => over(() => agentSheet(app)),
   open: (item) => over(() => OPEN[item.type](app, item)),
+  /** Новая запись плана поверх открытого листа. */
+  planPart: (o) => over(() => ruleForm(app, o)),
+  /** Закрыть листы и показать операции группы: сумма над списком считается по ним. */
+  showOps: (groupId) => { while ($('#sheet').open) shut(); go('ops'); app.filter = ''; app.find = { groupId }; render(); },
   remind: (o) => over(() => reminderForm(app, o)),
   bank: (o) => bankForm(app, o),
   /** Переложить наличные: обычный перевод, счета уже выбраны. */
@@ -655,6 +660,7 @@ const ACTIONS = {
   compare: () => compareSheet(app),
   subscription: () => ruleForm(app, { preset: { category: D.SUBSCRIPTIONS } }),
   approx: () => ruleForm(app, { preset: { approx: true, interval: 12 } }),
+  group: (d) => (d.id ? groupSheet(app, d.id) : newGroup(app, { kind: d.kind })),
   goal: (d) => goalForm(app, D.get(app.state, d.id)),
   knowledge: () => knowledgeSheet(app),
   watch: () => watchSheet(app),

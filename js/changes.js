@@ -92,6 +92,7 @@ export const prepare = (state, file, today) => {
       const twin = budgetClash([...final.values()].filter((i) => i.type === 'rule'), r.after).find((x) => !known.has(x.id));
       if (twin) r.errors.push(`На категорию «${r.after.category ?? ''}» уже есть бюджет «${twin.name}»`);
     }
+    if (r.type === 'group' && r.after.parentId && !r.errors.length && (r.after.parentId === r.id || final.get(r.after.parentId)?.parentId || (r.id && [...final.values()].some((i) => i.type === 'group' && i.parentId === r.id)))) r.errors.push('Группы вкладываются не глубже двух уровней');
     const old = new Set(r.before ? refs(r.before).map((x) => `${x.field}|${x.id}`) : []);
     for (const x of refs(r.after)) if (!old.has(`${x.field}|${x.id}`) && final.get(x.id)?.type !== x.to) r.errors.push(`${TYPES[r.type].fields[x.field].label}: такой записи нет`);
   }
