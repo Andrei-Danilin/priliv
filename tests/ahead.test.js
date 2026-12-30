@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as D from '../js/domain.js';
 import { problems } from '../js/schema.js';
-import { duePreset } from '../js/forms.js';
+import { duePreset } from '../js/entry.js';
 import { applyChanges, prepare } from '../js/changes.js';
 import { forAgent } from '../js/agent.js';
 

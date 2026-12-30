@@ -2,7 +2,7 @@
 import { answer, labelOf, rules, TOOLS } from './ask.js';
 import { chatAi, serviceOf, TURNS } from './ai.js';
 import { esc } from './format.js';
-import { sheet, busy } from './forms.js';
+import { sheet, busy } from './sheet.js';
 
 const EXAMPLES = ['На что ушло больше всего за три месяца?', 'Хватит ли денег на платежи следующего месяца?', 'Что сейчас опаздывает?'];
 const names = (sent) => [...new Set(sent.map((x) => labelOf(x.name)))].join(', ');

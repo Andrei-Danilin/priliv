@@ -17,7 +17,9 @@ import { groupSheet, newGroup } from './groups.js';
 import { reminderForm, doneReminder } from './reminders.js';
 import { watchSheet, statusSheet, statusLabel, FORMS } from './visibility.js';
 import { drawChart } from './chart.js';
-import { sheet, over, shut, dismiss, watchFiles, uid, input, fileInput, select, check, txForm, accountForm, ruleForm, confirmDue, dueSheet, aheadSheet } from './forms.js';
+import { sheet, over, shut, dismiss, watchFiles, uid, input, fileInput, select, check } from './sheet.js';
+import { txForm } from './txform.js';
+import { accountForm, ruleForm, confirmDue, dueSheet, aheadSheet } from './forms.js';
 import { bankForm } from './banks.js';
 import { papersSheet, paperForm, docForm, docsOf, fileSheet, fileButtons } from './papers.js';
 import { openingSheet } from './opening.js';
@@ -29,6 +31,7 @@ import { modulesSheet, moduleSheet } from './modules.js';
 import { INBOX, settle, waiting } from './inbox.js';
 import { readAi, serviceOf } from './ai.js';
 import { aiForm, planSheet, readerSheet, reviewAll, webSheet } from './reader.js';
+import { notices, seenNow } from './notices.js';
 import { chatSheet } from './chat.js';
 import { demoState } from './demo.js';
 
@@ -44,7 +47,7 @@ const OPEN = { rule: (a, rule) => ruleForm(a, { rule }), tx: (a, tx) => txForm(a
 
 const app = {
   state: D.emptyState(), vault: null, cfg: null, ai: null, inbox: D.emptyState(), demo: false, tab: 'home', today: D.localToday(),
-  months: Number(local.get('months', 6)) || 6, by: local.get('by', ''), focus: '', filter: '', find: {}, findOpen: false, limit: OPS, sync: { status: 'off', text: '' }, unsaved: '',
+  months: Number(local.get('months', 6)) || 6, by: local.get('by', ''), seen: local.get('seen', ''), span: 'week', focus: '', filter: '', find: {}, findOpen: false, limit: OPS, sync: { status: 'off', text: '' }, unsaved: '',
   commit(fn, message) {
     app.state = fn(app.state);
     render(); persist(); scheduleSync();
@@ -137,12 +140,14 @@ const show = (html) => {
   for (const n of [...main.childNodes]) if (n !== bar) n.remove();
   bar.before(...nodes.slice(0, at)); bar.after(...nodes.slice(at + 1));
 };
+const setSeen = (seen) => { app.seen = seen; local.set('seen', seen); };
 /** Панель фильтра рисуется заново, только когда в ней не вводят. */
 const redraw = () => { if (main.contains(document.activeElement)) document.activeElement.blur(); render(); };
 const render = () => {
   app.today = D.localToday();
   const { html, due } = draw();
   show(html);
+  if (app.seen && $('.notes [aria-expanded=true]')) setSeen(''); // раскрыло новое срочное: дальше блок открыт, пока его не свернут
   document.querySelectorAll('nav [data-go], .top [data-go]').forEach((b) => (b.dataset.go === app.tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
   $('.bell b').textContent = due > 99 ? '99+' : due; $('.bell b').hidden = !due;
   $('.bell').setAttribute('aria-label', due ? `Напоминания, срочных: ${due}` : 'Напоминания');
@@ -157,7 +162,7 @@ const updateChrome = () => {
   const s = $('#sync'); s.className = `sync ${app.unsaved ? 'error' : app.sync.status}`;
   s.querySelector('span').textContent = app.demo ? 'Пример' : app.unsaved ? 'Не сохранено на устройстве' : onDrive() && app.sync.status === 'ok' ? 'Сохранено на Drive' : SYNC[app.sync.status];
 };
-const go = (tab) => { app.tab = tab; app.limit = OPS; app.find = {}; app.findOpen = false; refold(); redraw(); window.scrollTo(0, 0); };
+const go = (tab) => { app.tab = tab; app.span = 'week'; app.limit = OPS; app.find = {}; app.findOpen = false; refold(); redraw(); window.scrollTo(0, 0); };
 
 // ---------- сохранение ----------
 let queue = Promise.resolve(); let retry;
@@ -670,6 +675,8 @@ const ACTIONS = {
   reminded: (d) => doneReminder(app, d.id),
   laws: () => lawsSheet(app),
   calendar: () => moduleSheet(app, 'calendar'),
+  notices: (d) => { setSeen(d.open ? seenNow(notices(app)) : ''); render(); },
+  span: (d) => { app.span = d.k; render(); },
   dueFilter: (d) => { app.dueFilter = d.k; render(); },
   rule: (d) => ruleForm(app, { rule: D.get(app.state, d.id), kind: d.kind }),
   confirm: (d) => confirmDue(app, D.get(app.state, d.id), d.date),

@@ -2,7 +2,7 @@
 import * as D from './domain.js';
 import { TYPES, webUrl } from './schema.js';
 import { esc, money, dayYear } from './format.js';
-import { sheet, input, area, check } from './forms.js';
+import { sheet, input, area, check } from './sheet.js';
 
 const dated = (d) => (d.kind === 'statement' ? `${dayYear(d.from)} – ${dayYear(d.to)}` : dayYear(d.date));
 const linkOf = (d) => (/^https?:/i.test(d.original ?? '') ? webUrl(d.original) : '');

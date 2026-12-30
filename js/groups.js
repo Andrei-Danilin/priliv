@@ -4,7 +4,9 @@ import { TYPES, carry, fresh, filled } from './schema.js';
 import { esc, about, freqText, loadRow, loadText, monthName } from './format.js';
 import { rows, tabs } from './lists.js';
 import { guessCategory } from './hints.js';
-import { sheet, over, input, select, check, uid, accOpts, readRepeat, showIf, FREQ } from './forms.js';
+import { sheet, over, input, select, check, uid, showIf } from './sheet.js';
+import { accOpts } from './parts.js';
+import { readRepeat, FREQ } from './repeat.js';
 
 const NUM = 'inputmode="decimal" autocomplete="off" data-num placeholder="0"';
 const MAX = TYPES.group.fields.name.max;
