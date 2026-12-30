@@ -49,7 +49,7 @@ const OPEN = { rule: (a, rule) => ruleForm(a, { rule }), tx: (a, tx) => txForm(a
 
 const app = {
   state: D.emptyState(), vault: null, cfg: null, ai: null, inbox: D.emptyState(), demo: false, tab: 'home', today: D.localToday(),
-  months: Number(local.get('months', 6)) || 6, by: local.get('by', ''), seen: local.get('seen', ''), span: 'week', focus: '', filter: '', find: {}, findOpen: false, limit: OPS, sync: { status: 'off', text: '' }, unsaved: '',
+  months: Number(local.get('months', 6)) || 6, by: local.get('by', ''), seen: local.get('seen', ''), gist: local.get('gist', '1'), span: 'week', focus: '', filter: '', find: {}, findOpen: false, limit: OPS, sync: { status: 'off', text: '' }, unsaved: '',
   commit(fn, message) {
     app.state = fn(app.state);
     render(); persist(); scheduleSync();
@@ -120,6 +120,7 @@ const app = {
   money: (what) => over(() => moneySheet(app, what)),
   toast(text, ms = 2200) {
     const t = $('#toast');
+    t.hidePopover?.(); t.showPopover?.(); // поверх открытого листа; старый Safari покажет под ним
     t.textContent = text; t.classList.add('on');
     clearTimeout(app.toastTimer); app.toastTimer = setTimeout(() => t.classList.remove('on'), ms);
   },
@@ -151,7 +152,7 @@ const render = () => {
   app.today = D.localToday();
   const { html, due } = draw();
   show(html);
-  if (app.seen && $('.notes [aria-expanded=true]')) setSeen(''); // раскрыло новое срочное: дальше блок открыт, пока его не свернут
+  if (app.seen && $('[data-act=notices][aria-expanded=true]')) setSeen(''); // раскрыло новое срочное: дальше блок открыт, пока его не свернут
   document.querySelectorAll('nav [data-go], .top [data-go]').forEach((b) => (b.dataset.go === app.tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
   $('.bell b').textContent = due > 99 ? '99+' : due; $('.bell b').hidden = !due;
   $('.bell').setAttribute('aria-label', due ? `Напоминания, срочных: ${due}` : 'Напоминания');
@@ -165,8 +166,10 @@ const place = () => (onDrive() ? 'Google Drive' : 'GitHub');
 /** «Плюс» добавляет то, что открыто на экране. Вкладки «Плана» переключаются без перерисовки, поэтому открытую берём со страницы. */
 const plus = () => plusFor(app, main.querySelector(':scope > .tabs > .seg [aria-pressed=true]')?.dataset.tab);
 const showPlus = () => { const { label } = plus(); $('.plus span').textContent = label; $('.plus').setAttribute('aria-label', `Добавить: ${label}`); };
+const syncNote = () => `${onDrive() ? `Google Drive${app.cfg.email ? `, ${app.cfg.email}` : ''}` : `${app.cfg.owner}/${app.cfg.repo}`}. ${app.sync.text || { ok: 'Всё сохранено.', wait: 'Отправится, когда появится связь.', busy: 'Идёт отправка.' }[app.sync.status] || ''}`;
 const updateChrome = () => {
   const s = $('#sync'); s.className = `sync ${app.unsaved ? 'error' : app.sync.status}`;
+  const line = $('#sheet [data-sync]'); if (line) line.textContent = syncNote(); // настройки открыты, а отправка идёт дальше
   s.querySelector('span').textContent = app.demo ? 'Пример' : app.unsaved ? 'Не сохранено на устройстве' : onDrive() && app.sync.status === 'ok' ? 'Сохранено на Drive' : SYNC[app.sync.status];
 };
 const go = (tab) => { app.tab = tab; app.span = 'week'; app.limit = OPS; app.find = {}; app.findOpen = false; refold(); redraw(); window.scrollTo(0, 0); };
@@ -208,10 +211,58 @@ const persist = () => {
 const pickUp = () => store.read('state').then((env) => { if (env) persist(); }, persist);
 const setSync = (status, text = '') => { app.sync = { status, text }; updateChrome(); };
 let timer; let running = null; let dirty = false;
+// Итог синхронизации. Она идёт в фоне: удача — исчезающее сообщение, неудача — лист с причиной
+let asked = false; // синхронизацию запустил человек, ему нужен ответ в любом случае
+let fresh = false; // есть правки, об отправке которых ещё не сказали
+const told = { data: '', files: '' }; // ошибки, о которых уже сказали: повторять их после каждой правки незачем
+let alarm = null; // { what, show } — ошибка ждёт, пока закроют лист: ввод не прерываем
+let failure = null; // { what, close } — открытый лист с ошибкой
+/** what — данные или файлы документов: они уходят отдельно, и ошибки у них свои. */
+const solved = (what) => {
+  told[what] = '';
+  if (alarm?.what === what) alarm = null;
+  if (failure?.what === what) { failure.close(); failure = null; }
+};
+const succeed = (came = false) => {
+  solved('data');
+  if (dirty) return; // за это время появились новые правки, скажем после их отправки
+  if (asked) told.files = '';
+  if (asked || ((fresh || came) && !$('#toast').classList.contains('on'))) app.toast(`Синхронизировано с ${place()}`);
+  asked = fresh = false;
+};
+const fail = (e, what = 'data') => {
+  const mine = asked; asked = false;
+  const status = app.sync.status;
+  if (!mine && (status !== 'error' || told[what] === e.message)) return; // без сети и с истёкшим входом хватает надписи в шапке
+  told[what] = e.message;
+  const show = () => { if (e.code === 'SALT') askRemotePassword(e.env); else failure = { what, close: failSheet(e.message, status, what).close }; };
+  // Поверх листа — только ответ на кнопку в настройках
+  if (!$('#sheet').open || (mine && $('#sheet [data-sync]'))) over(show); else alarm = { what, show };
+};
+$('#sheet').addEventListener('close', () => { if (alarm && !$('#sheet').open) { const { show } = alarm; alarm = null; show(); } });
+const failSheet = (text, status, what) => {
+  const s = sheet({
+    title: 'Не отправлено',
+    body: `<p>${esc(text)}</p><p class="note">${app.unsaved ? esc(app.unsaved) : what === 'files' ? 'Данные отправлены, а файлы пока лежат только на этом устройстве.' : `Правки сохранены на этом устройстве. ${status === 'wait' ? 'Они уйдут сами, когда появится связь.' : `Последних может ещё не быть на ${place()}.`}`}</p>
+      <div class="stack">${status === 'login' ? '<button type="button" class="btn" data-x="login">Войти в Google</button>' : '<button type="button" class="btn" data-x="again">Повторить</button>'}
+      ${status === 'error' ? `<button type="button" class="btn ghost" data-x="settings">Настройки синхронизации</button>` : ''}</div>`,
+  });
+  s.form.addEventListener('click', (e) => {
+    const x = e.target.closest('[data-x]')?.dataset.x;
+    if (!x) return;
+    s.close();
+    if (x === 'login') tryLogin();
+    if (x === 'again') syncNow();
+    if (x === 'settings' && !$('#sheet').open) syncSettings(); // иначе настройки уже под этим листом
+  });
+  return s;
+};
+/** По просьбе человека: ответ будет, даже если отправлять нечего. */
+const syncNow = () => { asked = true; return runSync(); };
 const scheduleSync = () => {
   if (app.demo || !app.vault) return;
   if (!app.cfg) { moveFiles(); return; } // удалённые исходники убрать с устройства
-  dirty = true;
+  dirty = fresh = true;
   if (!running && app.sync.status !== 'login') setSync('wait'); // экран уже перерисовал тот, кто изменил данные
   clearTimeout(timer); timer = setTimeout(runSync, 2500);
 };
@@ -232,6 +283,7 @@ const runSync = async () => {
       if (changed) { persist(); updateRates(); } // с другого устройства могла прийти запись со старыми курсами
       setSync('ok');
       changed ? render() : updateChrome();
+      succeed(changed);
       if (app.cfg !== cfg || onDrive()) return; // предложения агента лежат только на GitHub
       const before = app.offers().length;
       // Те же токен и репозиторий, что у данных. Не вышло — попробуем при следующей синхронизации
@@ -242,11 +294,11 @@ const runSync = async () => {
       if (app.offers().length !== before) render();
     } catch (e) {
       setSync({ OFFLINE: 'wait', LOGIN: 'login' }[e.code] ?? 'error', e.message);
-      updateChrome();
-      if (e.code === 'SALT' && !$('#sheet').open) askRemotePassword(e.env);
+      fail(e);
     }
   })();
   await running; running = null;
+  if (asked && app.sync.status === 'ok') succeed(); // нажали, когда данные уже ушли, а предложения агента ещё шли
   if (app.sync.status === 'ok') moveFiles();
   if (dirty) scheduleSync();
 };
@@ -271,10 +323,13 @@ const moveFiles = async () => {
     const isNew = here.some((id) => !gone(id) && !sent?.has(id) && app.state.items[id]);
     if (isNew) setSync('busy', note);
     sent = await syncFiles(cfg, app.state, async (id) => { const env = await store.read(localFile(id)); return env?.salt === vault.salt ? env : null; });
+    solved('files');
     if (app.sync.text === note) setSync('ok');
   } catch (e) {
     if (!cfg) return; // с устройства удалим в следующий раз
-    setSync(e.code === 'OFFLINE' ? 'wait' : 'error', `Файлы документов не отправлены: ${e.message}`);
+    const text = `Файлы документов не отправлены: ${e.message}`;
+    setSync(e.code === 'OFFLINE' ? 'wait' : 'error', text);
+    fail(new Error(text), 'files');
   } finally { moving = false; }
   if (again) moveFiles();
 };
@@ -303,7 +358,7 @@ const askRemotePassword = (env) => sheet({
   onSave: async (v) => {
     const vault = await deriveVault(v.password, env.salt, env.iter);
     app.state = D.merge(app.state, await open(vault, env));
-    await adoptVault(vault); render(); runSync();
+    await adoptVault(vault); render(); syncNow();
   },
 });
 
@@ -359,7 +414,7 @@ const driveForm = () => {
       if (!skip) {
         do await runSync(); while (dirty);
         if (app.offers().length) throw new Error('С GitHub пришли предложения агента. Сначала реши, что с ними делать');
-        if (app.sync.status !== 'ok') { skip = true; throw new Error(`Не удалось забрать изменения с GitHub: ${app.sync.text}. Нажми «Перейти» ещё раз, если на других устройствах ничего не менялось`); }
+        if (app.sync.status !== 'ok') { skip = true; alarm = null; throw new Error(`Не удалось забрать изменения с GitHub: ${app.sync.text}. Нажми «Перейти» ещё раз, если на других устройствах ничего не менялось`); }
       }
       await googleLogin();
       return false; // лист закроет переход на страницу Google
@@ -416,6 +471,7 @@ const settings = () => {
         if ([...s.form.elements].some((el) => el.defaultValue !== undefined && el.value !== el.defaultValue)) app.toast('Настройки изменились, несохранённое в форме сброшено');
         return settings();
       }
+      updateChrome(); // строка о синхронизации могла устареть
       for (const [x, text] of Object.entries(labels())) { const b = s.form.querySelector(`[data-x=${x}]`); if (b) b.textContent = text; }
     },
     body: tabs('settings', 'Раздел настроек', [
@@ -437,7 +493,7 @@ const settings = () => {
         ${area('Способы перевода', 'routes', shown.routes)}
         ${area('Категории', 'categories', D.categories(app.state).join('\n'))}</section>` },
       { id: 'data', name: 'Данные', body: `<section><h3>Синхронизация</h3>
-        ${app.demo ? '<p class="note">В примере выключена.</p>' : app.cfg ? `<p class="note">${esc(onDrive() ? `Google Drive${app.cfg.email ? `, ${app.cfg.email}` : ''}` : `${app.cfg.owner}/${app.cfg.repo}`)}. ${esc(app.sync.text || { ok: 'Всё сохранено.', wait: 'Отправится, когда появится связь.', busy: 'Идёт отправка.' }[app.sync.status] || '')}</p>${app.sync.status === 'login' ? '<button type="button" class="btn ghost" data-x="google">Войти в Google</button>' : '<button type="button" class="btn ghost" data-x="now">Синхронизировать</button>'}<button type="button" class="btn ghost" data-x="github">${onDrive() ? 'Перейти на GitHub' : 'Изменить подключение'}</button>${!onDrive() && google.available() ? '<button type="button" class="btn ghost" data-x="google">Перейти на Google Drive</button>' : ''}` : `<p class="note">Данные только на этом устройстве.</p>${google.available() ? '<button type="button" class="btn ghost" data-x="google">Подключить Google Drive</button>' : ''}<button type="button" class="btn ghost" data-x="github">Подключить GitHub</button>`}</section>
+        ${app.demo ? '<p class="note">В примере выключена.</p>' : app.cfg ? `<p class="note" data-sync>${esc(syncNote())}</p>${app.sync.status === 'login' ? '<button type="button" class="btn ghost" data-x="google">Войти в Google</button>' : '<button type="button" class="btn ghost" data-x="now">Синхронизировать</button>'}<button type="button" class="btn ghost" data-x="github">${onDrive() ? 'Перейти на GitHub' : 'Изменить подключение'}</button>${!onDrive() && google.available() ? '<button type="button" class="btn ghost" data-x="google">Перейти на Google Drive</button>' : ''}` : `<p class="note">Данные только на этом устройстве.</p>${google.available() ? '<button type="button" class="btn ghost" data-x="google">Подключить Google Drive</button>' : ''}<button type="button" class="btn ghost" data-x="github">Подключить GitHub</button>`}</section>
       <section><h3>Данные</h3>${app.unsaved ? `<p class="err">${esc(app.unsaved)}</p>` : ''}<div class="stack">
         <button type="button" class="btn ghost" data-x="agent">Правки агента</button>
         ${app.demo ? '' : `<button type="button" class="btn ghost" data-x="ai">${labels().ai}</button>`}
@@ -532,7 +588,7 @@ const settings = () => {
     if (x === 'services') over(() => servicesSheet(app));
     if (x === 'tariffs') over(() => tariffsSheet(app));
     if (x === 'laws') over(() => lawsSheet(app));
-    if (x === 'now') { b.disabled = true; await runSync(); settings(); }
+    if (x === 'now') syncNow();
     if (x === 'rates') { b.disabled = true; await loadRates('button'); b.disabled = false; }
     if (x === 'agent') over(() => agentSheet(app));
     if (x === 'ai') over(() => aiForm(app));
@@ -549,6 +605,7 @@ const settings = () => {
     }
   });
 };
+const syncSettings = () => { pick('settings:data'); settings(); };
 /** done — закрыть и лист, из которого открыли: после восстановления и подключения данные в нём уже не те. */
 const restoreForm = (done) => sheet({
   title: 'Восстановление', save: 'Восстановить',
@@ -584,7 +641,7 @@ const githubForm = (done, old = onDrive() ? app.cfg.github : app.cfg) => sheet({
     await checkRepo(cfg);
     app.cfg = cfg; await saveCfg();
     done();
-    setTimeout(runSync); // после закрытия листов: может понадобиться пароль
+    setTimeout(syncNow); // после закрытия листов: может понадобиться пароль
   },
 });
 
@@ -661,7 +718,7 @@ const startDemo = () => { app.demo = true; app.state = demoState(app.today); ent
 // ---------- события ----------
 const ACTIONS = {
   settings,
-  sync: () => { if (app.sync.status === 'login') { tryLogin(); return; } pick('settings:data'); settings(); },
+  sync: () => { if (app.sync.status === 'login') tryLogin(); else if (app.demo || !app.cfg || app.unsaved) syncSettings(); else syncNow(); },
   offers: () => agentSheet(app),
   chat: () => chatSheet(app),
   account: (d) => accountForm(app, D.get(app.state, d.id)),
@@ -686,6 +743,7 @@ const ACTIONS = {
   laws: () => lawsSheet(app),
   calendar: () => moduleSheet(app, 'calendar'),
   notices: (d) => { setSeen(d.open ? seenNow(notices(app)) : ''); render(); },
+  gist: (d) => { app.gist = d.open ? '' : '1'; local.set('gist', app.gist); render(); },
   span: (d) => { app.span = d.k; render(); },
   dueFilter: (d) => { app.dueFilter = d.k; render(); },
   rule: (d) => ruleForm(app, { rule: D.get(app.state, d.id) }),

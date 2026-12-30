@@ -97,13 +97,16 @@ progress.over::-webkit-progress-value { background: var(--bad); }
 .alert.bad { background: var(--bad-bg); color: var(--bad); }
 .alert.warn { background: var(--warn-bg); color: var(--warn); margin-top: 12px; }
 
-/* блок уведомлений: полосы в духе MessageStrip */
-.notes { background: var(--surface); border-radius: 14px; padding: 0 10px 10px; margin-top: 14px; } .now + .notes { margin-top: 0; }
-.notes h2 { margin: 0 -10px; } .notes h2:last-child { margin-bottom: -10px; }
-.notes .head { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 52px; padding: 8px 16px 8px 14px; font-weight: 650; } .notes .head .main { flex: 1; min-width: 0; } .notes .head small { font-weight: 400; }
-.notes .head::after { content: ''; flex: none; width: 8px; height: 8px; border: solid var(--soft); border-width: 0 2px 2px 0; transform: translateY(-2px) rotate(45deg); } .notes .head[aria-expanded=true]::after { transform: translateY(2px) rotate(225deg); }
+/* сворачиваемый блок («Уведомления», «Сводка плана») и полосы в духе MessageStrip */
+.box { background: var(--surface); border-radius: 14px; padding: 0 10px 10px; margin-top: 14px; } .now + .box { margin-top: 0; }
+.box h2 { margin: 0 -10px; } .box h2:last-child { margin-bottom: -10px; }
+.box .head { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 52px; padding: 8px 16px 8px 14px; font-weight: 650; } .box .head .main { flex: 1; min-width: 0; } .box .head small { font-weight: 400; }
+.box .head::after { content: ''; flex: none; width: 8px; height: 8px; border: solid var(--soft); border-width: 0 2px 2px 0; transform: translateY(-2px) rotate(45deg); } .box .head[aria-expanded=true]::after { transform: translateY(2px) rotate(225deg); }
 .tally { flex: none; min-width: 26px; padding: 0 8px; border-radius: 13px; background: var(--bad); color: var(--surface); font-size: 14px; line-height: 26px; text-align: center; }
-.notes h3 { margin: 14px 4px 6px; font-size: 14px; font-weight: 600; color: var(--soft); } .notes .note { margin: 10px 4px 0; }
+.box h3 { margin: 14px 4px 6px; font-size: 14px; font-weight: 600; color: var(--soft); } .box .note { margin: 10px 4px 0; }
+.facts { padding: 0 4px; } .facts div { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 7px 0; } .facts div + div { border-top: 1px solid var(--line); }
+.facts dt { color: var(--soft); } .facts dd { margin: 0; font-weight: 600; text-align: right; } .facts small { display: block; font-weight: 400; }
+.how { margin: 0 -10px; } .how > summary { min-height: 44px; font-size: 15px; color: var(--soft); } .how > .strips { padding: 0 10px; }
 .strips { list-style: none; padding: 0; } .strips.alone { margin: 12px 0; }
 .strip { display: flex; border-radius: 10px; } .strip + .strip { margin-top: 6px; }
 .strip .go { flex: 1; min-width: 0; display: flex; gap: 10px; min-height: 48px; padding: 9px 10px; }
@@ -176,8 +179,8 @@ dialog::backdrop { background: rgb(9 15 28 / .5); }
 dialog form { display: flex; flex-direction: column; max-height: 94dvh; }
 .desk { display: none; }
 @media (hover: hover) and (pointer: fine) { .desk { display: block; } }
-.busy { position: fixed; inset: 0; z-index: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px; text-align: center; background: var(--bg); }
-.busy .note { max-width: 320px; font-variant-numeric: tabular-nums; } .busy .btn { width: auto; min-width: 160px; }
+dialog .busy { position: fixed; inset: 0; z-index: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px; text-align: center; background: var(--bg); }
+dialog .busy .note { max-width: 320px; font-variant-numeric: tabular-nums; } dialog .busy .btn { width: auto; min-width: 160px; }
 .spin { width: 44px; height: 44px; border: 4px solid var(--line); border-top-color: var(--main); border-radius: 50%; }
 dialog form.drop { outline: 3px dashed var(--main); outline-offset: -6px; }
 dialog header { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 4px 16px; border-bottom: 1px solid var(--line); flex: none; }
@@ -234,7 +237,7 @@ dialog header .link { white-space: nowrap; }
 .gate p { color: var(--soft); } .gate .f { margin-top: 18px; } .gate .btn[type=submit] { margin-top: 24px; }
 .gate .err { border-radius: 11px; margin-top: 16px; color: var(--bad); }
 
-#toast { position: fixed; left: 50%; bottom: calc(92px + env(safe-area-inset-bottom)); translate: -50% 16px; background: var(--ink); color: var(--bg); padding: 10px 16px; border-radius: 12px; font-size: 16px; opacity: 0; pointer-events: none; transition: opacity .18s, translate .18s; max-width: 90vw; }
+#toast { position: fixed; width: max-content; inset: auto auto calc(92px + env(safe-area-inset-bottom)) 50%; margin: 0; border: 0; translate: -50% 16px; background: var(--ink); color: var(--bg); padding: 10px 16px; border-radius: 12px; font-size: 16px; opacity: 0; pointer-events: none; transition: opacity .18s, translate .18s; max-width: 90vw; }
 #toast.on { opacity: 1; translate: -50% 0; }
 @media (prefers-reduced-motion: no-preference) {
   dialog[open] { animation: up .22s cubic-bezier(.2, .8, .3, 1); }
