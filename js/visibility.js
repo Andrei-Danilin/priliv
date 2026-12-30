@@ -2,7 +2,7 @@
 import * as D from './domain.js';
 import { TYPES, carry, fresh, filled } from './schema.js';
 import { esc, num, pct, day, dayYear, plural, countries, countryName, raw } from './format.js';
-import { sheet, over, input, select, check, uid } from './forms.js';
+import { sheet, over, input, select, check, uid } from './sheet.js';
 import { tabs, rows } from './lists.js';
 import { CHECK } from './catalog.js';
 

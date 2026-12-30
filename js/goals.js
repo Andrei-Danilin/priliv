@@ -2,7 +2,7 @@
 import * as D from './domain.js';
 import { TYPES, carry, fresh, filled } from './schema.js';
 import { esc, about, field, num } from './format.js';
-import { sheet, input, select, area, uid } from './forms.js';
+import { sheet, input, select, area, uid } from './sheet.js';
 
 const FORM = 'name amount currency date note'.split(' ');
 const NUM = 'inputmode="decimal" autocomplete="off" data-num placeholder="0"';

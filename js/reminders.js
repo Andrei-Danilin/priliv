@@ -2,7 +2,8 @@
 import * as D from './domain.js';
 import { TYPES, carry, fresh, filled } from './schema.js';
 import { esc, day, dayYear } from './format.js';
-import { sheet, input, check, uid, repeatInputs, repeatFields, readRepeat, showIf } from './forms.js';
+import { sheet, input, check, uid, showIf } from './sheet.js';
+import { repeatInputs, repeatFields, readRepeat } from './repeat.js';
 
 const FORM = 'name start freq interval before note approx'.split(' ');
 const { def: BEFORE, max: MAX } = TYPES.reminder.fields.before;

@@ -2,7 +2,7 @@
 import { MODULES } from '../modules/index.js';
 import { snapshot } from './snapshot.js';
 import { esc } from './format.js';
-import { sheet, over, input, select } from './forms.js';
+import { sheet, over, input, select } from './sheet.js';
 import { makePdf } from './pdf.js';
 
 const font = async (name) => {
