@@ -342,7 +342,7 @@ export const ruleTitle = (state, rule) => {
  */
 export const grouper = (state) => {
   const live = (id) => get(state, id)?.id ?? null;
-  const budgets = list(state, 'rule').filter((r) => r.freq === 'budget' && live(r.groupId)).sort(budgetOrder);
+  const budgets = list(state, 'rule').filter((r) => r.freq === 'budget' && !r.byGroup && live(r.groupId)).sort(budgetOrder);
   const byBudget = (t) => (t.kind === 'expense' && (!t.ruleId || t.inBudget) ? budgets.find((r) => r.category === t.category && r.start <= t.date && !(r.end < t.date))?.groupId ?? null : null);
   return (item) => {
     if (!item || item.kind === 'transfer') return null;
@@ -516,7 +516,7 @@ export const saveGroup = (state, group, { parent = '', parentId, rules = [], tak
 /** Группа удалена — её содержимое переходит в верхнюю группу, а без неё остаётся без группы. Ни записи, ни операции не пропадают. */
 export const removeGroup = (state, id, now = Date.now()) => {
   const up = parentGroup(state, get(state, id))?.id;
-  const move = (field) => (s, { [field]: _, ...i }) => put(s, up ? { ...i, [field]: up } : i, now);
+  const move = (field) => (s, { [field]: _, byGroup, ...i }) => put(s, up ? { ...i, [field]: up, ...(byGroup && { byGroup }) } : i, now); // без группы лимиту следить не за чем: остаётся обычный бюджет
   const next = list(state, 'group').filter((g) => g.parentId === id).reduce(move('parentId'), state);
   return remove([...list(next, 'rule'), ...list(next, 'tx')].filter((i) => i.groupId === id).reduce(move('groupId'), next), id, now);
 };
@@ -847,25 +847,48 @@ export const reminders = (state, today) => {
 /** О чём предупредить: расходы плана — когда день прошёл, остальное — и заранее. */
 export const urgent = (items) => items.filter((x) => x.state !== 'later' && (x.kind !== 'rule' || x.state === 'late'));
 
-/** Другие бюджеты той же категории, чей срок пересекается со сроком этого. Такой пары быть не должно: трата относилась бы к обоим. */
+/** За чем следит бюджет: за категорией или, с отметкой byGroup, за всей группой. */
+const budgetKey = (rule) => (rule.byGroup ? `group:${rule.groupId}` : `category:${rule.category ?? ''}`);
+/** Другие бюджеты на то же самое, чей срок пересекается со сроком этого. Такой пары быть не должно: трата относилась бы к обоим. */
 export const budgetClash = (rules, rule) => {
   const budget = (r) => r.kind === 'expense' && r.freq === 'budget';
   if (!budget(rule)) return [];
-  return rules.filter((r) => r.id !== rule.id && budget(r) && (r.category ?? '') === (rule.category ?? '') && !(r.end && r.end < rule.start) && !(rule.end && rule.end < r.start));
+  return rules.filter((r) => r.id !== rule.id && budget(r) && budgetKey(r) === budgetKey(rule) && !(r.end && r.end < rule.start) && !(rule.end && rule.end < r.start));
+};
+/** Что не так с парой: «На группу «Жизнь» уже есть лимит «Прочее»». group — название группы. */
+export const twinText = (rule, twin, group) => (rule.byGroup ? `На группу «${group}» уже есть лимит «${twin.name}»` : `На категорию «${rule.category ?? ''}» уже есть бюджет «${twin.name}»`);
+/** Действует ли бюджет в этот день. */
+const budgetOn = (rule, date) => !rule.paused && rule.start <= date && !(rule.end && rule.end < date);
+/**
+ * Функция «трата, дата → какому бюджету она принадлежит» (budgetKey), всегда одному. Лимит группы ловит траты, которым группу задали:
+ * сначала смотрим её саму, потом верхнюю, и на каждом уровне бюджет категории важнее общего лимита. Иначе — бюджет категории.
+ */
+const budgetPicker = (state) => {
+  const rules = list(state, 'rule').filter((r) => r.kind === 'expense' && r.freq === 'budget' && get(state, r.groupId));
+  if (!rules.some((r) => r.byGroup)) return budgetKey;
+  return ({ category, groupId, ruleId }, date) => {
+    const own = category === ADJUST ? null : get(state, groupId) ?? get(state, get(state, ruleId)?.groupId);
+    for (const g of own ? [own, parentGroup(state, own)] : []) {
+      const here = g ? rules.filter((r) => r.groupId === g.id && budgetOn(r, date)) : [];
+      const hit = here.find((r) => !r.byGroup && r.category === category) ?? here.find((r) => r.byGroup);
+      if (hit) return budgetKey(hit);
+    }
+    return budgetKey({ category });
+  };
 };
 const budgetOrder = (a, b) => a.start.localeCompare(b.start) || String(a.id).localeCompare(String(b.id));
-/** Уже заведённые пары бюджетов одной категории, которые ещё действуют: [{ category, rules }]. Молча их не убираем, владелец решает сам. */
+/** Уже заведённые пары бюджетов на одно и то же, которые ещё действуют: [{ category, groupId, rules }], groupId — у лимитов группы. Молча их не убираем, владелец решает сам. */
 export const budgetTwins = (state, today) => {
   const rules = list(state, 'rule').filter((r) => !(r.end && r.end < today));
   const out = new Map();
-  for (const r of rules) if (budgetClash(rules, r).length) out.set(r.category ?? '', [...(out.get(r.category ?? '') ?? []), r]);
-  return [...out].map(([category, rs]) => ({ category, rules: rs.sort(budgetOrder) }));
+  for (const r of rules) if (budgetClash(rules, r).length) out.set(budgetKey(r), [...(out.get(budgetKey(r)) ?? []), r]);
+  return [...out.values()].map((rs) => ({ ...(rs[0].byGroup ? { groupId: rs[0].groupId } : { category: rs[0].category ?? '' }), rules: rs.sort(budgetOrder) }));
 };
 
-/** Ещё не оплаченные разовые траты плана, которые владелец считает частью бюджета категории (rule.inBudget). */
+/** Ещё не оплаченные разовые траты плана, которые владелец считает частью бюджета (rule.inBudget). */
 const budgetedAhead = (state, today, to) => (list(state, 'rule').some((r) => r.inBudget && r.freq === 'once') ? pending(state, today, to).filter((p) => p.rule.inBudget && p.rule.freq === 'once') : []);
 /**
- * План и траты категории за месяц без оглядки на другие бюджеты. Оплата по плану в бюджет входит, только если так отмечена (tx.inBudget).
+ * План и траты бюджета за месяц без оглядки на другие бюджеты. Оплата по плану в бюджет входит, только если так отмечена (tx.inBudget).
  * ahead — ещё не потраченное, у чего в прогнозе есть своя дата: внесённые будущей датой операции и разовые траты плана из этого бюджета.
  */
 const budgetSpend = (state, rule, month, today) => {
@@ -876,10 +899,11 @@ const budgetSpend = (state, rule, month, today) => {
   if (from > to) return null;
   const planned = amountAt(rule, from) * ((diffDays(from, to) + 1) / (diffDays(first, last) + 1));
   const rates = ratesOf(state);
+  const [key, keyOf] = [budgetKey(rule), budgetPicker(state)];
   let [spent, ahead] = [0, 0];
   const missing = new Set(); // траты без курса: остаток бюджета завышен, об этом нельзя молчать
   for (const tx of list(state, 'tx')) {
-    if (tx.kind !== 'expense' || (tx.ruleId && !tx.inBudget) || tx.category !== rule.category || tx.date < from || tx.date > to) continue;
+    if (tx.kind !== 'expense' || (tx.ruleId && !tx.inBudget) || tx.date < from || tx.date > to || keyOf(tx, tx.date) !== key) continue;
     const acc = state.items[tx.accountId];
     if (!acc?.currency) continue; // счёт удалён, от него осталась только метка: валюта траты неизвестна
     const v = convert(tx.amount, acc.currency, rule.currency, rates);
@@ -887,7 +911,7 @@ const budgetSpend = (state, rule, month, today) => {
     if (tx.date > today) ahead += v ?? 0; else spent += v ?? 0;
   }
   for (const p of budgetedAhead(state, today, to)) {
-    if (p.rule.category !== rule.category || p.when < from || p.when > to) continue;
+    if (p.when < from || p.when > to || keyOf(p.rule, p.when) !== key) continue;
     const v = convert(p.amount, p.rule.currency, rule.currency, rates);
     if (v === null) missing.add(rates[p.rule.currency] ? rule.currency : p.rule.currency); else ahead += v;
   }
@@ -896,10 +920,10 @@ const budgetSpend = (state, rule, month, today) => {
 /**
  * Бюджет («понемногу весь месяц»): сколько запланировано, потрачено и осталось в месяце.
  * left — остаток на сегодня. open — сколько прогнозу ещё размазать по дням: без ahead, оно входит в прогноз своей датой.
- * Если на категорию заведено несколько бюджетов, трата вычитается один раз: сначала из раннего, остаток из следующего.
+ * Если на одно и то же заведено несколько бюджетов, трата вычитается один раз: сначала из раннего, остаток из следующего.
  */
 export const budgetMonth = (state, rule, month, today) => {
-  let share = 1; // доля трат, которую не покрыли более ранние бюджеты той же категории
+  let share = 1; // доля трат, которую не покрыли более ранние такие же бюджеты
   for (const r of budgetClash(list(state, 'rule'), rule).filter((x) => !x.paused && budgetOrder(x, rule) < 0).sort(budgetOrder)) {
     const b = budgetSpend(state, r, month, today);
     if (!b) continue;
@@ -1257,8 +1281,11 @@ export const draftOf = (tx, keys = DRAFT) => {
   const kept = Object.fromEntries(keys.filter((k) => tx[k] !== undefined).map((k) => [k, tx[k]]));
   return Object.keys(kept).length ? { draft: kept } : {};
 };
-/** Есть ли у категории действующий на эту дату бюджет. */
-export const hasBudget = (state, category, date) => list(state, 'rule').some((r) => r.kind === 'expense' && r.freq === 'budget' && !r.paused && r.category === category && r.start <= date && !(r.end && r.end < date));
+/** Действующий бюджет или лимит группы, который уменьшит эта трата: { category, groupId, date }. */
+export const budgetFor = (state, tx) => {
+  const key = budgetPicker(state)(tx, tx.date);
+  return list(state, 'rule').find((r) => r.kind === 'expense' && r.freq === 'budget' && budgetOn(r, tx.date) && budgetKey(r) === key);
+};
 /** Операции, внесённые будущей датой. Строки выписки остаются как есть: их дал банк. Без счёта валюта неизвестна, такие переносить некуда. */
 export const aheadTxs = (state, today) => list(state, 'tx').filter((t) => t.date > today && !t.docId && get(state, t.accountId) && (t.kind !== 'transfer' || get(state, t.toAccountId)))
   .sort((a, b) => a.date.localeCompare(b.date));
@@ -1284,7 +1311,7 @@ export const toPlan = (state, tx, now = Date.now()) => {
     if (groupId) own.groupId = groupId;
     const people = peopleOf(state, tx);
     if (people) own.people = people;
-    if (tx.kind === 'expense' && (tx.ruleId ? tx.inBudget : hasBudget(state, tx.category, tx.date))) own.inBudget = true;
+    if (tx.kind === 'expense' && (tx.ruleId ? tx.inBudget : budgetFor(state, tx))) own.inBudget = true;
     if (tx.kind === 'transfer') {
       const fair = convert(tx.amount, currency, get(state, tx.toAccountId).currency, ratesOf(state));
       own.toAccountId = tx.toAccountId;

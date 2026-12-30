@@ -17,7 +17,7 @@ const WORDS = {
   income: { title: 'Составной доход', name: 'Работодатель, проект', parent: 'Работа', parts: ['Зарплата', 'Премия'], add: 'Добавить доход' },
 };
 const nameInput = (label, name, value, placeholder, more = '', hint = '') => input(label, name, value, `maxlength="${MAX}" autocomplete="off" placeholder="${placeholder}" ${more}`, hint);
-const ruleNote = (state, r) => [freqText(r), r.category, r.paused && 'на паузе'].filter(Boolean).map(esc).join(', ');
+const ruleNote = (state, r) => [r.byGroup ? 'лимит на всю группу' : freqText(r), !r.byGroup && r.category, r.paused && 'на паузе'].filter(Boolean).map(esc).join(', ');
 const amount = (r, today) => `${D.isApprox(r) ? '≈ ' : ''}${r.kind === 'income' ? '+' : '−'}${about(D.amountAt(r, today), r.currency)}`;
 
 /** Записи плана, которые можно взять в группу: действующие доходы и расходы не из неё. */
@@ -122,6 +122,8 @@ const takeSheet = (app, group) => {
 };
 
 // ---------- группа ----------
+/** Есть ли у группы лимит, который ещё не закончился. */
+const limits = (state, today, id) => D.list(state, 'rule').some((r) => r.byGroup && r.groupId === id && !(r.end && r.end < today));
 export const groupSheet = (app, id) => {
   const first = D.get(app.state, id);
   if (!first) return undefined;
@@ -137,6 +139,7 @@ export const groupSheet = (app, id) => {
       .map((r) => `<li><button type="button" class="row ${active.has(r.id) ? '' : 'off'}" data-rule="${esc(r.id)}"><span class="main">${esc(r.name)}<small>${ruleNote(state, r)}</small></span><span class="amt ${r.kind}">${amount(r, today)}</span></button></li>`)];
     return `${list.length ? rows('group-parts', list) : '<p class="note">Частей пока нет.</p>'}
       <button type="button" class="btn ghost" data-x="part">${WORDS[kindOf()].add}</button><button type="button" class="btn ghost" data-x="take">Взять из плана</button>
+      ${kindOf() === 'expense' && !limits(state, today, id) ? '<button type="button" class="btn ghost" data-x="limit">Лимит на месяц для группы</button>' : ''}
       ${D.parentGroup(state, D.get(state, id)) ? '' : '<button type="button" class="btn ghost" data-x="inner">Составной расход или доход внутри</button>'}`;
   };
   const sums = () => {
@@ -167,9 +170,9 @@ export const groupSheet = (app, id) => {
     const { x, g, rule } = b.dataset;
     if (g) over(() => groupSheet(app, g));
     if (rule) app.open(D.get(app.state, rule));
-    if (x === 'part') {
+    if (x === 'part' || x === 'limit') {
       const like = D.list(app.state, 'rule').filter(D.inGroup(app.state, id)).sort((a, c) => c.updatedAt - a.updatedAt)[0];
-      app.planPart({ kind: kindOf(), preset: { groupId: id, ...(like && filled({ accountId: D.get(app.state, like.accountId)?.id, currency: like.currency })) } });
+      app.planPart({ kind: kindOf(), preset: { groupId: id, ...(x === 'limit' && { name: 'Прочие траты', freq: 'budget', byGroup: true }), ...(like && filled({ accountId: D.get(app.state, like.accountId)?.id, currency: like.currency })) } });
     }
     if (x === 'take') over(() => takeSheet(app, D.get(app.state, id)));
     if (x === 'inner') over(() => newGroup(app, { kind: kindOf(), parent: D.get(app.state, id) }));

@@ -51,6 +51,26 @@ export default {
       await p.click('.bell'); assert.equal(await p.locator('main [data-act=by][data-k=people]').count(), 0); assert.equal(await p.locator('main [data-act=by][aria-pressed=true]').getAttribute('data-k'), '');
     }
   },
+  'лимит на группу: ставится из группы, уменьшают траты любой категории': async () => {
+    for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
+      const p = await fresh(o); await acc(p, 'Счёт', '5000');
+      await p.click('nav [data-go=plan]'); await plus(p, 'expense');
+      await p.fill('#sheet [name=name]', 'Еда на вынос'); await p.fill('#sheet [name=amount]', '30'); await p.fill('#sheet [name=start]', '2026-12-27'); await p.selectOption('#sheet [name=freq]', 'week1'); await p.fill('#sheet [name=group]', 'Жизнь'); await save(p);
+      await p.locator('main [data-act=group]', { hasText: 'Состав и итоги' }).click(); await narrow(p, `130-limit-group-${k}`); await p.click('#sheet [data-x=limit]');
+      await p.waitForFunction(() => document.querySelector('#sheet [name=byGroup]')?.checked); assert.equal(await p.inputValue('#sheet [name=group]'), 'Жизнь');
+      assert.equal(await p.locator('#sheet [name=category]').isVisible(), false); assert.match(await p.locator('#sheet [data-counts]').innerText(), /каждая трата/);
+      await p.fill('#sheet [name=amount]', '310'); await p.fill('#sheet [name=start]', '2026-12-01');
+      // без группы лимиту следить не за чем
+      await p.fill('#sheet [name=group]', ''); await p.click('#sheet [type=submit]'); await p.locator('#sheet .err', { hasText: 'Впиши группу' }).waitFor(); await p.fill('#sheet [name=group]', 'Жизнь'); await narrow(p, `131-limit-form-${k}`);
+      await p.click('#sheet [type=submit]'); await p.waitForFunction(() => /лимит на всю группу/.test(document.querySelector('#sheet [data-parts]')?.innerText)); assert.equal(await p.locator('#sheet [data-x=limit]').count(), 0); await save(p);
+      await p.click('nav [data-go=ops]'); await p.click('[data-act=add]'); await p.fill('#sheet [name=amount]', '40'); await p.fill('#sheet [name=note]', 'Полка'); await p.fill('#sheet [name=group]', 'Жизнь'); await save(p);
+      await p.click('[data-act=add]'); await p.fill('#sheet [name=amount]', '25'); await p.fill('#sheet [name=note]', 'Лампа'); await p.fill('#sheet [name=group]', 'Жизнь'); await p.fill('#sheet [name=date]', '2026-12-29');
+      assert.match(await p.locator('#sheet [data-ahead]').innerText(), /войдёт в «Прочие траты»/); await save(p);
+      await p.click('nav [data-go=plan]'); assert.match(await text(p), /Прочие траты\s*лимит на всю группу[\s\S]*потрачено 40 из 310 USD/); await fits(p, `132-limit-plan-${k}`);
+      await p.locator('main [data-act=rule]', { hasText: 'Лампа' }).click(); assert.equal(await p.locator('#sheet [name=inBudget]').isChecked(), true); assert.match(await p.locator('#sheet [data-inbudget]').innerText(), /Входит в «Прочие траты»/); await save(p);
+      const items = await live(p); assert.equal(items.find((i) => i.byGroup).groupId, items.find((i) => i.type === 'group').id);
+    }
+  },
   'люди: разложить старые операции и разделить одну на части': async () => {
     for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
       const p = await fresh(o); await acc(p, 'Счёт', '5000');

@@ -4,7 +4,7 @@
 //   { id, base?, set: { поле: значение } }   изменить поля; null очищает поле
 //   { id, base?, remove: true }              удалить
 // base — updatedAt записи, которую видел агент. Если она с тех пор изменилась, правка не применяется.
-import { get, list, put, remove, merge, budgetClash } from './domain.js';
+import { get, list, put, remove, merge, budgetClash, twinText } from './domain.js';
 import { TYPES, problems, isObj } from './schema.js';
 
 export const FORMAT = 'priliv-changes';
@@ -91,7 +91,7 @@ export const prepare = (state, file, today) => {
     if (r.type === 'rule' && !r.errors.length) {
       const known = new Set(r.before ? budgetClash(list(state, 'rule'), r.before).map((x) => x.id) : []);
       const twin = budgetClash([...final.values()].filter((i) => i.type === 'rule'), r.after).find((x) => !known.has(x.id));
-      if (twin) r.errors.push(`На категорию «${r.after.category ?? ''}» уже есть бюджет «${twin.name}»`);
+      if (twin) r.errors.push(twinText(r.after, twin, final.get(r.after.groupId)?.name));
     }
     if (r.type === 'group' && r.after.parentId && !r.errors.length && (r.after.parentId === r.id || final.get(r.after.parentId)?.parentId || (r.id && [...final.values()].some((i) => i.type === 'group' && i.parentId === r.id)))) r.errors.push('Группы вкладываются не глубже двух уровней');
     const old = new Set(r.before ? refs(r.before).map((x) => `${x.field}|${x.id}`) : []);

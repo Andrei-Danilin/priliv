@@ -8,7 +8,7 @@ const positive = (s, what = 'сумму') => { const v = D.parseNum(s); if (!(v 
 const needAccount = (id) => { if (!id) throw new Error('Выбери счёт'); };
 // Поля, которыми управляет форма. Остальные поля записи правка не трогает.
 const TX_FORM = 'kind date accountId amount note category toAccountId toAmount route routeId loss fee feeCurrency feeAccountId exchangeId origin proof declarationIds withheld taxRates ruleId ruleDate inBudget adjust groupId people'.split(' ');
-const RULE_FORM = 'kind name amount currency accountId toAccountId freq interval start end from paused category delay loss index url note approx inBudget groupId people'.split(' ');
+const RULE_FORM = 'kind name amount currency accountId toAccountId freq interval start end from paused category delay loss index url note approx inBudget byGroup groupId people'.split(' ');
 
 // ---------- для кого ----------
 /** Как поделена сумма: each — всем поровну, own — у каждого своя доля, all — одна на всех. */
@@ -169,6 +169,10 @@ export const readRule = ({ state, rule, kind, v, id, today }) => {
   const next = { ...carry(rule, RULE_FORM), id, type: 'rule', kind, name, amount, currency: v.currency, ...(v.accountId && { accountId: v.accountId }), ...readRepeat(v), start: v.start };
   if (kind === 'expense') next.category = v.category;
   if (v.groupId) next.groupId = v.groupId;
+  if (v.byGroup && kind === 'expense' && next.freq === 'budget') {
+    if (!v.groupId) throw new Error('Впиши группу: лимит будет на все её траты');
+    next.byGroup = true;
+  }
   if (v.people && kind !== 'transfer') next.people = v.people;
   if (v.approx && D.canApprox(next)) next.approx = true;
   if (v.inBudget && next.kind === 'expense' && next.freq === 'once') next.inBudget = true;
@@ -192,11 +196,11 @@ export const readRule = ({ state, rule, kind, v, id, today }) => {
   }
   if (v.end) { if (v.end < v.start) throw new Error('Последняя дата раньше первой'); next.end = v.end; }
   if (v.paused) next.paused = true;
-  // Второй бюджет на ту же категорию не заводим. Пару, которая уже есть, править можно: иначе её не разобрать
+  // Второй бюджет на ту же категорию или группу не заводим. Пару, которая уже есть, править можно: иначе её не разобрать
   const rules = D.list(state, 'rule');
   const known = new Set(rule ? D.budgetClash(rules, rule).map((x) => x.id) : []);
   const twin = D.budgetClash(rules, next).find((x) => !known.has(x.id));
-  if (twin) throw new Error(`На категорию «${next.category}» уже есть бюджет «${twin.name}». Измени его или выбери другую категорию`);
+  if (twin) throw new Error(`${D.twinText(next, twin, D.groupName(state, next.groupId))}. Измени его или выбери другую ${next.byGroup ? 'группу' : 'категорию'}`);
   return next;
 };
 
