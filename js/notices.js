@@ -3,6 +3,7 @@ import * as D from './domain.js';
 import { esc, about, day, dayFull, dayLeft, periodName, plural } from './format.js';
 import { loudRisks } from './visibility.js';
 import { boxHead, rows } from './lists.js';
+import { openDocs, staleAccounts } from './reconcile.js';
 
 /** Столько идёт самый долгий перевод с запасом: о нехватке денег предупреждаем за две недели. */
 export const MONEY_DAYS = 14;
@@ -67,18 +68,25 @@ const terms = ({ state, today }) => {
   });
 };
 
+/** Сверка с банком: не закончена или давно не делалась. Дата — день, по который счёт сверен. */
+const checks = ({ state, today }) => {
+  const [open, old] = [openDocs(state), staleAccounts(state, today)];
+  return [...(open.length ? [{ key: `settle-${open[0].id}`, date: open[0].to, title: `Сверка не закончена: ${open.length === 1 ? esc(D.get(state, open[0].accountId).name) : open.length}`, text: 'Записать нужное и закрыть', act: `data-act="statements" ${open.length === 1 ? `data-id="${esc(open[0].id)}"` : ''}` }] : []),
+    ...(old.length ? [{ key: `stale-${old.map((x) => x.account.id + x.to).join('-')}`, date: old[0].to, title: `Пора сверить с банком: ${old.length === 1 ? esc(old[0].account.name) : `${old.length} ${plural(old.length, 'счёт', 'счёта', 'счетов')}`}`, text: `Сверено по ${dayFull(old[0].to)}. Загрузить выписки`, act: 'data-act="statements"' }] : [])].map((n) => ({ ...n, level: 'info', soon: true, check: true }));
+};
+
 /**
  * Все уведомления: сначала ждущее решения и мешающее расчёту, потом по датам.
  *   { key, title и text — готовый HTML, act — куда ведёт, level: 'bad' | 'warn' | 'info', urgent — срочное,
  *     date — нет у того, что мешает уже сейчас, soon — показывать, даже если до срока больше недели,
- *     money — нехватка денег, calc — из-за этого неверны суммы прогноза и плана, done — кнопка отметки }
+ *     money — нехватка денег, check — сверка с банком, calc — из-за этого неверны суммы прогноза и плана, done — кнопка отметки }
  */
 export const notices = (app, f = D.forecast(app.state, app.today, app.months)) => {
   const offers = app.offers?.().length;
   const now = broken(app, f);
   const over = new Set(now.map((n) => n.account).filter(Boolean));
   return [...(offers ? [{ key: 'offers', offer: true, level: 'info', title: `Агент предлагает правки: ${offers}`, text: 'Без твоего решения ничего не изменится. Посмотреть', act: 'data-act="offers"' }] : []),
-    ...now, ...[...short(app, f, over), ...terms(app)].sort((a, b) => a.date.localeCompare(b.date))];
+    ...now, ...[...short(app, f, over), ...terms(app), ...checks(app)].sort((a, b) => a.date.localeCompare(b.date))];
 };
 /** Что видно на выбранный срок. */
 export const within = (list, today, span) => list.filter((n) => !n.date || n.soon || n.date <= ends(today)[span]);
@@ -121,9 +129,9 @@ export const noticeBlock = (app, f, { calc = false } = {}) => {
   if (!open) return `<section class="box">${head}</section>`;
   const shown = within(all, today, span);
   const rest = all.length - shown.length;
-  const groups = [['offer', 'Ждёт решения', (n) => n.offer], ['now', 'Нужно исправить', (n) => !n.offer && !n.date], ['late', 'Просрочено', (n) => n.late],
-    ...SPANS.map(([id], i) => [id, `До ${dayFull(end[id])}`, (n) => n.date && !n.late && n.date <= end[id] && !(i && n.date <= end[SPANS[i - 1][0]])]),
-    ['far', 'Позже', (n) => n.date > end.two]];
+  const groups = [['offer', 'Ждёт решения', (n) => n.offer], ['now', 'Нужно исправить', (n) => !n.offer && !n.date], ['late', 'Просрочено', (n) => n.late], ['check', 'Сверка с банком', (n) => n.check],
+    ...SPANS.map(([id], i) => [id, `До ${dayFull(end[id])}`, (n) => n.date && !n.late && !n.check && n.date <= end[id] && !(i && n.date <= end[SPANS[i - 1][0]])]),
+    ['far', 'Позже', (n) => !n.check && n.date > end.two]];
   return `<section class="box">${head}
     ${all.some((n) => n.date) ? `<div class="seg" role="group" aria-label="На какой срок">${SPANS.map(([id, name]) => `<button data-act="span" data-k="${id}" aria-pressed="${id === span}">${name}<small>${within(all, today, id).length}</small></button>`).join('')}</div>` : ''}
     ${groups.map(([id, name, fits]) => { const ns = shown.filter(fits); return ns.length ? `<h3>${name}</h3>${rows(`notes-${id}`, ns.map(strip), { cls: 'strips', must: ns.map((n) => n.urgent) })}` : ''; }).join('')}

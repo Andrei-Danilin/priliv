@@ -261,3 +261,4 @@ dialog header .link { white-space: nowrap; }
 .doc a, .gate a { color: var(--main); }
 .who .line { display: flex; gap: 8px; margin-top: 10px; } .who .line[hidden] { display: none; } .who .line input { flex: 1; min-width: 0; } .who .line .btn { width: auto; margin: 0; }
 .who .chips label { max-width: 100%; } .who .chips label span { overflow: hidden; text-overflow: ellipsis; } .who [data-split], .who [data-even], .who .two { margin-top: 12px; } .part .who, .part .two + .f { margin-top: 14px; }
+.box.pad { padding: 6px 10px; } .box.pad dd { flex: none; } [data-parts] .f + .rows { margin-top: 14px; }

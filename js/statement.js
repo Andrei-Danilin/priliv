@@ -51,12 +51,12 @@ export const parseDate = (s, order = 'dmy') => {
   const y = m[3].length === 2 ? 2000 + Number(m[3]) : m[3];
   return order === 'mdy' ? real(y, m[1], m[2]) : real(y, m[2], m[1]);
 };
-const isDate = (s) => !!(parseDate(s, 'dmy') ?? parseDate(s, 'mdy'));
+export const isDate = (s) => !!(parseDate(s, 'dmy') ?? parseDate(s, 'mdy'));
 
 const SIGN = '[-−–+]';
 const UNIT = '(?:U\\$S|US\\$|[A-Za-z]{3,4}|[$€₽]|руб\\.?|р\\.)';
 const MONEY = new RegExp(`^\\(?\\s*${SIGN}?\\s*${UNIT}?\\s*${SIGN}?\\s*[\\d.,'\\s\\u00a0\\u202f]*\\d[.,]?\\s*${UNIT}?\\s*${SIGN}?\\s*\\)?$`);
-const isMoney = (s) => MONEY.test(s) && !isDate(s);
+export const isMoney = (s) => MONEY.test(s) && !isDate(s);
 const digits = (s) => s.replace(/[^\d.,]/g, '').replace(/^[.,]+(?=\D)|[.,]+$/g, '');
 /** Дробный разделитель один на весь столбец: по одной сумме «1.500» его не узнать. */
 export const decimalOf = (cells) => {
@@ -85,6 +85,8 @@ const HEAD = {
   date: /fecha|date|дата|datum/i,
   text: /descrip|concepto|detalle|movimiento|описан|назначен|операци|основан|payee|narrative|memo|reference|merchant|name/i,
   currency: /moneda|currency|валюта|divisa/i,
+  fee: /^(fee|fees|commission|comisi[oó]n|комиссия)$/i,
+  state: /^(state|status|estado|статус)$/i,
 };
 const most = (cells, test) => { const full = cells.filter(Boolean); return full.length > 0 && full.filter(test).length >= full.length * 0.6; };
 
@@ -96,7 +98,7 @@ export const detect = (rows) => {
   const width = Math.max(0, ...data.map((r) => r.length));
   const cols = Array.from({ length: width }, (_, i) => ({ i, name: head[i] ?? '', cells: data.map((r) => r[i] ?? '') }));
   const dates = cols.filter((c) => most(c.cells, isDate));
-  const money = cols.filter((c) => most(c.cells, isMoney) && !HEAD.balance.test(c.name));
+  const money = cols.filter((c) => most(c.cells, isMoney) && !HEAD.balance.test(c.name) && !HEAD.fee.test(c.name));
   const by = (from, key) => from.find((c) => HEAD[key].test(c.name))?.i ?? -1;
   const pair = [by(money, 'debit'), by(money, 'credit')];
   const two = pair[0] >= 0 && pair[1] >= 0 && pair[0] !== pair[1];
@@ -109,24 +111,28 @@ export const detect = (rows) => {
   const some = (order) => date >= 0 && data.every((r) => !r[date] || !isDate(r[date]) || parseDate(r[date], order));
   return {
     names: cols.map((c) => c.name || `Столбец ${c.i + 1}`), data,
-    cols: { date, amount, debit: two ? pair[0] : -1, credit: two ? pair[1] : -1, text, currency: by(cols, 'currency') },
+    cols: { date, amount, debit: two ? pair[0] : -1, credit: two ? pair[1] : -1, text, currency: by(cols, 'currency'), balance: by(cols.filter((c) => most(c.cells, isMoney)), 'balance'), fee: by(cols.filter((c) => c.cells.some(isMoney)), 'fee'), state: by(cols, 'state') },
     order: some('dmy') || !some('mdy') ? 'dmy' : 'mdy', unsure: some('dmy') && some('mdy') && data.some((r) => !/^\d{4}/.test(r[date])),
   };
 };
 
-/** Строки выписки со знаком: плюс — пришло, минус — списано. bad — строки, которые прочитать не удалось. */
+/** Операция не прошла или ещё не проведена: денег она не двигала. */
+const VOID = /^(reverted|declined|failed|pending|cancell?ed|rejected|rechazad[oa]|cancelad[oa]|pendiente|отклонен[ао]?|отменен[ао]?|в обработке)$/i;
+/** Строки выписки со знаком: плюс — пришло, минус — списано. bad — строки, которые прочитать не удалось. balance — остаток после строки. */
 export const lines = ({ data }, { cols, order, flip }) => {
   const cell = (r, i) => (i >= 0 ? r[i] ?? '' : '');
   const dec = (i) => decimalOf(data.map((r) => cell(r, i)));
-  const [a, d, c] = [dec(cols.amount), dec(cols.debit), dec(cols.credit)];
+  const [a, d, c, b, f] = [cols.amount, cols.debit, cols.credit, cols.balance, cols.fee].map((i) => dec(i ?? -1));
   const out = []; let bad = 0;
   for (const r of data) {
+    if (VOID.test(cell(r, cols.state ?? -1).trim())) continue;
     const date = parseDate(cell(r, cols.date), order);
     let amount = cols.amount >= 0 ? parseMoney(cell(r, cols.amount), a) * (flip ? -1 : 1)
       : Math.abs(parseMoney(cell(r, cols.credit), c) || 0) - Math.abs(parseMoney(cell(r, cols.debit), d) || 0);
-    amount = Math.round(amount * 1e8) / 1e8;
+    amount = Math.round((amount - Math.abs(parseMoney(cell(r, cols.fee ?? -1), f) || 0)) * 1e8) / 1e8;
+    const balance = parseMoney(cell(r, cols.balance ?? -1), b);
     if (!date || !amount) { bad++; continue; }
-    out.push({ date, amount, text: cell(r, cols.text).replace(/\s+/g, ' ').slice(0, 120), currency: cell(r, cols.currency).toUpperCase() });
+    out.push({ date, amount, text: cell(r, cols.text).replace(/\s+/g, ' ').slice(0, 120), currency: cell(r, cols.currency).trim().toUpperCase(), ...(Number.isFinite(balance) && { balance }) });
   }
   return { out, bad };
 };
@@ -135,11 +141,12 @@ const near = (a, b, days) => Math.abs(diffDays(a, b)) <= days;
 /**
  * Сопоставляет строки с тем, что уже есть: twin — такая операция внесена (та же сумма, до 3 дней разницы),
  * due — ожидаемое событие плана (сумма в пределах 5 %, до 10 дней). Каждая запись подходит только одной строке.
+ * left — операции счёта, которым строки не нашлось: [{ t, amount }], amount со знаком.
  */
-export const match = (state, account, rows, today) => {
+export const compare = (state, account, rows, today) => {
   // Разделённая операция в банке осталась одним списанием, поэтому её части складываются
   const whole = new Map();
-  for (const t of list(state, 'tx').filter((x) => x.kind !== 'transfer' && x.accountId === account.id)) {
+  for (const t of list(state, 'tx').filter((x) => x.kind !== 'transfer' && x.accountId === account.id && !(x.adjust && x.docId))) { // «не расписано» — это сами строки, а не операция
     const key = `${t.splitId ?? t.id}|${t.date}`; const amount = t.kind === 'income' ? t.amount : -t.amount;
     whole.set(key, { t: whole.get(key)?.t ?? t, amount: (whole.get(key)?.amount ?? 0) + amount });
   }
@@ -156,9 +163,10 @@ export const match = (state, account, rows, today) => {
     return best;
   };
   const twins = rows.map((r) => take(moves, (m) => Math.abs(m.amount - r.amount) < 0.005 && near(m.t.date, r.date, 3), (m) => Math.abs(diffDays(m.t.date, r.date)))?.t);
-  return rows.map((r, i) => {
+  const matched = rows.map((r, i) => {
     const foreign = !!r.currency && /^[A-Z]{3,4}$/.test(r.currency) && r.currency !== account.currency;
     const plan = twins[i] || foreign ? undefined : take(due, (p) => (p.rule.kind === 'income') === r.amount > 0 && Math.abs(p.amount - Math.abs(r.amount)) <= p.amount * 0.05 && near(p.date, r.date, 10), (p) => Math.abs(diffDays(p.date, r.date)));
     return { ...r, twin: twins[i], due: plan, foreign, category: plan?.rule.category ?? known.get(r.text.toLowerCase()), fee: r.amount < 0 && /comisi[oó]n|commission|\bfee\b|комисси/i.test(r.text) };
   });
+  return { rows: matched, left: moves };
 };

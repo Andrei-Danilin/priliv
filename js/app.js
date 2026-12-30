@@ -32,6 +32,8 @@ import { forAgent } from './agent.js';
 import { modulesSheet, moduleSheet } from './modules.js';
 import { INBOX, settle, waiting } from './inbox.js';
 import { readAi, serviceOf } from './ai.js';
+import { importSheet } from './import.js';
+import { settleSheet, statementsSheet } from './settle.js';
 import { aiForm, planSheet, readerSheet, reviewAll, webSheet } from './reader.js';
 import { notices, seenNow } from './notices.js';
 import { chatSheet } from './chat.js';
@@ -45,7 +47,7 @@ const local = { // мелкие настройки интерфейса; без 
 };
 
 /** Форма записи по её виду. */
-const OPEN = { rule: (a, rule) => ruleForm(a, { rule }), tx: (a, tx) => txForm(a, { tx }), service: serviceForm, route: tariffForm, group: (a, g) => groupSheet(a, g.id), person: (a, x) => personSheet(a, x.id), term: paperForm, doc: paperForm, status: FORMS.status, law: (a, l) => (l.kind === 'declaration' ? lawForm : FORMS[l.kind])(a, l) };
+const OPEN = { rule: (a, rule) => ruleForm(a, { rule }), tx: (a, tx) => txForm(a, { tx }), service: serviceForm, route: tariffForm, group: (a, g) => groupSheet(a, g.id), person: (a, x) => personSheet(a, x.id), term: paperForm, doc: (a, d) => (d.lines ? settleSheet(a, d.id) : paperForm(a, d)), status: FORMS.status, law: (a, l) => (l.kind === 'declaration' ? lawForm : FORMS[l.kind])(a, l) };
 
 const app = {
   state: D.emptyState(), vault: null, cfg: null, ai: null, inbox: D.emptyState(), demo: false, tab: 'home', today: D.localToday(),
@@ -109,6 +111,11 @@ const app = {
   /** Разделить операцию поверх её формы. done() закроет и форму: в ней старая сумма. */
   split: (tx, done) => over(() => splitSheet(app, tx, done)),
   remind: (o) => over(() => reminderForm(app, o)),
+  /** Операция из строки выписки: форма уже заполнена, сохраняет владелец. */
+  record: (o) => over(() => txForm(app, o)),
+  /** Загрузка выписок поверх листа. Дальше на её месте — сверка, а если их несколько, то список. */
+  upload: (accountId) => over(() => importSheet(app, accountId, (ids) => (ids.length === 1 ? settleSheet(app, ids[0]) : statementsSheet(app)))),
+  statements: () => over(() => statementsSheet(app)),
   bank: (o) => bankForm(app, o),
   /** Переложить наличные: обычный перевод, счета уже выбраны. */
   move: (a) => txForm(app, { kind: 'transfer', preset: { accountId: a.id, toAccountId: D.cashTargets(app.state, a)[0].id, route: 'Свой счёт' } }),
@@ -736,6 +743,7 @@ const ACTIONS = {
   goal: (d) => goalForm(app, D.get(app.state, d.id)),
   knowledge: () => knowledgeSheet(app),
   watch: () => watchSheet(app),
+  statements: (d) => (d.id ? settleSheet(app, d.id) : statementsSheet(app)),
   incomes: () => incomesSheet(app),
   filing: (d) => filingSheet(app, { id: d.id, year: +d.year, month: +d.month || undefined }),
   remind: (d) => reminderForm(app, { item: D.get(app.state, d.id) }),

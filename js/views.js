@@ -146,6 +146,7 @@ export const home = (app) => {
     <section>
       <div class="titled"><h2>Счета</h2><button class="link strong" data-act="account" aria-label="Добавить счёт">Добавить</button></div>
       ${rows('accounts', D.accountGroups(state).map((g) => accountRows(state, g, bal, kept, f.base)))}
+      ${app.demo ? '' : '<button class="btn ghost" data-act="statements">Сверить с банком</button>'}
       <button class="btn ghost" data-act="watch">Обмен данными и риски</button>
     </section>`;
 };
