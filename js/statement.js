@@ -88,6 +88,7 @@ const HEAD = {
   fee: /^(fee|fees|commission|comisi[oó]n|комиссия)$/i,
   state: /^(state|status|estado|статус)$/i,
 };
+const isCode = (s) => /^(?=.*\d)\S{8,}$/.test(s);
 const most = (cells, test) => { const full = cells.filter(Boolean); return full.length > 0 && full.filter(test).length >= full.length * 0.6; };
 
 /** Идут ли даты по порядку в любую сторону: по такой дате банк и провёл деньги. */
@@ -107,7 +108,8 @@ export const detect = (rows) => {
   const signed = money.find((c) => c.cells.some((s) => parseMoney(s, '.') < 0));
   const net = two ? undefined : money.find((c) => HEAD.amount.test(c.name) && /\bnet[oa]?\b/i.test(c.name))?.i; // комиссия уже вычтена
   const amount = two ? -1 : [net, by(money, 'amount'), signed?.i, money.find((c) => decimalOf(c.cells))?.i, money[0]?.i].find((i) => i >= 0) ?? -1;
-  const words = cols.filter((c) => !dates.includes(c) && !most(c.cells, isMoney));
+  // Номера вроде 48d7fcf1-24fd-4b6b — тоже не описание, даже если столбец называется Reference
+  const words = cols.filter((c) => !dates.includes(c) && !most(c.cells, isMoney) && !most(c.cells, isCode));
   // Служебные слова вроде available_money — не описание
   const size = (c) => c.cells.reduce((n, s) => n + (s.includes('_') ? 0 : s.length), 0);
   const text = by(words, 'text') >= 0 ? by(words, 'text') : words.reduce((a, c) => (!a || size(c) > size(a) ? c : a), null)?.i ?? -1;
@@ -135,7 +137,7 @@ const extra = (data, cols) => {
   const at = (i) => data.map((r) => r[i] ?? '');
   if (!(cols.text >= 0) || data.length < 10 || new Set(at(cols.text)).size > data.length / 10) return [];
   const used = new Set(Object.values(cols));
-  return Array.from({ length: Math.max(...data.map((r) => r.length)) }, (_, i) => i).filter((i) => !used.has(i) && at(i).some(Boolean) && !at(i).some((s) => isDate(s) || isMoney(s)));
+  return Array.from({ length: Math.max(...data.map((r) => r.length)) }, (_, i) => i).filter((i) => !used.has(i) && at(i).some(Boolean) && !at(i).some((s) => isDate(s) || isMoney(s)) && new Set(at(i)).size > 1);
 };
 /** Строки выписки со знаком: плюс — пришло, минус — списано. bad — строки, которые прочитать не удалось. balance — остаток после строки. */
 export const lines = ({ data }, { cols, order, flip }) => {
