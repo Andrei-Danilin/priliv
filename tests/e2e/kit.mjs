@@ -144,7 +144,9 @@ export const mk = async (o = {}) => {
   const Locator = Object.getPrototypeOf(p.locator('html'));
   if (!Locator.revealed) {
     Locator.revealed = true;
-    for (const act of ['click', 'fill', 'selectOption', 'scrollIntoViewIfNeeded', 'waitFor']) { const own = Locator[act]; Locator[act] = async function (...args) { if (!args[0]?.state) await this.first().evaluate(reveal); return own.apply(this, args); }; }
+    // Страница могла в этот миг уйти на вход в Google и обратно: тогда ищем уже на новой
+    const show = (el) => el.evaluate(reveal).catch((e) => { if (!/context was destroyed/.test(e.message)) throw e; return show(el); });
+    for (const act of ['click', 'fill', 'selectOption', 'scrollIntoViewIfNeeded', 'waitFor']) { const own = Locator[act]; Locator[act] = async function (...args) { if (!args[0]?.state) await show(this.first()); return own.apply(this, args); }; }
   }
   for (const act of ['click', 'fill', 'selectOption']) p[act] = (sel, ...args) => p.locator(sel).first()[act](...args);
   p.on('pageerror', (e) => errors.push(e.message));
