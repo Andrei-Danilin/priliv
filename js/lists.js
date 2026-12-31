@@ -24,15 +24,18 @@ export const tabs = (key, label, parts) => {
     ${parts.map((p) => `<div class="panel" data-panel="${p.id}" ${p.id === on ? '' : 'hidden'}>${p.body}</div>`).join('')}</div>`;
 };
 
+/** Строка, которую можно перетащить (js/drag.js). Список вокруг неё — rows() с drag. */
+export const movable = (id, html) => html.replace('<li', () => `<li data-key="${esc(id)}"`);
 /**
  * Список строк `<li>`. Длинный показан началом, остальное открывает кнопка.
  * must — для каждой строки, что её нельзя скрывать: просрочено, выпало из прогноза, требует решения.
+ * drag — в каком списке запомнить порядок строк movable() после перетаскивания.
  */
-export const rows = (key, items, { must = [], cls = 'rows' } = {}) => {
+export const rows = (key, items, { must = [], cls = 'rows', drag = '' } = {}) => {
   const hide = (i) => items.length > FULL && i >= SHORT && !must[i];
   const rest = items.filter((x, i) => hide(i)).length;
   const open = unfolded.has(key);
-  return `<ul class="${cls}">${items.map((x, i) => (hide(i) ? x.replace('<li', `<li data-rest ${open ? '' : 'hidden'}`) : x)).join('')}</ul>${rest > 0 ? `<button type="button" class="btn ghost" data-unfold="${esc(key)}" aria-expanded="${open}">${label(open, rest)}</button>` : ''}`;
+  return `<ul class="${cls}"${drag ? ` data-order="${esc(drag)}"` : ''}>${items.map((x, i) => (hide(i) ? x.replace('<li', `<li data-rest ${open ? '' : 'hidden'}`) : x)).join('')}</ul>${rest > 0 ? `<button type="button" class="btn ghost" data-unfold="${esc(key)}" aria-expanded="${open}">${label(open, rest)}</button>` : ''}`;
 };
 /** Группа, которая раскрывается нажатием: раскрытая остаётся такой и после правки записи. first — открыта сразу, cls — ещё один класс. */
 export const fold = (key, head, body, first, cls = '') => `<details class="group ${cls}" data-fold="${esc(key)}" ${folds.get(key) ?? first ? 'open' : ''}><summary class="row">${head}</summary>${body}</details>`;

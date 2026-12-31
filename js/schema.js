@@ -294,6 +294,10 @@ export const TYPES = {
     },
     check: placed,
   },
+  order: {
+    label: 'Порядок списка', system: true,
+    fields: { ids: list('text', 'Записи по порядку', { req: true, hint: 'id записей. Какой это список, видно по id самой записи: order-expense, order-income, order-transfer, order-subs' }) },
+  },
   log: {
     label: 'Журнал правок агента', system: true,
     fields: {
