@@ -118,7 +118,7 @@ export default {
     for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
       const p = await fresh(o); const text = () => S(p).innerText(); const title = (t) => p.locator('#sheet h2', { hasText: t }).waitFor();
       const move = (id, day, dir, amt, type) => ({ memberId: '777', currency: 'USDT', ioDirection: dir, txnAmt: amt, createTime: String(Date.parse(`${day}T12:00:00Z`) / 1000), showBusiTypeEn: type, descriptionEn: type, currcCursor: id });
-      Object.assign(bybit, { readOnly: 0, balance: '440', list: [move('2', '2026-12-24', 'O', '100', 'Withdraw <b>'), move('1', '2026-12-22', 'I', '40', 'Deposit')] });
+      Object.assign(bybit, { site: k === 'dark' ? 'eu' : 'com', readOnly: 0, balance: '440', list: [move('2', '2026-12-24', 'O', '100', 'Withdraw <b>'), move('1', '2026-12-22', 'I', '40', 'Deposit')] });
       await restore(p, [{ id: 'sv', type: 'service', kind: 'cash', name: 'Дом' }, { id: 'a', type: 'account', name: 'Биржа', currency: 'USDT', opening: 500 }, { id: 'n', type: 'account', name: 'Песо', currency: 'ARS', opening: 0, serviceId: 'sv' },
         { id: 't1', type: 'tx', kind: 'income', date: '2026-12-22', accountId: 'a', amount: 40, category: 'Прочее' }]);
       await p.click('nav [data-go=home]'); await p.click('main .btn[data-act=statements]'); await title('Сверка с банком'); await p.click('#sheet [data-bybit=key]'); await title('Bybit');

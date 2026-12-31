@@ -20,11 +20,11 @@ export const bybitForm = (app) => {
   const { form } = sheet({
     title: 'Bybit', save: own ? 'Сохранить' : 'Подключить',
     body: `<p class="note">Приложение само заберёт движения и остаток счёта Funding: через него идут P2P, пополнения и выводы. Торговый счёт (Unified) не читается.</p>
-      <ol class="note"><li>Открой на Bybit <a href="https://www.bybit.com/app/user/api-management" ${pages}>управление ключами</a> и создай ключ «System-generated».</li><li>Выбери доступ «Read-Only» и права на чтение раздела «Assets».</li><li>IP-адрес не привязывай: у телефона он меняется. Такой ключ живёт около трёх месяцев, приложение напомнит о замене.</li></ol>
+      <ol class="note"><li>Открой управление ключами на том сайте, где лежат деньги: <a href="https://www.bybit.com/app/user/api-management" ${pages}>bybit.com</a> или <a href="https://www.bybit.eu/app/user/api-management" ${pages}>bybit.eu</a>. Ключи одного сайта на другом не работают.</li><li>Создай ключ «System-generated» с доступом «Read-Only» и правом на чтение раздела «Assets».</li><li>IP-адрес не привязывай: у телефона он меняется. Такой ключ живёт около трёх месяцев, приложение напомнит о замене.</li></ol>
       ${input('Ключ', 'key', '', 'type="password" autocomplete="off"', saved)}
       ${input('Секрет', 'secret', '', 'type="password" autocomplete="off"', saved || 'Bybit показывает его один раз. Хранится только на этом устройстве, зашифрован твоим паролем.')}
       ${coins.map((c) => { const list = accountsIn(app, c); return select(`Счёт ${c}`, `acc_${c}`, [...list.map((a) => [a.id, a.name]), ['', 'Не загружать']], now[c] ?? (!own && list.length === 1 ? list[0].id : '')); }).join('')}
-      ${own?.expires ? `<p class="note">Ключ действует до ${dayYear(own.expires)}.</p>` : ''}`,
+      ${own?.expires ? `<p class="note">Ключ bybit.${esc(own.site)} действует до ${dayYear(own.expires)}.</p>` : ''}`,
     onSave: async (v) => {
       const [key, secret] = [v.key.trim(), v.secret.trim()];
       if (!!key !== !!secret || (!own && !key)) throw new Error('Вставь и ключ, и секрет');

@@ -20,14 +20,20 @@ const info = (o) => ok({ readOnly: 1, expiredAt: '2027-03-20T10:00:00Z', ...o })
 test('подпись совпадает с HMAC-SHA256 из Node, время берётся у биржи', async () => {
   assert.equal(await sign('секрет', 'текст'), createHmac('sha256', 'секрет').update('текст').digest('hex'));
   const [got, asked] = await net(() => info(), () => checkKey(own));
-  assert.deepEqual(got, { expires: '2027-03-20' });
+  assert.deepEqual(got, { expires: '2027-03-20', site: 'com' });
   const h = asked[1].headers; assert.ok(Math.abs(h['X-BAPI-TIMESTAMP'] - Date.now() - 5000) < 1000);
   assert.equal(h['X-BAPI-SIGN'], createHmac('sha256', 's1').update(`${h['X-BAPI-TIMESTAMP']}k1${h['X-BAPI-RECV-WINDOW']}`).digest('hex')); assert.ok(!JSON.stringify([...asked]).includes('s1"'));
 });
 test('ключ с правом торговли не принимаем, бессрочный — без даты, ошибки по-русски', async () => {
   await assert.rejects(net(() => info({ readOnly: 0 }), () => checkKey(own)), /не только читать/);
-  assert.deepEqual((await net(() => info({ expiredAt: '1970-01-01T00:00:00Z' }), () => checkKey(own)))[0], { expires: '' });
+  assert.deepEqual((await net(() => info({ expiredAt: '1970-01-01T00:00:00Z' }), () => checkKey(own)))[0], { expires: '', site: 'com' });
   for (const [code, text] of [[10002, /Часы/], [10003, /не знает/], [10004, /секрет/], [33004, /истёк/], [99999, /99999/]]) await assert.rejects(net(() => ({ retCode: code }), () => checkKey(own)), text);
+});
+test('ключ с bybit.eu: сайт находится сам, дальше запросы идут только туда', async () => {
+  const eu = (url) => (url.host !== 'api.bybit.eu' ? { retCode: 10003 } : url.pathname.endsWith('query-api') ? info() : url.pathname.endsWith('balance') ? ok({ balance: [{ coin: 'USDT', walletBalance: '1' }] }) : ok({ list: [] }));
+  const [got] = await net(eu, () => checkKey(own)); assert.equal(got.site, 'eu');
+  const [, asked] = await net(eu, () => readFunding({ ...own, ...got }, { USDT: D.localToday() })); assert.ok(asked.every((x) => x.url.host === 'api.bybit.eu'));
+  const [, once] = await net(() => ({ retCode: 10004 }), () => checkKey(own).catch(() => 0)); assert.ok(once.every((x) => x.url.host === 'api.bybit.com'));
 });
 test('движения: недели, страницы, без повторов, номера владельца и чужих монет', async () => {
   const day = (n) => D.addDays(D.localToday(), n);

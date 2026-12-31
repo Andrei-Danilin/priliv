@@ -27,7 +27,7 @@ export const reset = async () => {
   clean(gh, { file: null, sha: 0, inbox: null, docs: new Map() });
   clean(gemini, { answer: null, asked: [] });
   clean(claude, { replies: [], asked: [] });
-  clean(bybit, { key: 'KEY1', secret: 'SECRET1', readOnly: 1, expires: '2027-01-02T00:00:00Z', list: [], balance: '0', asked: [] });
+  clean(bybit, { site: 'com', key: 'KEY1', secret: 'SECRET1', readOnly: 1, expires: '2027-01-02T00:00:00Z', list: [], balance: '0', asked: [] });
   clean(gd, { files: new Map(), n: 0, deny: false, life: 3600, logins: [], tokens: 0 });
 };
 export const stop = async () => { await browser.close(); srv.close(); };
@@ -68,13 +68,13 @@ export const mk = async (o = {}) => {
   const j = (r, status, b) => r.fulfill({ status, headers: cors, contentType: 'application/json', body: JSON.stringify(b ?? {}) });
   await c.route('https://open.er-api.com/**', (r) => j(r, 200, { rates: { EUR: 0.934, RUB: 82.4, ARS: 1630, BRL: 5.4 } }));
   await c.route('https://dolarapi.com/**', (r) => j(r, 200, [{ casa: 'cripto', compra: 1744, venta: 1750 }, { casa: 'blue', compra: 1685, venta: 1705 }]));
-  await c.route('https://api.bybit.com/**', (r) => {
+  await c.route(/^https:\/\/api\.bybit\.(com|eu)\//, (r) => {
     const q = r.request(); const url = new URL(q.url()); const h = q.headers();
     if (q.method() === 'OPTIONS') return j(r, 200);
     const ok = (result, o) => j(r, 200, { retCode: 0, result, ...o });
     if (url.pathname === '/v5/market/time') return ok({}, { time: START });
     bybit.asked.push(url.pathname);
-    if (h['x-bapi-api-key'] !== bybit.key) return j(r, 200, { retCode: 10003 });
+    if (h['x-bapi-api-key'] !== bybit.key || url.host !== `api.bybit.${bybit.site}`) return j(r, 200, { retCode: 10003 });
     const sign = createHmac('sha256', bybit.secret).update(`${h['x-bapi-timestamp']}${bybit.key}${h['x-bapi-recv-window']}${url.search.slice(1)}`).digest('hex');
     if (sign !== h['x-bapi-sign']) return j(r, 200, { retCode: 10004 });
     if (url.pathname === '/v5/user/query-api') return ok({ readOnly: bybit.readOnly, expiredAt: bybit.expires });
