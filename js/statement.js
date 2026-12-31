@@ -137,7 +137,7 @@ const extra = (data, cols) => {
   const at = (i) => data.map((r) => r[i] ?? '');
   if (!(cols.text >= 0) || data.length < 10 || new Set(at(cols.text)).size > data.length / 10) return [];
   const used = new Set(Object.values(cols));
-  return Array.from({ length: Math.max(...data.map((r) => r.length)) }, (_, i) => i).filter((i) => !used.has(i) && at(i).some(Boolean) && !at(i).some((s) => isDate(s) || isMoney(s)) && new Set(at(i)).size > 1);
+  return Array.from({ length: Math.max(...data.map((r) => r.length)) }, (_, i) => i).filter((i) => !used.has(i) && at(i).some(Boolean) && !at(i).some((s) => isDate(s) || isMoney(s)) && !most(at(i), isCode) && new Set(at(i)).size > 1);
 };
 /** Строки выписки со знаком: плюс — пришло, минус — списано. bad — строки, которые прочитать не удалось. balance — остаток после строки. */
 export const lines = ({ data }, { cols, order, flip }) => {
