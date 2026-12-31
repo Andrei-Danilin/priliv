@@ -8,6 +8,7 @@ import { rows } from './lists.js';
 import { guessCategory, remindDate } from './hints.js';
 import { repeatFields, repeatInputs, readRepeat } from './repeat.js';
 import { duePreset, factPreset, lastPayment, readRule } from './entry.js';
+import { saveRule } from './link.js';
 import { accOpts, budgetOf, groupInput, readGroup, remindBlock, KEPT } from './parts.js';
 import { whoKit } from './who.js';
 import { txForm } from './txform.js';
@@ -189,7 +190,7 @@ export const ruleForm = (app, { rule, kind = 'expense', preset, fact, kinds, fol
       const again = more; more = false;
       if (again && !group.id) throw new Error('Впиши группу: она объединит все части');
       const next = readRule({ state, rule, kind: r.kind, v, id: rule?.id ?? uid(), today: app.today });
-      app.commit((x) => remind.save(D.put(D.putAll(x, [...group.add, ...kit.added(next.people)]), D.reschedule(rule, next, app.today)), { ruleId: next.id }), 'План обновлён');
+      app.commit((x) => remind.save(saveRule(D.putAll(x, [...group.add, ...kit.added(next.people)]), rule, next, app.today), { ruleId: next.id }), 'План обновлён');
       // Условия из прочитанного проверяет владелец, когда запись, к которой они относятся, уже есть
       const reviews = helper?.reviews({ ruleId: next.id }) ?? [];
       if (!reviews.length && !again) return true;

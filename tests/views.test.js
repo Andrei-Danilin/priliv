@@ -49,3 +49,12 @@ test('«плюс» добавляет то, что открыто на экра�
   assert.deepEqual(at({ tab: 'reminders' }), ['Напоминание', 'remind', undefined]);
   assert.deepEqual(at({ tab: 'plan', state: build() }), ['Счёт', 'account', undefined]);
 });
+
+test('план: оплаченная раньше срока запись уходит из списка с датой оплаты, пауза остаётся', () => {
+  const r = (id, name, o = {}) => ({ id, type: 'rule', kind: 'expense', name, amount: 10, currency: 'USD', accountId: 'u', freq: 'once', interval: 1, start: '2026-12-31', category: 'Дом', ...o });
+  const s = build(usd, r('a', 'Ждёт'), r('b', 'Подарок'), r('c', 'Пропуск', { skips: ['2026-12-31'] }), r('d', 'Пауза', { paused: true }),
+    { id: 't', type: 'tx', kind: 'expense', date: '2026-12-25', accountId: 'u', amount: 10, category: 'Дом', ruleId: 'b', ruleDate: '2026-12-31' });
+  const [list, past] = plan({ state: s, today }).split('Оплачено и закончилось: 2');
+  for (const n of ['Ждёт', 'Пауза']) assert.ok(list.includes(n) && !past.includes(n), n);
+  assert.match(past, /Подарок[\s\S]*оплачено 25 дек[\s\S]*Пропуск[\s\S]*пропущено/); assert.ok(!list.includes('Подарок'));
+});

@@ -8,6 +8,7 @@ import { receiptFill, transferFill } from './fill.js';
 import { frequent, lastLike, lastWay, transferHints, remindDate } from './hints.js';
 import { REPEAT, schedule, nextRepeat } from './repeat.js';
 import { exact, feeSource, isAhead, leftOut, lossText, readTx, saveTx, taxCurrencies, taxLaws, transferSums, withRepeat } from './entry.js';
+import { choices, eventKey, eventOf, openEvents, relink, suggest } from './link.js';
 import { accOpts, budgetOf, groupInput, readGroup, remindBlock, KEPT } from './parts.js';
 import { whoKit } from './who.js';
 
@@ -95,6 +96,46 @@ const exchangeBlock = (state, { linked, sample, cur, nameOf }) => {
   return { html, update, read };
 };
 
+// ---------- связь с планом ----------
+/** Поле «По плану» и подсказка о похожей записи. t.ruleId у новой операции — её открыли из плана, эту связь здесь не меняют. */
+const planBlock = (state, { tx, t, today, cur }) => {
+  const fixed = !tx && eventOf(state, t);
+  const events = fixed || tx?.adjust ? [] : openEvents(state, today, tx);
+  const was = eventKey(eventOf(state, tx));
+  const by = (key) => events.find((p) => eventKey(p) === key) ?? null;
+  const text = (p) => `${D.ruleTitle(state, p.rule)}, ${day(p.date)}`;
+  const sumOf = (p) => `${num(p.amount)} ${p.rule.currency}`;
+  let kind = null; let like = null; let extra = [];
+  /** Выбранное событие. undefined — связь не меняли. */
+  const read = (v) => (fixed || tx?.adjust || (v.due ?? '') === was ? undefined : by(v.due));
+  const update = (v, form, later) => {
+    if (fixed) return;
+    const el = form.elements.due;
+    const draw = () => {
+      const list = choices(events, v.kind, extra);
+      const on = list.some((p) => eventKey(p) === v.due) ? v.due : '';
+      el.innerHTML = [['', 'Не из плана'], ...list.map((p) => [eventKey(p), `${text(p)}, ${sumOf(p)}`])].map(([k, x]) => `<option value="${esc(k)}">${esc(x)}</option>`).join('');
+      el.value = v.due = on;
+    };
+    if (kind === null) v.due = was;
+    if (kind !== v.kind) { kind = v.kind; extra = [was]; draw(); }
+    showIf(form, '[data-due]', !later && el.options.length > 1);
+    like = v.due || later || v.repeat ? null : suggest(state, events, { ...v, amount: D.parseNum(v.amount) });
+    if (like && !extra.includes(eventKey(like))) { extra.push(eventKey(like)); draw(); }
+    const p = later ? null : by(v.due);
+    const other = p && v.due !== was && !D.isApprox(p.rule) && cur(v.accountId) === p.rule.currency && Math.abs(D.parseNum(v.amount) - p.amount) > 0.005;
+    form.querySelector('[data-planned]').textContent = p ? `По плану: ${text(p)}.${other ? ` Там ${sumOf(p)}, запись закроется целиком.` : ''}` : '';
+    const offer = form.querySelector('[data-like-plan]');
+    offer.hidden = !like;
+    offer.textContent = like ? `Это из плана: ${text(like)}` : '';
+  };
+  return {
+    top: `<p class="note" data-planned>${fixed ? `По плану: ${esc(text(fixed))}.` : ''}</p>${fixed ? '' : '<button type="button" class="btn ghost" data-like-plan hidden></button>'}`,
+    field: fixed ? '' : `<div data-due>${select('По плану', 'due', [], '')}</div>`,
+    update, read, take: () => like,
+  };
+};
+
 // ---------- операция ----------
 /** Куда, сколько пришло, курс, способ и комиссия. from и to — выбранные счета, last — прошлая операция того же вида. */
 const transferFields = (state, { tx, t, from, to, last, feeFrom, feeOpts }) => `<div data-t>${chips('На счёт', 'toAccountId', [...accOpts(state), ...withGone(state, tx?.toAccountId)], to)}
@@ -136,6 +177,7 @@ export const txForm = (app, { tx, kind = 'expense', preset, due, sample, done, f
   const purse = D.list(state, 'service').find((x) => x.kind === 'cash') ?? { id: uid(), type: 'service', name: 'Наличные', kind: 'cash' };
   const newCash = due && t.kind === 'expense' && !cash ? { id: uid(), name: D.bankAccountName(purse.name, due.currency), currency: due.currency, opening: 0 } : null;
   const cur = (id) => (id === NEW ? newCash?.currency : D.get(state, id)?.currency) ?? '';
+  const planned = planBlock(state, { tx, t, today: app.today, cur });
   const exchange = exchangeBlock(state, { linked, sample, cur, nameOf: (id) => (id === NEW ? newCash.name : D.get(state, id)?.name ?? 'удалённый счёт') });
   let amountTouched = !due;
   // Подсказки только для новой записи: у старой всё уже выбрано владельцем
@@ -221,6 +263,7 @@ export const txForm = (app, { tx, kind = 'expense', preset, due, sample, done, f
       ${helper.html}
       ${usual.length ? `<fieldset class="f" data-usual><legend>Как раньше</legend><div class="chips">${usual.map((x, i) => `<button type="button" data-like="${i}" data-kind="${x.kind}">${esc(x.note)}</button>`).join('')}</div></fieldset>` : ''}
       ${chips('Счёт', 'accountId', [...accOpts(state), ...withGone(state, tx?.accountId), ...(newCash ? [[NEW, `${newCash.name}, новый счёт`]] : [])], from)}
+      ${planned.top}
       ${transferFields(state, { tx, t, from, to, last, feeFrom, feeOpts })}
       ${incomeFields(t, laws, fxCurs)}
       ${tx?.adjust ? `<div data-adjust>${check('Это выравнивание', 'adjust', true, 'Разница после правки остатка. Сними отметку, если это обычная операция. Остаток счёта от этого не изменится.')}</div>` : ''}
@@ -230,6 +273,7 @@ export const txForm = (app, { tx, kind = 'expense', preset, due, sample, done, f
       <div data-w>${who.html}<p class="note" data-left role="status"></p></div>
       ${tx && D.canSplit(state, tx) ? '<button type="button" class="btn ghost" data-cut>Разделить на части</button>' : ''}
       ${input('Дата', 'date', t.date, 'type="date" required')}<p class="note" data-ahead></p>
+      ${planned.field}
       ${canRepeat ? `<div data-r>${select('Повторять', 'repeat', REPEAT, '')}<p class="note" data-next></p></div>` : ''}
       ${input('Заметка', 'note', t.note, 'maxlength="120" autocomplete="off" list="notes"')}<datalist id="notes">${notes.map((n) => `<option value="${esc(n)}"></option>`).join('')}</datalist>
       ${remind.html}`,
@@ -254,7 +298,8 @@ export const txForm = (app, { tx, kind = 'expense', preset, due, sample, done, f
         if (way) { setChip(form, 'route', way); v.route = way; }
       }
       const later = isAhead(v, tx, app.today);
-      const within = v.kind === 'expense' && !v.repeat && !t.ruleId && budgetOf(state, { category: v.category || 'Другое', date: v.date }, v.group, t.groupId);
+      planned.update(v, form, later);
+      const within = v.kind === 'expense' && !v.repeat && !t.ruleId && !v.due && budgetOf(state, { category: v.category || 'Другое', date: v.date }, v.group, t.groupId);
       form.querySelector('[type=submit]').textContent = later ? 'Запланировать' : 'Сохранить';
       form.querySelector('header h2').textContent = later ? 'В план' : title;
       form.querySelector('[data-ahead]').textContent = !later ? '' : `Этот день ещё не наступил, поэтому запись уйдёт в план. ${v.kind === 'income' ? 'Когда деньги придут' : v.kind === 'transfer' ? 'Когда переведёшь' : 'Когда оплатишь'}, отметь её галочкой.${within ? ` Сумма войдёт в «${within.name}».` : ''}`;
@@ -285,7 +330,7 @@ export const txForm = (app, { tx, kind = 'expense', preset, due, sample, done, f
       const [c1, c2] = form.querySelectorAll('[data-cur]');
       c1.textContent = cur(v.accountId) || (due?.currency ?? ''); c2.textContent = cur(v.toAccountId);
       if (canRepeat) {
-        showIf(form, '[data-r]', v.kind !== 'transfer');
+        showIf(form, '[data-r]', v.kind !== 'transfer' && !v.due); // у записи плана повтор свой
         const next = v.repeat && v.date ? nextRepeat({ ...schedule(v.repeat), start: v.date }, app.today) : null;
         form.querySelector('[data-next]').textContent = next ? `Следующий раз ${dayYear(next)}. Изменить или остановить можно в «Плане».` : '';
       }
@@ -299,7 +344,10 @@ export const txForm = (app, { tx, kind = 'expense', preset, due, sample, done, f
       const group = v.kind === 'transfer' || ruled ? { add: [] } : readGroup(state, v.group, t.groupId);
       if (v.kind !== 'transfer') { v.partial = left(v).length > 0; Object.assign(v, who.read(v)); }
       v.groupId = ruled ? t.groupId : group.id;
-      const read = readTx({ state, tx, t, v, id: tx?.id ?? uid(), accountId, today: app.today, currencyOf: cur });
+      const event = later ? undefined : planned.read(v);
+      if (event) v.repeat = '';
+      const entered = readTx({ state, tx, t, v, id: tx?.id ?? uid(), accountId, today: app.today, currencyOf: cur });
+      const read = event === undefined ? entered : relink(state, entered, event);
       const swap = v.kind === 'expense' && v.via && !later ? exchange.read(v, accountId) : null;
       if (swap) read.exchangeId = swap.id;
       const { tx: next, rule } = v.repeat && v.kind !== 'transfer' ? withRepeat(read, { freq: v.repeat, currency: cur(v.accountId), today: app.today, id: uid(), later }) : { tx: read };
@@ -322,10 +370,14 @@ export const txForm = (app, { tx, kind = 'expense', preset, due, sample, done, f
   who.bind(s.form);
   helper.bind(s.form);
   s.form.addEventListener('click', (e) => {
-    const b = e.target.closest('[data-like],[data-got],[data-fee]');
+    const b = e.target.closest('[data-like],[data-like-plan],[data-got],[data-fee]');
     if (!b) return;
     const { form } = s; const el = form.elements;
-    if (b.dataset.like) {
+    if ('likePlan' in b.dataset) {
+      const p = planned.take();
+      el.due.value = eventKey(p);
+      if (p.rule.category && el.kind.value === 'expense' && !chosen.category) { setChip(form, 'category', p.rule.category); chosen.category = true; }
+    } else if (b.dataset.like) {
       const like = usual[b.dataset.like];
       el.note.value = like.note;
       if (like.category) { setChip(form, 'category', like.category); chosen.category = true; }

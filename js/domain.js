@@ -767,10 +767,10 @@ export const pending = (state, today, to) => {
   return out.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.rule.name.localeCompare(b.rule.name)));
 };
 
-/** id действующих записей плана. Разовая действует, пока её не отметили, даже если день уже прошёл. due — pending() на год вперёд, если он уже посчитан. */
-export const activeRules = (state, today, due = pending(state, today, addMonths(today, 12))) => {
-  const open = new Set([...due.map((p) => p.rule.id), ...orphanRules(state, today).map((r) => r.id)]);
-  return new Set(list(state, 'rule').filter((r) => !r.paused && !(r.end && r.end < today) && (r.freq !== 'once' || r.start > today || open.has(r.id))).map((r) => r.id));
+/** id действующих записей плана. Разовая действует, пока её не отметили: день мог уже пройти, а оплатить могли и заранее. */
+export const activeRules = (state, today) => {
+  const done = doneSet(state, today);
+  return new Set(list(state, 'rule').filter((r) => !r.paused && !(r.end && r.end < today) && (r.freq !== 'once' || openDates(r, done, r.start).length > 0)).map((r) => r.id));
 };
 
 // ---------- напоминания ----------

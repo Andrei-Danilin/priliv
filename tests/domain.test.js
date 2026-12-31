@@ -547,3 +547,10 @@ test('курс сделки: удобное направление, без сп�
   assert.deepEqual(D.dealRate(10, 'GEL', 5, 'USD', r), { rate: 2, cur: 'GEL', per: 'USD' });
   for (const a of [[1, 'USD', 1, 'USD'], [1, undefined, 1, 'USD'], [0, 'USD', 1, 'EUR'], [1, 'USD', NaN, 'EUR']]) assert.equal(D.dealRate(...a, r), null);
 });
+
+test('разовая запись, оплаченная раньше срока, сразу перестаёт быть действующей', () => {
+  const r = (id, start, o) => ({ id, type: 'rule', kind: 'expense', name: id, amount: 10, currency: 'USD', accountId: 'a', freq: 'once', interval: 1, start, ...o });
+  const s = [{ id: 'a', type: 'account', name: 'A', currency: 'USD', opening: 0 }, r('paid', '2026-12-31'), r('skipped', '2026-12-31', { skips: ['2026-12-31'] }), r('open', '2026-12-31'), r('late', '2026-12-01'), r('far', '2029-01-01'),
+    { id: 't', type: 'tx', kind: 'expense', date: '2026-12-26', accountId: 'a', amount: 10, category: 'Другое', ruleId: 'paid', ruleDate: '2026-12-31' }].reduce((x, i) => D.put(x, i, 1), D.emptyState());
+  assert.deepEqual([...D.activeRules(s, '2026-12-26')].sort(), ['far', 'late', 'open']);
+});

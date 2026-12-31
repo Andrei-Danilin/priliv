@@ -1,4 +1,5 @@
 import * as D from './domain.js';
+import { closedAs } from './link.js';
 import { webUrl } from './schema.js';
 import { esc, money, about, num, fine, round, pct, day, dayHuman, dayYear, spanName, monthName, periodName, plural, inBank, freqText, loadHead, loadRow, rateLine } from './format.js';
 import { aheadNote, filingData, fromReserve, lackNote, missingNote, noticeBlock, partOf, tick, tips } from './notices.js';
@@ -239,6 +240,8 @@ const planGist = ({ state, today, by = '', months = 6, gist = '1' }, live, { inc
     <dl class="facts">${fact('Приходит в месяц', income)}${fact('Уходит в месяц', expense)}${subs.length ? fact('из них подписки', month, `<small>${about(month * 12, base)} в год</small>`) : ''}${fact(rest < 0 ? 'Не хватает' : 'Остаётся', Math.abs(rest))}</dl>
     ${fold('plan-how', '<span class="main">Как посчитано</span>', tips(planHow(by, months)), false, 'how')}` : ''}</section>`;
 };
+/** Чем закрыта запись: оплачена, пропущена или вышел срок. */
+const closedNote = (state, r) => { const x = closedAs(state, r); return `<small>${x.state === 'paid' ? `${{ income: 'пришло', expense: 'оплачено', transfer: 'переведено' }[r.kind]} ${dayYear(x.date)}` : x.state === 'skipped' ? 'пропущено' : x.date ? `закончилось ${dayYear(x.date)}` : 'закончилось'}</small>`; };
 export const plan = (app) => {
   const { state, today, months = 6, find } = app;
   const by = byOf(app);
@@ -247,8 +250,9 @@ export const plan = (app) => {
   const orphans = new Set(D.orphanRules(state, today).map((r) => r.id));
   const due = D.pending(state, today, D.addMonths(today, 12));
   const next = Object.fromEntries(due.map((p) => [p.rule.id, p.date]).reverse()); // ближайшая неотмеченная дата
-  const live = D.activeRules(state, today, due);
+  const live = D.activeRules(state, today);
   const active = (r) => live.has(r.id);
+  const closed = (r) => !active(r) && !r.paused;
   const of = D.grouper(state);
   const when = (r) => next[r.id] ?? '9';
   const total = (kind) => D.monthlyTotal(state, rules.filter((r) => r.kind === kind && active(r)), today);
@@ -261,7 +265,7 @@ export const plan = (app) => {
     const b = r.freq === 'budget' && active(r) ? D.budgetMonth(state, r, D.monthOf(today), today) : null;
     const link = siteLink(r);
     const rough = D.isApprox(r);
-    return `<li${link ? ' class="linked"' : ''}><button class="row ${active(r) ? '' : 'off'}" data-act="rule" data-id="${esc(r.id)}"><span class="main">${esc(r.name)}<small>${r.byGroup ? 'лимит на всю группу' : freqText(r)}, ${kind === 'transfer' ? `${accName(state, r.accountId)} → ${accName(state, r.toAccountId)}` : payFrom(state, r)}${r.paused ? ', на паузе' : ''}</small>${who ? `<small>${who}</small>` : ''}${orphans.has(r.id) ? '<em>не в прогнозе, выбери счёт</em>' : ''}${b ? `<small>потрачено ${num(b.spent)} из ${num(b.planned)} ${esc(r.currency)}</small><progress max="${b.planned}" value="${Math.min(b.spent, b.planned)}" class="${b.spent > b.planned ? 'over' : ''}">${pct(b.spent / b.planned * 100)}</progress>` : ''}${partly[r.id] ? `<small>потрачено ${num(partly[r.id].spent)} ${esc(r.currency)}, осталось ≈ ${num(partly[r.id].amount)}</small>` : ''}${rough && r.note ? `<small>${esc(r.note)}</small>` : ''}</span><span class="amt ${kind}">${rough ? '≈ ' : sign[kind]}${money(D.amountAt(r, today), r.currency)}</span></button>${link}</li>`;
+    return `<li${link ? ' class="linked"' : ''}><button class="row ${active(r) ? '' : 'off'}" data-act="rule" data-id="${esc(r.id)}"><span class="main">${esc(r.name)}<small>${r.byGroup ? 'лимит на всю группу' : freqText(r)}, ${kind === 'transfer' ? `${accName(state, r.accountId)} → ${accName(state, r.toAccountId)}` : payFrom(state, r)}${r.paused ? ', на паузе' : ''}</small>${closed(r) ? closedNote(state, r) : ''}${who ? `<small>${who}</small>` : ''}${orphans.has(r.id) ? '<em>не в прогнозе, выбери счёт</em>' : ''}${b ? `<small>потрачено ${num(b.spent)} из ${num(b.planned)} ${esc(r.currency)}</small><progress max="${b.planned}" value="${Math.min(b.spent, b.planned)}" class="${b.spent > b.planned ? 'over' : ''}">${pct(b.spent / b.planned * 100)}</progress>` : ''}${partly[r.id] ? `<small>потрачено ${num(partly[r.id].spent)} ${esc(r.currency)}, осталось ≈ ${num(partly[r.id].amount)}</small>` : ''}${rough && r.note ? `<small>${esc(r.note)}</small>` : ''}</span><span class="amt ${kind}">${rough ? '≈ ' : sign[kind]}${money(D.amountAt(r, today), r.currency)}</span></button>${link}</li>`;
   };
   const must = (r) => orphans.has(r.id) || next[r.id] < today;
   /** Записи вкладки: сначала группы, потом остальное. Пустую группу показываем в расходах, иначе её было бы не найти. */
@@ -281,10 +285,13 @@ export const plan = (app) => {
   };
   // Примерные траты стоят среди обычных расходов, их отличает знак ≈
   const group = (kind, hint) => {
-    const rs = rules.filter((r) => r.kind === kind && (!D.isSubscription(r) || of(r)) && fits(r)).sort((a, b) => active(b) - active(a) || when(a).localeCompare(when(b)) || a.name.localeCompare(b.name));
+    const all = rules.filter((r) => r.kind === kind && (!D.isSubscription(r) || of(r)) && fits(r)).sort((a, b) => active(b) - active(a) || when(a).localeCompare(when(b)) || a.name.localeCompare(b.name));
+    // Закрытое ждать нечего: оно лежит отдельно, поиск раскрывает его сам
+    const [rs, past] = [all.filter((r) => !closed(r)), all.filter(closed)];
     const items = planItems(kind, rs);
     return { n: rs.length, body: `<section>
-      ${kind === 'transfer' ? '' : `<button class="btn ghost" data-act="group" data-kind="${kind}">Добавить составной ${kind === 'income' ? 'доход' : 'расход'}</button>`}${rulesSum(state, today, rs, active)}${items.length ? rows(`plan-${kind}`, items.map((x) => x.html), { must: items.map((x) => x.must) }) : `<p class="note">${none || hint}</p>`}</section>` };
+      ${kind === 'transfer' ? '' : `<button class="btn ghost" data-act="group" data-kind="${kind}">Добавить составной ${kind === 'income' ? 'доход' : 'расход'}</button>`}${rulesSum(state, today, rs, active)}${items.length ? rows(`plan-${kind}`, items.map((x) => x.html), { must: items.map((x) => x.must) }) : past.length ? '' : `<p class="note">${none || hint}</p>`}
+      ${past.length ? `<details class="more" ${isFinding(find) ? 'open' : ''}><summary>Оплачено и закончилось: ${past.length}</summary>${rows(`plan-past-${kind}`, past.map((r) => line(kind)(r)))}</details>` : ''}</section>` };
   };
   if (!D.list(state, 'account').length) return `<h1 class="title">План</h1>${empty('Сначала нужны счета', 'Доходы и расходы привязаны к счёту, на который они приходят.', '<button class="btn" data-act="account">Добавить счёт</button>')}`;
   // Запись с удалённым счётом не должна прятаться за соседней вкладкой
