@@ -253,6 +253,10 @@ export const TYPES = {
       from: date('Начало периода', { kinds: ['statement'], req: true }), to: date('Конец периода', { kinds: ['statement'], req: true }),
       original: text('Где лежит оригинал', { private: true, hint: 'Папка или ссылка. Сам файл прикладывается отдельно, запись file' }),
       hash: text('Отпечаток файла', { owner: true, hint: 'Ставит приложение при загрузке, чтобы не принять файл дважды' }),
+      opening: num('Остаток на начало', { kinds: ['statement'], min: undefined, owner: true }), closing: num('Остаток на конец', { kinds: ['statement'], min: undefined, owner: true, hint: 'Остаток в банке на конец периода, с ним сверяется счёт' }),
+      since: date('Сверка с', { kinds: ['statement'], owner: true, hint: 'Строки раньше этого дня в сверку не входят' }), open: bool('Сверка не закончена', { kinds: ['statement'], owner: true }),
+      feed: pick('Загружено напрямую', { bybit: 'Bybit' }, { kinds: ['statement'], owner: true }),
+      lines: { t: 'lines', label: 'Строки выписки', kinds: ['statement'], private: true, owner: true, hint: '{ date, amount, text, ok }. Пока сверка открыта — все, после закрытия — не расписанные и последний день' },
       keep: bool('Загрузка не меняла остаток', { kinds: ['statement'], owner: true, hint: 'Начальный остаток счёта сдвинут на сумму операций из выписки' }),
     },
     check: placed,
@@ -262,6 +266,14 @@ export const TYPES = {
     fields: {
       docId: ref('doc', 'Документ', { req: true }), name: text('Имя файла', { req: true }), mime: text('Тип файла', { req: true }),
       size: num('Размер, байт', { req: true, int: true }), hash: text('Отпечаток SHA-256', { req: true }),
+    },
+  },
+  format: {
+    label: 'Формат выписки', system: true,
+    fields: {
+      name: NAME, roles: { t: 'roles', label: 'Столбцы', req: true, hint: 'Что лежит в столбце и как он называется: { date, text, amount, … }' },
+      order: pick('Порядок в дате', { dmy: 'День, месяц, год', mdy: 'Месяц, день, год' }), flip: bool('Плюс означает списание'),
+      accountIds: list('ref', 'Счета', { to: 'account', hint: 'По одному на валюту: следующая выписка попадёт на них сама' }),
     },
   },
   term: {
@@ -344,6 +356,8 @@ const OK = {
   list: (v, f) => Array.isArray(v) && v.every((x) => OK[f.of](x, {})),
   people: (v) => Array.isArray(v) && v.length > 0 && v.every((p) => isObj(p) && typeof p.id === 'string' && !!p.id && (p.amount === undefined || (isNum(p.amount) && p.amount > 0)))
     && new Set(v.map((p) => p.id)).size === v.length && new Set(v.map((p) => p.amount === undefined)).size === 1,
+  lines: (v) => Array.isArray(v) && v.every((l) => isObj(l) && isDate(l.date) && isNum(l.amount) && typeof l.text === 'string'),
+  roles: (v) => isObj(v) && Object.values(v).every((x) => typeof x === 'string' && !!x) && !!v.date && !!(v.amount || v.debit || v.credit),
   due: (v) => isObj(v) && Number.isInteger(v.year) && isDate(v.date),
   fx: (v) => isObj(v) && Object.entries(v).every(([c, x]) => isCurrency(c) && isNum(x) && x > 0),
   draft: (v) => isObj(v) && Object.entries(v).every(([k, x]) => { const f = Object.hasOwn(TYPES.tx.fields, k) && TYPES.tx.fields[k]; return !!f && OK[f.t](x, f); }),

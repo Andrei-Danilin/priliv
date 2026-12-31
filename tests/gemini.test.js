@@ -1,9 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { askAi } from '../js/ai.js';
-import { termChanges, statementTable, tariffTask, tariffValues, pageUrl, TERMS } from '../js/tasks.js';
+import { termChanges, tariffTask, tariffValues, pageUrl, TERMS } from '../js/tasks.js';
 import { prepare } from '../js/changes.js';
-import { lines } from '../js/statement.js';
 import * as D from '../js/domain.js';
 
 const today = '2026-12-26';
@@ -50,12 +49,6 @@ test('срок не датой остаётся словами, длинное �
   const rows = prepare(state, got); assert.deepEqual(rows.flatMap((r) => r.errors), []); const [, a, b, c, d, n] = rows.map((r) => r.after);
   assert.deepEqual([a.from, a.text], [undefined, 'SWIFT. Действует с: 1 October 2026']); assert.equal(b.text, 'SWIFT. Действует с: 2026-10-01. Действует по: 2026-01-01'); assert.deepEqual([c.from, c.to, c.text], ['2026-01-01', '2026-12-31', 'SWIFT']);
   assert.deepEqual([d.text.length, d.text.at(-1), d.quote], [1000, '…', 'q'.repeat(300)]); assert.equal(n.text.length, 4000);
-});
-test('выписка: суммы не искажаются, остатки сверяются', () => {
-  const rows = [{ date: '2026-12-01', text: 'A', amount: -1500, currency: 'USD' }, { date: '2026-12-02', text: null, amount: 0.12345678, currency: null }, { date: '2026-12-03', text: 'B', amount: 1.005, currency: 'USD' }, { date: 'x', text: 'C', amount: 5, currency: null }];
-  const { found, off } = statementTable({ opening: 2000, closing: 506.13, rows }); const { out, bad } = lines(found, { cols: found.cols, order: 'dmy' });
-  assert.deepEqual(out.map((r) => r.amount), [-1500, 0.12345678, 1.005]); assert.equal(bad, 1); assert.equal(off, 0);
-  assert.equal(statementTable({ opening: 2000, closing: 600, rows }).off, -93.87); assert.equal(statementTable({ opening: null, closing: 1, rows }).off, null); assert.throws(() => statementTable({ rows: [] }), /не нашлось/);
 });
 test('тариф по ссылке: запрос без лишнего, значения проверяются', async () => {
   const task = tariffTask({ name: 'USDT', network: 'Solana', from: 'USDT', to: 'ARS' });

@@ -30,7 +30,7 @@ export default {
     gh.down = true; await look(); await two.locator('#sheet [data-save]').waitFor(); await shutAll(two);
     await papers(two); await two.locator('#sheet [data-doc]', { hasText: 'Договор' }).click(); await two.locator('#sheet [data-file]', { hasText: 'фото' }).click(); await two.locator('#sheet .err', { hasText: 'GitHub ответил 500' }).waitFor(); gh.down = false; await shutAll(two);
     // выписка сохраняет исходник, удаление документа убирает его и на GitHub
-    await papers(one); await one.click('#sheet [data-new=csv]'); await one.setInputFiles('#sheet [name=file]', { name: 'x.csv', mimeType: 'text/csv', buffer: Buffer.from('Date;Amount;Text\n2026-12-20;-5;Кофе\n2026-12-21;-7;Чай\n') }); await one.click('#sheet [type=submit]'); await one.locator('#sheet h2', { hasText: 'Проверь строки' }).waitFor(); await one.click('#sheet [type=submit]');
+    await papers(one); await one.click('#sheet [data-new=csv]'); await one.setInputFiles('#sheet [name=files]', { name: 'x.csv', mimeType: 'text/csv', buffer: Buffer.from('Date;Amount;Text\n2026-12-20;-5;Кофе\n2026-12-21;-7;Чай\n') }); await one.click('#sheet [type=submit]'); await one.locator('#sheet h2', { hasText: 'Проверь выписку' }).waitFor(); await one.click('#sheet [type=submit]'); await one.locator('#sheet [data-end]').waitFor(); await one.click('#sheet [data-close]');
     await one.locator('#sheet [data-doc]', { hasText: 'Выписка' }).click(); await one.locator('#sheet [data-file]', { hasText: 'x.csv' }).waitFor(); await one.click('#sheet [data-close]');
     await one.locator('#sheet [data-doc]', { hasText: 'Договор' }).click(); await one.click('#sheet [data-del]'); await one.click('#sheet [data-del]'); await shutAll(one);
     for (let i = 0; gh.docs.size !== 1 && i < 150; i++) await one.waitForTimeout(100);
@@ -169,5 +169,46 @@ export default {
     await p.locator('#toast:not(.on)').waitFor({ state: 'attached' }); gh.cut = true; await acc(p, 'Четыре', '9'); await p.waitForTimeout(3500); assert.equal(await S(p).isVisible(), false); assert.equal(await p.locator('.sync.wait').count(), 1);
     await p.emulateMedia({ colorScheme: 'dark' }); await p.click('#sync'); await failed(p).waitFor(); assert.match(await S(p).innerText(), /уйдут сами/); await shot(p, '93-sync-offline-dark');
     n = gh.sha; await p.click('#sheet [data-close]'); gh.cut = false; await p.evaluate(() => window.dispatchEvent(new Event('online'))); await toast(p).waitFor(); assert.equal(gh.sha, n + 1); await shot(p, '94-sync-toast-dark');
+  },
+  'смена пароля: GitHub, исходники, второе устройство, обрыв': async () => {
+    const NEW = 'мята кресло туман якорь'; const THIRD = 'якорь туман кресло мята';
+    const connect = async (p) => { await p.click('.gear'); await p.click('[data-x=github]'); await p.fill('#sheet [name=owner]', 'me'); await p.fill('#sheet [name=token]', 't0k'); await save(p); await p.locator('.sync.ok').waitFor(); };
+    const change = async (p, pw) => { await p.click('.gear'); await p.click('[data-x=password]'); await p.fill('#sheet [name=password]', pw); await p.fill('#sheet [name=again]', pw); await p.click('#sheet [type=submit]'); };
+    const enter = async (p, pw) => { await p.locator('#sheet h2', { hasText: 'Пароль от данных' }).waitFor(); await p.fill('#sheet [name=password]', pw); await p.click('#sheet [type=submit]'); await p.locator('.sync.ok').waitFor(); };
+    const salts = () => new Set([gh.file, ...gh.docs.values()].map((x) => JSON.parse(Buffer.from(x, 'base64')).salt));
+    const doc = async (p) => { await p.click('nav [data-go=home]'); await p.locator('main [data-act=account]', { hasText: 'Один' }).click(); await p.click('#sheet [data-papers]'); await tab(p, 'docs'); };
+    const one = await fresh(); await acc(one, 'Один', '1000');
+    await doc(one); await addPaper(one, 'docs'); await one.fill('#sheet [name=name]', 'Договор'); await one.fill('#sheet [name=date]', '2020-05-01'); await one.setInputFiles('#sheet [name=files]', { name: 'д.txt', mimeType: 'text/plain', buffer: Buffer.from('секрет') }); await one.click('#sheet [type=submit]'); await one.locator('#sheet [data-doc]').waitFor(); await shutAll(one);
+    // без подключения пароль меняется на устройстве, исходник открывается
+    await one.click('.gear'); await one.click('[data-x=password]'); await one.fill('#sheet [name=password]', '123456789012345'); await one.click('#sheet [type=submit]'); await one.locator('#sheet .err', { hasText: 'легко подобрать' }).waitFor();
+    await one.click('#sheet [data-random]'); await one.locator('#sheet [data-made]', { hasText: 'KeePass' }).waitFor(); assert.match(await one.inputValue('#sheet [name=password]'), /^\S{29}$/); await shot(one, '90-password');
+    await one.click('#sheet [type=submit]'); await one.locator('#sheet .err', { hasText: 'не совпадают' }).waitFor(); await shutAll(one);
+    await change(one, 'первый временный пароль'); await one.locator('#toast.on', { hasText: 'Пароль изменён' }).waitFor(); await shutAll(one);
+    const read = async (p) => { await doc(p); await p.locator('#sheet [data-doc]').click(); await p.locator('#sheet [data-file]').click(); const [d] = await Promise.all([p.waitForEvent('download'), p.click('#sheet [data-save]')]); assert.equal(fs.readFileSync(await d.path(), 'utf8'), 'секрет'); await shutAll(p); };
+    await read(one); await one.reload(); await one.locator('.now').waitFor(); await read(one);
+    // GitHub: второе устройство подключено и ничего не знает о смене
+    await connect(one); for (let i = 0; gh.docs.size < 1 && i < 100; i++) await one.waitForTimeout(100); await one.locator('.sync.ok').waitFor();
+    const two = await mk({ colorScheme: 'dark' }); await two.goto(U); await shot(two, '91-password-new-dark', true); await two.click('[data-g=join]'); await two.fill('[name=owner]', 'me'); await two.fill('[name=token]', 't0k'); await two.fill('[name=password]', 'первый временный пароль'); await two.locator('#gate .check span').first().click(); await two.click('#gate [type=submit]'); await two.locator('.sync.ok').waitFor();
+    // GitHub не ответил: пароль прежний, ввод на месте
+    gh.down = true; const was = [...salts()]; await change(one, NEW); await one.locator('#sheet .err', { hasText: 'GitHub ответил 500' }).waitFor(); assert.deepEqual([...salts()], was); gh.down = false;
+    await one.click('#sheet [type=submit]'); await one.locator('#toast.on', { hasText: 'Пароль изменён' }).waitFor(); await shutAll(one); await one.locator('.sync.ok').waitFor();
+    assert.equal(salts().size, 1); assert.notEqual([...salts()][0], was[0]);
+    await read(one); await acc(one, 'После', '5');
+    await two.locator('main').waitFor(); await acc(two, 'Со второго', '7'); await enter(two, NEW); assert.match(await main(two), /Со второго/); await read(two);
+    // вход: прежний пароль не подходит, новый открывает
+    await one.click('.gear'); await one.click('[data-x=lock]'); await one.locator('#gate [name=password]').waitFor(); await one.fill('[name=password]', PW); await one.click('#gate [type=submit]'); await one.locator('#gate .err', { hasText: 'не подошёл' }).waitFor();
+    await one.fill('[name=password]', NEW); await one.locator('#gate .check span').first().click(); await one.click('#gate [type=submit]'); await one.locator('.sync.ok').waitFor(); assert.match(await main(one), /После/); assert.match(await main(one), /Со второго/);
+    // приложение закрыли сразу после записи на GitHub: устройство спросит новый пароль, всё на месте
+    let closed; const halted = new Promise((ok) => { closed = ok; }); gh.halt = async () => { gh.halt = null; closed(); };
+    await change(one, THIRD); await halted; await one.reload(); await enter(one, THIRD); assert.match(await main(one), /После/); await read(one); assert.equal(salts().size, 1);
+  },
+  'смена пароля: Google Drive и два устройства': async () => {
+    const NEW = 'мята кресло туман якорь';
+    const one = await fresh(); await acc(one, 'Один', '1000'); await one.click('.gear'); await one.click('[data-x=google]'); await one.locator('.sync.ok').waitFor();
+    const two = await mk(); await two.goto(U); await two.click('[data-g=drive]'); await two.fill('[name=password]', PW); await two.locator('#gate .check span').first().click(); await two.click('#gate [type=submit]'); await two.locator('.sync.ok').waitFor(); await acc(two, 'Два', '5'); await two.waitForTimeout(3500); assert.equal(gd.files.size, 2);
+    await one.click('.gear'); await one.click('[data-x=password]'); await one.fill('#sheet [name=password]', NEW); await one.fill('#sheet [name=again]', NEW); await one.click('#sheet [type=submit]'); await one.locator('#toast.on', { hasText: 'Пароль изменён' }).waitFor(); await shutAll(one); await one.locator('.sync.ok').waitFor();
+    assert.match(await main(one), /Два/); assert.equal(gd.files.size, 1);
+    await acc(two, 'Три', '7'); await two.locator('#sheet h2', { hasText: 'Пароль от данных' }).waitFor(); await two.fill('#sheet [name=password]', NEW); await two.click('#sheet [type=submit]'); await two.locator('.sync.ok').waitFor(); assert.equal(gd.files.size, 2);
+    await one.reload(); await one.locator('.sync.ok').waitFor(); await one.locator('main >> text=Три').waitFor(); assert.equal(gd.files.size, 2);
   },
 };

@@ -20,7 +20,7 @@ test('CSP не ослаблена, список внешних адресов п
   const rules = Object.fromEntries(csp.split(';').map((r) => r.trim().split(/\s+/)).map(([k, ...v]) => [k, v.join(' ')]));
   assert.deepEqual(rules, {
     'default-src': "'none'", 'script-src': "'self'", 'style-src': "'self'", 'img-src': "'self' data:",
-    'connect-src': "'self' https://api.github.com https://www.googleapis.com https://open.er-api.com https://dolarapi.com https://api.anthropic.com https://generativelanguage.googleapis.com",
+    'connect-src': "'self' https://api.github.com https://www.googleapis.com https://open.er-api.com https://dolarapi.com https://api.bybit.com https://api.bybit.eu https://api.anthropic.com https://generativelanguage.googleapis.com",
     'manifest-src': "'self'", 'worker-src': "'self'", 'base-uri': "'none'", 'form-action': "'none'",
   });
 });
@@ -38,7 +38,7 @@ test('политика конфиденциальности публикуетс
   const page = read('privacy.html');
   assert.match(read('.github/workflows/pages.yml'), /cp -r [^\n]*\bprivacy\.html\b/);
   assert.match(page, /default-src 'none'; style-src 'self'; img-src 'self'/); assert.doesNotMatch(page, /<script|style=/);
-  for (const part of page.split('<section id="en"')) for (const word of ['GitHub', 'Google Drive', 'Gemini', 'open.er-api.com', 'dolarapi.com', 'drive.file']) assert.ok(part.includes(word), word);
+  for (const part of page.split('<section id="en"')) for (const word of ['GitHub', 'Google Drive', 'Gemini', 'open.er-api.com', 'dolarapi.com', 'api.bybit.com', 'api.bybit.eu', 'drive.file']) assert.ok(part.includes(word), word);
 });
 
 test('в js/config.js только открытый Client ID, без секрета Google', () => {

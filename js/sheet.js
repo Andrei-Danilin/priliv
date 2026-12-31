@@ -109,11 +109,11 @@ export const sheet = ({ title, body, save = 'Сохранить', onSave, onDele
  * Ожидание агента: экран закрыт, видно, что работа идёт и сколько уже прошло. run(signal) — сама работа.
  * Возвращает её результат или null, если нажали «Отменить»: запрос тогда обрывается, ответ уже не нужен.
  */
-export const busy = async (form, what, run) => {
+export const busy = async (form, what, run, note = 'Длинный документ может занять несколько минут. ') => {
   const control = new AbortController();
   const under = [...form.children]; const last = document.activeElement;
   const cover = Object.assign(document.createElement('div'), { className: 'busy' });
-  cover.innerHTML = `<i class="spin" aria-hidden="true"></i><p role="status"><b>${esc(what)}</b></p><p class="note">Прошло <span data-past>0:00</span>. Длинный документ может занять несколько минут. Не закрывай приложение.</p><button type="button" class="btn ghost" data-stop>Отменить</button>`;
+  cover.innerHTML = `<i class="spin" aria-hidden="true"></i><p role="status"><b>${esc(what)}</b></p><p class="note">Прошло <span data-past>0:00</span>. ${esc(note)}Не закрывай приложение.</p><button type="button" class="btn ghost" data-stop>Отменить</button>`;
   const stop = cover.querySelector('[data-stop]');
   const stopped = new Promise((done) => { stop.onclick = () => { control.abort(); done(null); }; });
   const start = performance.now();

@@ -141,12 +141,12 @@ test('план с удалённым счётом находится, пока �
   assert.deepEqual(D.orphanRules(s, '2026-12-26'), []);
   assert.deepEqual(D.orphanRules(D.remove(s, 'u'), '2026-12-26').map((r) => r.id).sort(), ['budget', 'in', 'month', 'year']);
 });
-test('выписка: остаток на сегодня не меняется, удаление возвращает всё как было', () => {
+test('выписка прежних версий: удаление возвращает всё как было', () => {
   const s = build(usd, { id: 'old', type: 'tx', kind: 'expense', date: '2026-12-01', accountId: 'u', amount: 50 });
   const txs = [{ id: 'x1', type: 'tx', kind: 'income', date: '2026-12-02', accountId: 'u', amount: 300, docId: 'd' }, { id: 'x2', type: 'tx', kind: 'expense', date: '2026-12-03', accountId: 'u', amount: 20, docId: 'd' }];
   const doc = (keep) => ({ id: 'd', type: 'doc', kind: 'statement', accountId: 'u', keep });
   const on = (x) => D.balances(x, '2026-12-26').u;
-  const kept = D.addStatement(s, doc(true), txs, '2026-12-26', 2); const moved = D.addStatement(s, doc(false), txs, '2026-12-26', 2);
+  const add = (o, keep) => [doc(keep), ...txs].reduce((x, i) => D.put(x, i, 2), D.put(s, { ...usd, opening: o }, 2)); const kept = add(720, true); const moved = add(1000, false);
   assert.equal(on(kept), 950); assert.equal(on(moved), 1230);
   for (const x of [kept, moved]) { const back = D.removeStatement(x, 'd', '2026-12-26', 3); assert.equal(on(back), 950); assert.deepEqual(D.list(back, 'tx').map((t) => t.id), ['old']); assert.equal(D.get(back, 'u').opening, 1000); }
 });

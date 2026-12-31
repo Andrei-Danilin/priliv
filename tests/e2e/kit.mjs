@@ -1,7 +1,7 @@
 // Общее для сквозных сценариев: мобильный Chromium, имитация GitHub, Google, Claude, Gemini и курсов, частые действия.
 // У каждого процесса свой браузер, свой сервер и свои имитации, поэтому сценарии не мешают друг другу.
 import { chromium } from 'playwright';
-import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import assert from 'node:assert/strict'; import { once } from 'node:events';
+import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import assert from 'node:assert/strict'; import { once } from 'node:events'; import { createHmac } from 'node:crypto';
 import { deriveVault, seal, open } from '../../js/crypto.js';
 import { emptyState, put } from '../../js/domain.js';
 const root = path.resolve(import.meta.dirname, '../..');
@@ -18,6 +18,7 @@ export const claude = {}; // replies — [блоки ответа, stop_reason]
 export const giveKey = async (p, use, key) => { await p.locator('#sheet .seg span', { hasText: use === 'claude' ? 'Claude' : 'Gemini' }).click(); await p.fill(`#sheet [name=key_${use}]`, key); await p.click('#sheet [type=submit]'); };
 // Google: вход и Drive. deny — пользователь нажал «Отмена», life — срок токена в секундах
 export const gd = {};
+export const bybit = {}; // список движений, остаток и ключ, который биржа примет
 export const errors = [];
 /** Каждый сценарий начинает с чистых имитаций и не зависит от порядка. */
 const clean = (o, first) => { for (const k of Object.keys(o)) delete o[k]; Object.assign(o, first); };
@@ -26,6 +27,7 @@ export const reset = async () => {
   clean(gh, { file: null, sha: 0, inbox: null, docs: new Map() });
   clean(gemini, { answer: null, asked: [] });
   clean(claude, { replies: [], asked: [] });
+  clean(bybit, { site: 'com', key: 'KEY1', secret: 'SECRET1', readOnly: 1, expires: '2027-01-02T00:00:00Z', list: [], balance: '0', asked: [] });
   clean(gd, { files: new Map(), n: 0, deny: false, life: 3600, logins: [], tokens: 0 });
 };
 export const stop = async () => { await browser.close(); srv.close(); };
@@ -40,12 +42,45 @@ const reveal = (el) => {
 export const tab = (p, id) => p.click(`[data-tab=${id}]`);
 // Суммы и даты сценария посчитаны для этого дня. Часы страницы идут от него, иначе тест сломается в следующем месяце.
 export const START = Date.parse('2026-12-26T15:00:00Z');
+/** Git внутри GitHub: смена пароля пишет все файлы одним коммитом. gh.halt — выполнить сразу после записи, вместо ответа. */
+const git = async (j, r, q) => {
+  const at = q.url().split('/git/')[1]; const b = q.method() === 'GET' ? null : q.postDataJSON(); const id = at.split('/').at(-1);
+  const docs = [...gh.docs.keys()].map((name) => ({ path: name, type: 'blob', sha: `doc:${name}` }));
+  if (q.method() === 'GET') {
+    if (at.startsWith('ref/')) return j(r, 200, { object: { sha: `c${gh.sha}` } });
+    if (at.startsWith('commits/')) return j(r, 200, { tree: { sha: 'root' } });
+    if (at === 'trees/root') return j(r, 200, { sha: 'root', tree: [{ path: 'data.enc.json', type: 'blob', sha: `data${gh.sha}` }, ...(gh.inbox ? [{ path: 'inbox.enc.json', type: 'blob', sha: 'inbox' }] : []), ...(docs.length ? [{ path: 'files', type: 'tree', sha: 'files' }] : [])] });
+    if (at === 'trees/files') return j(r, 200, { sha: 'files', tree: docs });
+    return j(r, 200, { content: id === 'inbox' ? gh.inbox : id.startsWith('doc:') ? gh.docs.get(id.slice(4)) : gh.file });
+  }
+  if (at === 'blobs') { gh.made = [...gh.made ?? [], Buffer.from(b.content).toString('base64')]; return j(r, 201, { sha: String(gh.made.length - 1) }); }
+  if (at === 'trees') { gh.next = b.tree; return j(r, 201, { sha: 't' }); }
+  if (at === 'commits') { gh.parent = b.parents[0]; return j(r, 201, { sha: 'n' }); }
+  if (gh.parent !== `c${gh.sha}`) return j(r, 422);
+  for (const f of gh.next) { const x = gh.made[f.sha]; if (f.path === 'data.enc.json') gh.file = x; else if (f.path === 'inbox.enc.json') gh.inbox = x; else gh.docs.set(f.path.slice(6), x); }
+  gh.sha++;
+  if (gh.halt) { await gh.halt(); return undefined; }
+  return j(r, 200);
+};
 export const mk = async (o = {}) => {
   const c = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, locale: 'ru-RU', timezoneId: 'America/Argentina/Buenos_Aires', ...o });
   const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
   const j = (r, status, b) => r.fulfill({ status, headers: cors, contentType: 'application/json', body: JSON.stringify(b ?? {}) });
   await c.route('https://open.er-api.com/**', (r) => j(r, 200, { rates: { EUR: 0.934, RUB: 82.4, ARS: 1630, BRL: 5.4 } }));
   await c.route('https://dolarapi.com/**', (r) => j(r, 200, [{ casa: 'cripto', compra: 1744, venta: 1750 }, { casa: 'blue', compra: 1685, venta: 1705 }]));
+  await c.route(/^https:\/\/api\.bybit\.(com|eu)\//, (r) => {
+    const q = r.request(); const url = new URL(q.url()); const h = q.headers();
+    if (q.method() === 'OPTIONS') return j(r, 200);
+    const ok = (result, o) => j(r, 200, { retCode: 0, result, ...o });
+    if (url.pathname === '/v5/market/time') return ok({}, { time: START });
+    bybit.asked.push(url.pathname);
+    if (h['x-bapi-api-key'] !== bybit.key || url.host !== `api.bybit.${bybit.site}`) return j(r, 200, { retCode: 10003 });
+    const sign = createHmac('sha256', bybit.secret).update(`${h['x-bapi-timestamp']}${bybit.key}${h['x-bapi-recv-window']}${url.search.slice(1)}`).digest('hex');
+    if (sign !== h['x-bapi-sign']) return j(r, 200, { retCode: 10004 });
+    if (url.pathname === '/v5/user/query-api') return ok({ readOnly: bybit.readOnly, expiredAt: bybit.expires });
+    if (url.pathname === '/v5/asset/fundinghistory') { const [a, b] = ['createTimeFrom', 'createTimeTo'].map((k) => Number(url.searchParams.get(k))); return ok({ nextPageCursor: '', list: bybit.list.filter((x) => x.createTime >= a && x.createTime <= b) }); }
+    return ok({ balance: [{ coin: 'USDT', walletBalance: bybit.balance }] });
+  });
   await c.route('https://api.github.com/**', async (r) => {
     const q = r.request();
     if (q.method() === 'OPTIONS') return j(r, 204);
@@ -53,7 +88,8 @@ export const mk = async (o = {}) => {
     if (gh.cut) return r.abort('internetdisconnected');
     if (gh.down) return j(r, 500);
     if (q.headers().authorization !== 'Bearer t0k') return j(r, 401);
-    if (q.url().endsWith('/priliv-data')) return j(r, 200, { private: true });
+    if (q.url().endsWith('/priliv-data')) return j(r, 200, { private: true, default_branch: 'main' });
+    if (q.url().includes('/priliv-data/git/')) return git(j, r, q);
     if (q.url().endsWith('/inbox.enc.json')) { if (q.method() === 'PUT') { gh.inbox = q.postDataJSON().content; return j(r, 200); } return gh.inbox ? j(r, 200, { sha: 'x', content: gh.inbox }) : j(r, 404); }
     if (q.url().endsWith('/contents/files')) return gh.docs.size ? j(r, 200, [...gh.docs.keys()].map((name) => ({ name, sha: name }))) : j(r, 404);
     if (q.url().includes('/contents/files/')) {
@@ -91,10 +127,11 @@ export const mk = async (o = {}) => {
   await c.route('https://www.googleapis.com/**', (r) => {
     const q = r.request(); const u = new URL(q.url()); const id = u.pathname.split('/files/')[1];
     if (q.method() === 'OPTIONS') return j(r, 204);
-    if (q.headers().authorization !== `Bearer g${gd.tokens}`) return j(r, 401);
+    if (!/^Bearer g[1-9]\d*$/.test(q.headers().authorization)) return j(r, 401);
     if (gd.broken) return j(r, 403, { error: { errors: [{ reason: 'accessNotConfigured' }] } });
     if (u.pathname.endsWith('/about')) return j(r, 200, { user: { emailAddress: 'me@example.com' } });
     if (q.method() === 'POST') { const made = `f${++gd.n}`; gd.files.set(made, q.postData().split('\r\n\r\n')[2].split('\r\n')[0]); return j(r, 200, { id: made }); }
+    if (q.method() === 'PATCH' && !u.pathname.startsWith('/upload')) { gd.files.delete(id); return j(r, 200, { id }); }
     if (q.method() === 'PATCH') { gd.files.set(id, q.postData()); return j(r, 200, { id }); }
     if (!id) return j(r, 200, { files: [...gd.files.keys()].reverse().map((x) => ({ id: x })) });
     return gd.files.has(id) ? r.fulfill({ status: 200, headers: cors, body: gd.files.get(id) }) : j(r, 404);

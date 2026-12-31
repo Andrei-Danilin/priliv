@@ -81,13 +81,8 @@ export const removeAccount = (state, id, now = Date.now()) => [...papersOf(state
 
 const sumOn = (state, accountId, txs, today) => txs.filter((t) => t.date <= today).reduce((s, t) => s + effects(state, t).filter(([id]) => id === accountId).reduce((x, [, d]) => x + d, 0), 0);
 const shift = (state, id, by, now) => { const a = get(state, id); return a && by ? put(state, { ...a, opening: (a.opening || 0) + by }, now) : state; };
-/** Операции выписки. doc.keep: остаток на сегодня уже верный, поэтому начальный сдвигается на их сумму. */
-export const addStatement = (state, doc, txs, today, now = Date.now()) => {
-  const next = [doc, ...txs].reduce((s, i) => put(s, i, now), state);
-  return doc.keep ? shift(next, doc.accountId, -sumOn(state, doc.accountId, txs, today), now) : next;
-};
 export const statementTxs = (state, docId) => list(state, 'tx').filter((t) => t.docId === docId);
-/** Отмена загрузки: удаляет выписку и её операции, остаток возвращается к тому, каким был без них. */
+/** Отмена загрузки прежних версий: удаляет выписку и её операции. doc.keep — начальный остаток тогда сдвигали на их сумму, он возвращается. */
 export const removeStatement = (state, docId, today, now = Date.now()) => {
   const doc = get(state, docId);
   const txs = statementTxs(state, docId);

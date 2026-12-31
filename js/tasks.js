@@ -97,14 +97,28 @@ export const fromPages = (got, pages, refused = []) => {
   if (!kept.length && !plan) throw fail('На открытых страницах условий не нашлось. Уточни название, тариф или сайт');
   return { terms: kept, plan, lost: terms.length - kept.length };
 };
+const money = (what) => maybe('number', what);
 export const STATEMENT = {
-  prompt: `Это выписка по счёту. Выпиши все операции по порядку, ни одной не пропуская и не объединяя. Итоги и промежуточные остатки — не операции. ${COMMON}`,
+  prompt: `Это выписка по счёту. Выпиши все операции по порядку, ни одной не пропуская и не объединяя. Счетов или валют несколько — у каждой операции укажи валюту. Итоги и промежуточные остатки — не операции. Отменённые и ещё не проведённые операции не нужны. ${COMMON}`,
   schema: object({
-    opening: maybe('number', 'Остаток на начало периода'), closing: maybe('number', 'Остаток на конец периода'),
+    balances: { type: 'array', description: 'Остатки, как они напечатаны в выписке, по одному на валюту. Сам их не считай', items: object({
+      currency: maybe('string', 'Код валюты, например USD'), opening: money('Остаток на начало периода'), closing: money('Остаток на конец периода'),
+    }) },
     rows: { type: 'array', items: object({
       date: { type: 'string', description: 'Дата операции' }, text: maybe('string', 'Описание из выписки'),
       amount: { type: 'number', description: 'Зачисление больше нуля, списание меньше нуля' }, currency: maybe('string', 'Код валюты счёта, например USD'),
     }) },
+  }),
+};
+const COLS = { date: 'дата операции', text: 'описание: магазин, получатель или назначение', amount: 'сумма со знаком, если она в одном столбце', debit: 'списания, если они отдельно', credit: 'зачисления, если они отдельно', currency: 'валюта', balance: 'остаток после операции', fee: 'комиссия сверх суммы', state: 'статус операции' };
+/** Незнакомая таблица банка: где какой столбец. Уходит sample() из formats.js, её начало и конец. Суммы считает приложение. */
+export const LAYOUT = {
+  prompt: `Это начало и конец таблицы операций из банка: n — номер строки, cells — её ячейки по порядку, с нулевой. Определи, в какой строке названия столбцов и в каком столбце что лежит. Столбца нет или не уверен — null. Операции не переписывай. ${COMMON}`,
+  schema: object({
+    head: { type: ['integer', 'null'], description: 'n строки с названиями столбцов' },
+    ...Object.fromEntries(Object.entries(COLS).map(([k, v]) => [k, { type: ['integer', 'null'], description: `Номер столбца с нуля: ${v}` }])),
+    order: { type: 'string', enum: ['dmy', 'mdy'], description: 'Порядок в дате: dmy — сначала день, mdy — сначала месяц' },
+    flip: { type: 'boolean', description: 'true — в столбце суммы списания записаны с плюсом, как в выписках по картам' },
   }),
 };
 
@@ -188,22 +202,6 @@ export const termChanges = (got, { place, today, text: pasted, by, web, bare }) 
         return { type: 'term', set: { ...filled({ kind, value, unit: value == null ? null : unit, min, max, currency: money ? currency : null, text, warn: cut(warn, 300), from, to, page, url, quote }), ...place, docId: 'doc' } };
       }),
       ...notes.map((n) => fit(n, TYPES.note.fields.text.max)).map(({ name, text, page, quote }) => ({ type: 'note', set: { ...filled({ name, text, page, quote }), ...place, docId: 'doc', source: String(got.name || (pasted ? 'Вставленный текст' : 'Документ')).slice(0, 80), checkedOn: today } }))],
-  };
-};
-
-const plain = (v) => (Number.isFinite(v) ? v.toFixed(Math.abs(v * 100 - Math.round(v * 100)) < 1e-6 ? 2 : 8) : '');
-/** Ответ о выписке → таблица, как после разбора CSV, и сверка с остатками из самой выписки. */
-export const statementTable = (got) => {
-  const rows = array(got?.rows);
-  if (!rows.length) throw fail('Операций в выписке не нашлось');
-  const sum = rows.reduce((s, r) => s + (Number.isFinite(r.amount) ? r.amount : 0), 0);
-  const known = Number.isFinite(got.opening) && Number.isFinite(got.closing);
-  return {
-    found: {
-      names: ['Дата', 'Описание', 'Сумма', 'Валюта'], cols: { date: 0, text: 1, amount: 2, currency: 3, debit: -1, credit: -1 }, order: 'dmy', unsure: false,
-      data: rows.map((r) => [String(r.date ?? ''), String(r.text ?? ''), plain(r.amount), String(r.currency ?? '')]),
-    },
-    off: known ? Math.round((got.opening + sum - got.closing) * 100) / 100 || 0 : null,
   };
 };
 

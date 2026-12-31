@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as D from '../js/domain.js';
 import { problems } from '../js/schema.js';
 import { duePreset, leftOut, readTx, shareMode, sharePeople, withRepeat } from '../js/entry.js';
-import { match } from '../js/statement.js';
+import { compare } from '../js/statement.js';
 import { answer } from '../js/ask.js';
 import { snapshot } from '../js/snapshot.js';
 import { applyChanges, prepare } from '../js/changes.js';
@@ -110,7 +110,7 @@ test('разделить операцию: остаток тот же, выпи�
   assert.deepEqual([...problems(D.get(n, '1')), ...problems(D.get(n, '2'))], []);
   assert.equal(D.canSplit(n, D.get(n, '1')), true);
   const row = { date: '2026-12-21', amount: -128, text: 'gym', currency: 'USD' };
-  assert.equal(match(n, D.get(n, 'u'), [row], today)[0].twin.id, '1'); assert.equal(match(n, D.get(n, 'u'), [{ ...row, amount: -16 }], today)[0].twin, undefined);
+  assert.equal(compare(n, D.get(n, 'u'), [row], today).rows[0].twin.id, '1'); assert.equal(compare(n, D.get(n, 'u'), [{ ...row, amount: -16 }], today).rows[0].twin, undefined);
 });
 test('агент: имена скрыты без разрешения, доли видны', () => {
   const s = make(...base.filter((i) => i.id !== 'b'), person('b', 'Боря', { share: true }), tx('1', { amount: 100, people: [{ id: 'a', amount: 60 }, { id: 'b', amount: 40 }] }));

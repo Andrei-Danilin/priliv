@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
-import { plus, shot, S, shutAll, save, fresh, acc, main, delAcc, pick, restore, savedItems, narrow, out } from '../kit.mjs';
+import { plus, tab, shot, S, shutAll, save, fresh, acc, main, delAcc, pick, restore, savedItems, narrow, out, bybit } from '../kit.mjs';
 
 export default {
   'доходы, декларации и происхождение денег': async () => {
@@ -62,28 +62,82 @@ export default {
       await p.click('nav [data-go=plan]'); assert.equal(await p.locator('main [data-act=rule][data-id]').count(), 1);
     }
   },
-  'выписка CSV: загрузка, повтор, отмена': async () => {
+  'сверка: черновики, закрытие, поздняя запись, следующая выписка': async () => {
     for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
-      const p = await fresh(o); await acc(p, 'Один', '1000');
-      await p.click('[data-act=add]'); await p.fill('#sheet [name=amount]', '4,50'); await p.fill('#sheet [name=date]', '2026-12-20'); await save(p);
-      await p.click('nav [data-go=plan]'); await plus(p, 'income'); await p.fill('#sheet [name=name]', 'Контракт'); await p.fill('#sheet [name=amount]', '500'); await p.fill('#sheet [name=start]', '2026-12-22'); await save(p);
-      const upload = async (text) => { await p.click('nav [data-go=home]'); await p.locator('main [data-act=account]', { hasText: 'Один' }).click(); await p.click('#sheet [data-papers]'); await p.click('#sheet [data-new=csv]'); await p.setInputFiles('#sheet [name=file]', { name: 'x.csv', mimeType: 'text/csv', buffer: Buffer.from(text) }); await p.click('#sheet [type=submit]'); };
-      await upload('просто текст'); await p.locator('#sheet .err:not([hidden])').waitFor(); assert.match(await p.locator('#sheet .err').innerText(), /Не нашёл/); await shutAll(p);
-      const csv = 'Fecha;Concepto;Importe;Saldo\n19/12/2026;Café;-4,50;995,50\n20/12/2026;<b>Tienda</b>;-1.200,00;0\n21/12/2026;Comisión;-3,25;0\n23/12/2026;Cliente;500,00;0\n';
-      await upload(csv); const list = p.locator('#sheet [data-list] li'); await list.nth(3).waitFor();
-      assert.match(await list.nth(0).innerText(), /уже внесено/); assert.match(await list.nth(1).innerText(), /<b>Tienda<\/b>[\s\S]*−1\s200 USD/); assert.match(await list.nth(3).innerText(), /По плану: Контракт/);
-      assert.match(await p.locator('[data-sum]').innerText(), /Отмечено 3 из 4. Комиссии: 3,25 USD/); assert.match(await p.locator('[data-balance]').innerText(), /Сейчас 995,5 USD, после загрузки будет 995,5 USD/);
-      await p.selectOption('#sheet [name=balance]', 'move'); assert.match(await p.locator('[data-balance]').innerText(), /будет 292,25 USD/); await p.selectOption('#sheet [name=balance]', 'keep');
-      await p.setViewportSize({ width: 320, height: 700 }); assert.ok(await p.evaluate(() => { const b = document.querySelector('#sheet .body'); return b.scrollWidth <= b.clientWidth; }), 'выписка@320'); await p.setViewportSize({ width: 390, height: 844 });
-      await shot(p, `28-import-${k}`); await p.click('#sheet summary'); await shot(p, `29-columns-${k}`);
-      // другой столбец суммы пересчитывает строки
-      await p.selectOption('#sheet [name=amount]', { label: 'Saldo' }); assert.match(await p.locator('[data-sum]').innerText(), /Не прочитаны 3 строки/); await p.selectOption('#sheet [name=amount]', { label: 'Importe' });
-      await p.click('#sheet [type=submit]'); await p.locator('#sheet [data-doc]').waitFor(); await shutAll(p);
-      const bal = () => p.locator('main [data-act=account]', { hasText: 'Один' }).innerText(); assert.match(await bal(), /995,5/);
-      assert.equal(await p.locator('.due em', { hasText: 'опаздывает' }).count(), 0); // доход из плана подтверждён выпиской
-      await upload(csv); await list.nth(3).waitFor(); assert.match(await S(p).innerText(), /уже загружали/); assert.match(await p.locator('[data-sum]').innerText(), /Отмечено 0 из 4/); await p.click('#sheet [type=submit]'); assert.match(await p.locator('#sheet .err').innerText(), /хотя бы одну/); await shutAll(p);
-      await p.locator('main [data-act=account]', { hasText: 'Один' }).click(); await p.click('#sheet [data-papers]'); await p.click('#sheet [data-doc]'); await p.click('#sheet [data-del]'); assert.match(await p.locator('#sheet [data-del]').innerText(), /Удалятся и 3 операции/); await p.click('#sheet [data-del]'); await p.locator('#sheet [data-new=csv]').waitFor(); await shutAll(p);
-      assert.match(await bal(), /995,5/); await p.click('nav [data-go=ops]'); assert.doesNotMatch(await main(p), /Tienda/);
+      const p = await fresh(o);
+      await restore(p, [{ id: 'a', type: 'account', name: 'Один <b>', currency: 'USD', opening: 1000 }, { id: 'b', type: 'account', name: 'Два', currency: 'USD', opening: 0 },
+        { id: 't1', type: 'tx', kind: 'expense', date: '2026-12-01', accountId: 'a', amount: 4.5, category: 'Кафе', note: 'Café' }, { id: 't2', type: 'tx', kind: 'expense', date: '2026-12-23', accountId: 'a', amount: 80, category: 'Кафе', note: 'Ещё не в банке' },
+        { id: 't0', type: 'tx', kind: 'expense', date: '2026-12-10', accountId: 'b', amount: 1, category: 'Здоровье', note: 'Farmacia' },
+        { id: 'r', type: 'rule', kind: 'income', name: 'Контракт', amount: 500, currency: 'USD', accountId: 'a', freq: 'once', start: '2026-12-22' }]);
+      const bal = async () => { await p.click('nav [data-go=home]'); return p.locator('main [data-act=account]', { hasText: 'Один' }).innerText(); };
+      const title = (t) => p.locator('#sheet h2', { hasText: t }).waitFor(); const text = () => S(p).innerText();
+      const upload = async (files) => { await p.click('#sheet [data-load]'); await title('Выписки из банка'); await p.setInputFiles('#sheet [name=files]', files.map(([name, body]) => ({ name, mimeType: 'text/csv', buffer: Buffer.from(body) }))); await p.click('#sheet [type=submit]'); };
+      const hub = async () => { await p.click('nav [data-go=home]'); await p.click('main .btn[data-act=statements]'); await title('Сверка с банком'); };
+      await hub(); await upload([['x.csv', 'просто текст']]); await p.locator('#sheet .err', { hasText: 'Не нашёл' }).waitFor(); await p.setInputFiles('#sheet [name=files]', { name: 'x.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1') }); await p.click('#sheet [type=submit]'); await p.locator('#sheet .err', { hasText: 'читает агент' }).waitFor(); await shutAll(p);
+      const csv = 'Fecha;Concepto;Importe;Saldo\n01/12/2026;Café;-4,50;995,50\n19/12/2026;<b>Tienda</b>;-120,00;875,50\n20/12/2026;Farmacia;-20,00;855,50\n21/12/2026;Comisión;-3,25;852,25\n23/12/2026;Cliente;500,00;1.352,25\n';
+      await hub(); await upload([['банк.csv', csv]]); await title('Проверь выписку');
+      assert.match(await text(), /Строки сошлись с остатками/); assert.equal(await p.inputValue('#sheet [name=end0]'), '1 352,25'); await narrow(p, `28-import-${k}`);
+      await p.click('#sheet summary'); await shot(p, `29-columns-${k}`);
+      // другой столбец суммы: видно, что строки не сходятся
+      await p.selectOption('#sheet [name=amount]', { label: 'Saldo' }); assert.match(await p.locator('[data-verdict]').innerText(), /не сходятся/); await p.selectOption('#sheet [name=amount]', { label: 'Importe' }); assert.match(await p.locator('[data-verdict]').innerText(), /сошлись/);
+      await p.click('#sheet [type=submit]'); await p.locator('#sheet .err', { hasText: 'Выбери счёт' }).waitFor(); await p.selectOption('#sheet [name=acc0]', 'a'); await p.click('#sheet [type=submit]'); await title('Один <b>');
+      assert.match(await text(), /В банке на 23 дек[\s\S]*1\s352,25 USD[\s\S]*В «Приливе»[\s\S]*915,5 USD[\s\S]*Разница[\s\S]*\+436,75 USD/); assert.match(await text(), /4 строк нет у меня, 1 операции нет в банке/);
+      assert.deepEqual(await p.locator('#sheet [data-tab] small').allInnerTexts(), ['4', '1', '1']); assert.match(await text(), /<b>Tienda<\/b>/); assert.match(await text(), /Похоже на «Здоровье»/); assert.match(await text(), /По плану: Контракт/); await narrow(p, `30-settle-${k}`);
+      // сама загрузка ничего не записала
+      await shutAll(p); assert.equal(Object.values(await savedItems(p)).filter((x) => x.type === 'tx').length, 3); await shutAll(p); await hub(); await p.locator('#sheet [data-doc]', { hasText: 'Нет у меня: 4' }).click(); await title('Один <b>');
+      await tab(p, 'extra'); assert.match(await text(), /Ещё не в банке/); await tab(p, 'same'); assert.match(await text(), /в банке: Café/); await tab(p, 'missing');
+      // галочка записывает сразу, строка открывает заполненную форму
+      await p.locator('#sheet li', { hasText: 'Cliente' }).locator('[data-quick]').click(); await p.locator('#sheet [data-tab=missing] small', { hasText: '3' }).waitFor();
+      await p.locator('#sheet [data-line]', { hasText: 'Comisión' }).click(); await title('Новая операция'); assert.equal(await p.inputValue('#sheet [name=amount]'), '3,25'); assert.equal(await p.inputValue('#sheet [name=note]'), 'Comisión'); await p.click('#sheet [type=submit]'); await p.locator('#sheet [data-tab=missing] small', { hasText: '2' }).waitFor();
+      await p.click('#sheet [data-end]'); await title('Закрыть сверку'); assert.match(await text(), /Непонятно что[\s\S]*−120 USD[\s\S]*Здоровье[\s\S]*−20 USD[\s\S]*на −140 USD[\s\S]*1\s272,25 USD[\s\S]*Разница −80 USD/); await narrow(p, `31-close-${k}`);
+      await p.click('#sheet [type=submit]'); await title('Сверка с банком'); assert.match(await text(), /Сверено по 23 дек[\s\S]*не расписано −140 USD/); await narrow(p, `32-statements-${k}`); await shutAll(p); assert.match(await bal(), /1\s272,25/);
+      // строку закрытой сверки расписали позже: остаток тот же, общая операция меньше
+      await hub(); await p.locator('#sheet [data-doc]', { hasText: 'Один' }).click(); await p.locator('#sheet [data-quick]').click(); await p.locator('#sheet', { hasText: '−120 USD' }).waitFor(); assert.equal(await p.locator('#sheet [data-line]').count(), 1); assert.match(await p.locator('#sheet [data-file]').innerText(), /банк\.csv/); await shutAll(p); assert.match(await bal(), /1\s272,25/);
+      // тот же файл и следующая выписка вместе; столбцы переставлены, но формат знаком, поэтому вопросов нет
+      await hub(); await upload([['банк.csv', csv], ['ещё.csv', 'Saldo;Nro;Concepto;Fecha;Importe\n1.352,25;7;Cliente;23/12/2026;500,00\n1.272,25;8;Restaurante;24/12/2026;-80,00\n1.262,25;9;Kiosco;25/12/2026;-10,00\n']]);
+      await title('Сверка с банком'); await p.locator('#sheet [data-doc]', { hasText: 'Нет у меня: 1' }).click(); await title('Один <b>'); assert.deepEqual(await p.locator('#sheet [data-tab] small').allInnerTexts(), ['1', '0', '1']); assert.match(await text(), /Разница[\s\S]*−10 USD[\s\S]*Не показано: 1 строка/);
+      // удаление: записанное из выписки остаётся
+      await p.click('#sheet [data-line]'); await p.click('#sheet [type=submit]'); await p.locator('#sheet', { hasText: 'Всё сошлось' }).waitFor(); await p.click('#sheet [data-del]'); assert.match(await p.locator('#sheet [data-del]').innerText(), /операции останутся/); await p.click('#sheet [data-del]'); await title('Сверка с банком'); await shutAll(p);
+      assert.match(await bal(), /1\s262,25/); await p.click('nav [data-go=ops]'); assert.match(await main(p), /Kiosco/);
+    }
+  },
+  'сверка: две валюты в файле, перевод между своими, напоминание': async () => {
+    const p = await fresh(); const old = { type: 'doc', kind: 'statement', name: 'Выписка', from: '2026-10-01', to: '2026-10-31', lines: [] };
+    await restore(p, [{ id: 'a', type: 'account', name: 'Доллары', currency: 'USD', opening: 100 }, { id: 'e', type: 'account', name: 'Евро', currency: 'EUR', opening: 50 }, { id: 'c', type: 'account', name: 'Копилка', currency: 'USD', opening: 0 },
+      { ...old, id: 'd1', accountId: 'a' }, { ...old, id: 'd2', accountId: 'e' }, { ...old, id: 'd3', accountId: 'c' }]);
+    assert.match(await main(p), /Пора сверить с банком: 3 счёта[\s\S]*Сверено по 31 октября/); await p.locator('.strip [data-act=statements]').click();
+    await p.click('#sheet [data-load]'); await p.setInputFiles('#sheet [name=files]', [{ name: 'мульти.csv', mimeType: 'text/csv', buffer: Buffer.from('Date,Description,Amount,Currency,Balance\n2026-12-01,To savings,-40.00,USD,60.00\n2026-12-02,Shop,-5.00,EUR,45.00\n') }, { name: 'копилка.csv', mimeType: 'text/csv', buffer: Buffer.from('Date;Text;Sum;Balance\n2026-12-02;Top up;40;40\n') }]); await p.click('#sheet [type=submit]');
+    await p.locator('#sheet h2', { hasText: 'Проверь' }).waitFor(); assert.equal(await p.locator('#sheet [data-parts] section').count(), 2); await p.selectOption('#sheet [name=acc0]', 'a'); await p.selectOption('#sheet [name=acc1]', 'e'); await p.click('#sheet [type=submit]');
+    await p.locator('#sheet', { hasText: 'копилка.csv' }).waitFor(); await p.selectOption('#sheet [name=acc0]', 'c'); await p.click('#sheet [type=submit]');
+    await p.locator('#sheet h3', { hasText: 'Не закончены' }).waitFor(); assert.equal(await p.locator('#sheet [data-doc]', { hasText: 'Нет у меня: 1' }).count(), 3); await shot(p, '33-many');
+    await p.locator('#sheet [data-doc]', { hasText: 'Копилка' }).first().click(); assert.match(await S(p).innerText(), /Похоже на перевод: Доллары/); await p.click('#sheet [data-quick]'); await p.locator('#sheet', { hasText: 'Всё сошлось' }).waitFor(); await p.click('#sheet [data-close]');
+    assert.equal(await p.locator('#sheet [data-doc]', { hasText: 'Все строки записаны' }).count(), 2); await shutAll(p); assert.match(await main(p), /Сверка не закончена: 3/); await shot(p, '34-notice');
+    const move = Object.values(await savedItems(p)).find((x) => x.kind === 'transfer'); assert.deepEqual([move.accountId, move.toAccountId, move.amount, move.date], ['a', 'c', 40, '2026-12-01']);
+  },
+  'Bybit: ключ только на чтение, загрузка в сверку, вывод как обмен': async () => {
+    for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
+      const p = await fresh(o); const text = () => S(p).innerText(); const title = (t) => p.locator('#sheet h2', { hasText: t }).waitFor();
+      const move = (id, day, dir, amt, type) => ({ memberId: '777', currency: 'USDT', ioDirection: dir, txnAmt: amt, createTime: String(Date.parse(`${day}T12:00:00Z`) / 1000), showBusiTypeEn: type, descriptionEn: type, currcCursor: id });
+      Object.assign(bybit, { site: k === 'dark' ? 'eu' : 'com', readOnly: 0, balance: '440', list: [move('2', '2026-12-24', 'O', '100', 'Withdraw <b>'), move('1', '2026-12-22', 'I', '40', 'Deposit')] });
+      await restore(p, [{ id: 'sv', type: 'service', kind: 'cash', name: 'Дом' }, { id: 'a', type: 'account', name: 'Биржа', currency: 'USDT', opening: 500 }, { id: 'n', type: 'account', name: 'Песо', currency: 'ARS', opening: 0, serviceId: 'sv' },
+        { id: 't1', type: 'tx', kind: 'income', date: '2026-12-22', accountId: 'a', amount: 40, category: 'Прочее' }]);
+      await p.click('nav [data-go=home]'); await p.click('main .btn[data-act=statements]'); await title('Сверка с банком'); await p.click('#sheet [data-bybit=key]'); await title('Bybit');
+      const connect = async (key, secret) => { await p.fill('#sheet [name=key]', key); await p.fill('#sheet [name=secret]', secret); await p.click('#sheet [type=submit]'); }; const err = (t) => p.locator('#sheet .err', { hasText: t }).waitFor();
+      assert.equal(await p.getAttribute('#sheet [name=secret]', 'type'), 'password'); await narrow(p, `35-bybit-key-${k}`);
+      await connect('KEY1', ''); await err('и ключ, и секрет'); await connect('ключ', 'x'); await err('латинские'); await connect('KEY1', 'WRONG'); await err('Проверь секрет'); await connect('KEY1', 'SECRET1'); await err('не только читать');
+      bybit.readOnly = 1; await p.click('#sheet [type=submit]'); await title('Сверка с банком'); assert.match(await text(), /Ключ действует до 2 янв/); await narrow(p, `36-bybit-hub-${k}`);
+      await p.click('#sheet [data-bybit=load]'); await title('Биржа'); assert.match(await text(), /счёт Funding[\s\S]*440 USDT/); assert.match(await text(), /Withdraw <b>[\s\S]*Похоже на обмен: Песо/); assert.equal(await p.locator('#sheet [data-quick]').count(), 0); await narrow(p, `37-bybit-${k}`);
+      // загрузка сама ничего не записала; строка открывает перевод, сколько пришло — вписывает владелец
+      await p.click('#sheet [data-line]'); assert.equal(await p.inputValue('#sheet [name=amount]'), '100'); assert.equal(await p.locator('#sheet [name=toAccountId]:checked + span').innerText(), 'Песо'); await shot(p, `38-bybit-swap-${k}`);
+      await p.fill('#sheet [name=toAmount]', '150000'); await p.click('#sheet [type=submit]'); await p.locator('#sheet', { hasText: 'Всё сошлось' }).waitFor();
+      // ключ переживает перезапуск, на диске и в общих данных его нет открыто; повтор не создаёт вторую сверку
+      await shutAll(p); const kept = JSON.stringify(await savedItems(p)); assert.doesNotMatch(kept, /SECRET1|KEY1|777/); assert.match(await main(p), /Ключ Bybit действует до 2 января/);
+      const disk = await p.evaluate(async () => { const db = await new Promise((ok) => { indexedDB.databases().then(([d]) => { const q = indexedDB.open(d.name); q.onsuccess = () => ok(q.result); }); }); const all = []; for (const n of db.objectStoreNames) all.push(await new Promise((ok) => { const q = db.transaction(n).objectStore(n).getAll(); q.onsuccess = () => ok(q.result); })); return JSON.stringify(all); });
+      assert.doesNotMatch(disk, /SECRET1/);
+      bybit.list.push(move('3', '2026-12-25', 'O', '7', 'P2P')); bybit.balance = '433';
+      await p.locator('.strip', { hasText: 'Ключ Bybit' }).locator('[data-act=statements]').click(); await title('Сверка с банком'); await p.click('#sheet [data-bybit=load]'); await title('Биржа'); assert.deepEqual(await p.locator('#sheet [data-tab] small').allInnerTexts(), ['1', '0', '2']);
+      await shutAll(p); const docs = Object.values(await savedItems(p)).filter((x) => !x.deleted); assert.equal(docs.filter((x) => x.type === 'doc').length, 1); assert.equal(docs.filter((x) => x.type === 'file').length, 1); assert.equal(docs.find((x) => x.kind === 'transfer').toAmount, 150000);
+      await p.click('main .btn[data-act=statements]'); await p.click('#sheet [data-bybit=key]'); await p.click('#sheet [data-del]'); await p.click('#sheet [data-del]'); await p.locator('#sheet', { hasText: 'Подключить Bybit' }).waitFor();
     }
   },
   'подсказки при вводе: как раньше, категория по заметке, сумма и комиссия перевода': async () => {

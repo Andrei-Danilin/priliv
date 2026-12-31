@@ -5,7 +5,8 @@
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { askAi, canSearch, chatAi, searchAi, SERVICES } from '../../js/ai.js';
-import { fromPages, planTask, webTask, statementTable, tariffTask, tariffValues, termChanges, STATEMENT, TERMS } from '../../js/tasks.js';
+import { fromPages, planTask, webTask, tariffTask, tariffValues, termChanges, LAYOUT, STATEMENT, TERMS } from '../../js/tasks.js';
+import { fromLayout, fromPaper, sample, statements } from '../../js/formats.js';
 import { prepare } from '../../js/changes.js';
 import { inText } from '../../js/prepare.js';
 import { hasNumber } from '../../js/conflicts.js';
@@ -97,12 +98,18 @@ export const CASES = {
     };
   },
   'Выписка с фото': async (ask) => {
-    const { found, off } = statementTable(await ask(STATEMENT, { bytes: bytes('statement.jpg'), mime: 'image/jpeg' }));
+    const { parts: [{ lines, off }] } = fromPaper(await ask(STATEMENT, { bytes: bytes('statement.jpg'), mime: 'image/jpeg' }));
     return {
-      'четыре операции, суммы и знаки верны': found.data.map((r) => r[2]).join() === '-42.30,1250.00,-600.00,-4.50',
-      'даты верны': found.data.map((r) => r[0]).join() === '2026-11-03,2026-11-10,2026-11-12,2026-11-28',
+      'четыре операции, суммы и знаки верны': lines.map((r) => r.amount).join() === '-42.3,1250,-600,-4.5',
+      'даты верны': lines.map((r) => r.date).join() === '2026-11-03,2026-11-10,2026-11-12,2026-11-28',
       'сумма сходится с остатками': off === 0,
     };
+  },
+  'Незнакомая таблица банка': async (ask) => {
+    const rows = [['Informe de cuenta'], ['Desde', '01/11/2026'], ['Nro', 'Alta', 'Liq.', 'Detalle de la operación', 'Egreso', 'Ingreso', 'Queda'], ['1', '03/11/2026', '04/11/2026', 'KIOSCO 24', '42,30', '', '957,70'], ['2', '10/11/2026', '10/11/2026', 'ACREDITACION', '', '1.250,00', '2.207,70'], ['Total', '', '', '', '42,30', '1.250,00', '']];
+    const table = fromLayout(await ask(LAYOUT, { text: JSON.stringify(sample(rows)) }), rows);
+    const { parts: [part] } = statements(rows, table);
+    return { 'списание и зачисление на своих местах': part.lines.map((l) => l.amount).join() === '-42.3,1250', 'остаток найден, строки с ним сходятся': part.closing === 2207.7 && part.off === 0, 'описание взято из нужного столбца': part.lines[0].text === 'KIOSCO 24' };
   },
   'Тариф по ссылке': async (ask) => {
     const { values } = tariffValues(await ask(way('Solana'), { url: page }), ['USDT']);
