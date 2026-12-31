@@ -9,7 +9,7 @@ import { frequent, lastLike, lastWay, transferHints, remindDate } from './hints.
 import { REPEAT, schedule, nextRepeat } from './repeat.js';
 import { exact, feeSource, isAhead, leftOut, lossText, readTx, saveTx, taxCurrencies, taxLaws, transferSums, withRepeat } from './entry.js';
 import { choices, eventKey, eventOf, openEvents, relink, suggest } from './link.js';
-import { accOpts, budgetOf, groupInput, readGroup, remindBlock, KEPT } from './parts.js';
+import { accOpts, budgetOf, categoryField, groupInput, readGroup, remindBlock, KEPT } from './parts.js';
 import { whoKit } from './who.js';
 
 /** Удалённый счёт остаётся в выборе только у операции, которая на нём записана. */
@@ -154,8 +154,8 @@ const incomeFields = (t, laws, fxCurs) => `<div data-i><details class="more" ${t
     ${fxCurs.map((c) => `<div data-fx="${esc(c)}"><label class="f"><span data-fxname>Курс</span><input name="fx_${esc(c)}" value="${esc(exact(t.taxRates?.[c]))}" inputmode="decimal" autocomplete="off" placeholder="0"><small>Официальный курс на дату дохода, по правилам страны.</small></label></div>`).join('')}
     ${input('Удержанный налог', 'withheld', exact(t.withheld), 'inputmode="decimal" autocomplete="off" placeholder="0"', 'Если налог вычли до зачисления. В сумму операции он не входит.')}</details></div>`;
 
-/** done() — после записи, например закрыть форму, поверх которой открыта эта. due — сумма по плану { amount, currency }: пока её не поправили, она пересчитывается в валюту выбранного счёта. sample — обмен прошлой такой оплаты, folk — люди, добавленные в прежней форме. */
-export const txForm = (app, { tx, kind = 'expense', preset, due, sample, done, folk } = {}) => {
+/** done() — после записи, например закрыть форму, поверх которой открыта эта. due — сумма по плану { amount, currency }: пока её не поправили, она пересчитывается в валюту выбранного счёта. sample — обмен прошлой такой оплаты, folk и newCats — люди и категории, добавленные в прежней форме. */
+export const txForm = (app, { tx, kind = 'expense', preset, due, sample, done, folk, newCats } = {}) => {
   const { state } = app;
   const accounts = D.list(state, 'account');
   if (!accounts.length) return app.bank();
@@ -163,11 +163,13 @@ export const txForm = (app, { tx, kind = 'expense', preset, due, sample, done, f
   const lastOf = (k) => recent.find((t) => t.kind === k && !t.adjust && D.get(state, t.accountId));
   const t = tx ?? { kind, date: app.today, ...preset };
   const last = lastOf(t.kind);
+  const suits = D.payers(state, D.get(state, t.ruleId) ?? {}).map((a) => a.id); // счета, отмеченные в плане, стоят первыми
   const from = t.accountId ?? (due ? undefined : last?.accountId ?? accounts[0].id);
   const to = t.toAccountId ?? (last?.toAccountId !== from ? last?.toAccountId : null) ?? accounts.find((a) => a.id !== from)?.id;
   // Частые категории первыми: быстрее попасть пальцем
   const freq = recent.slice(0, 200).reduce((m, x) => { if (x.category) m[x.category] = (m[x.category] || 0) + 1; return m; }, {});
   const cats = [...new Set([...D.categories(state), ...(t.category ? [t.category] : [])])].sort((a, b) => (freq[b] || 0) - (freq[a] || 0));
+  const cat = categoryField(cats, t.category, { seeds: newCats });
   const kinds = [['expense', 'Расход'], ['transfer', 'Перевод'], ['income', 'Доход']].filter(([k]) => k !== 'transfer' || t.kind === k || accounts.length > 1);
   const rates = D.ratesOf(state);
   const canRepeat = !tx && !t.ruleId; // у события плана повтор уже есть
@@ -262,13 +264,13 @@ export const txForm = (app, { tx, kind = 'expense', preset, due, sample, done, f
       ${amountBox('amount', field(t.kind === 'transfer' ? t.amount : who.shown), '', 'Сумма')}
       ${helper.html}
       ${usual.length ? `<fieldset class="f" data-usual><legend>Как раньше</legend><div class="chips">${usual.map((x, i) => `<button type="button" data-like="${i}" data-kind="${x.kind}">${esc(x.note)}</button>`).join('')}</div></fieldset>` : ''}
-      ${chips('Счёт', 'accountId', [...accOpts(state), ...withGone(state, tx?.accountId), ...(newCash ? [[NEW, `${newCash.name}, новый счёт`]] : [])], from)}
+      ${chips('Счёт', 'accountId', [...accOpts(state).sort(([a], [b]) => suits.includes(b) - suits.includes(a)), ...withGone(state, tx?.accountId), ...(newCash ? [[NEW, `${newCash.name}, новый счёт`]] : [])], from)}
       ${planned.top}
       ${transferFields(state, { tx, t, from, to, last, feeFrom, feeOpts })}
       ${incomeFields(t, laws, fxCurs)}
       ${tx?.adjust ? `<div data-adjust>${check('Это выравнивание', 'adjust', true, 'Разница после правки остатка. Сними отметку, если это обычная операция. Остаток счёта от этого не изменится.')}</div>` : ''}
       ${exchange.html}
-      <div data-e>${chips('Категория', 'category', cats.map((c) => [c, c]), t.category)}</div>
+      <div data-e>${cat.html}</div>
       <div data-group>${ruled ? `<p class="note">Группа: ${esc(ruled)}. Меняется в записи плана.</p>` : groupInput(state, D.groupName(state, t.groupId) || t.group || '')}</div>
       <div data-w>${who.html}<p class="note" data-left role="status"></p></div>
       ${tx && D.canSplit(state, tx) ? '<button type="button" class="btn ghost" data-cut>Разделить на части</button>' : ''}
@@ -338,6 +340,7 @@ export const txForm = (app, { tx, kind = 'expense', preset, due, sample, done, f
       if (v.kind === 'transfer') showTransfer(v, form, target);
     },
     onSave: (v) => {
+      if (v.kind === 'expense') cat.check(v);
       const later = isAhead(v, tx, app.today);
       const added = v.accountId === NEW;
       const accountId = added ? newCash.id : v.accountId;
@@ -354,7 +357,7 @@ export const txForm = (app, { tx, kind = 'expense', preset, due, sample, done, f
       const link = rule ? { ruleId: rule.id } : later ? { ruleId: D.planId(state, next) } : { txId: next.id };
       // Отметку «Сначала обменял» сняли — обмена не было, его запись убираем
       const unused = linked && v.kind === 'expense' && !swap && !later ? linked.id : null;
-      app.commit((x) => remind.save(saveTx(x, { add: [...group.add, ...kit.added(read.people)], tx: next, later, rule, swap, unused, cash: added && { service: purse, account: newCash } }), link),
+      app.commit((x) => remind.save(saveTx(cat.save(x, read.category), { add: [...group.add, ...kit.added(read.people)], tx: next, later, rule, swap, unused, cash: added && { service: purse, account: newCash } }), link),
         later ? `Запланировано на ${day(next.date)}` : rule ? 'Записано, повтор добавлен в план' : swap ? 'Записаны обмен и оплата' : 'Записано');
       done?.();
       // У операции с повтором документ относится к самой записи плана: условия нужны и в следующий раз
@@ -368,6 +371,7 @@ export const txForm = (app, { tx, kind = 'expense', preset, due, sample, done, f
   });
   remind.start(s.form);
   who.bind(s.form);
+  cat.bind(s.form);
   helper.bind(s.form);
   s.form.addEventListener('click', (e) => {
     const b = e.target.closest('[data-like],[data-like-plan],[data-got],[data-fee]');

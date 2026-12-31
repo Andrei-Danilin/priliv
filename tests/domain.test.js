@@ -458,6 +458,49 @@ test('расход без счёта подтверждается операци
   assert.equal(D.orphanRules(build(rates, usd, { ...school, kind: 'income' }), '2026-12-26').length, 1);
 });
 
+// ---------- расход с нескольких счетов ----------
+const cash = { id: 'n', type: 'account', name: 'Наличные', currency: 'ARS', opening: 200000 };
+const taxi = rule({ id: 'tx', kind: 'expense', name: 'Такси', currency: 'ARS', amount: 300000, accountIds: ['a', 'n'], start: '2027-01-10', category: 'Такси' });
+test('расход с нескольких счетов: общая сумма уменьшается, остаток каждого счёта нет', () => {
+  const s = build(rates, usd, ars, cash, taxi); const f = D.forecast(s, '2026-12-26', 1);
+  near(f.total.at(-1), f.startTotal - 300); near(f.free.at(-1), f.startFree - 300); near(f.months[1].expense, 300);
+  assert.deepEqual([f.accounts.a.series.at(-1), f.accounts.n.series.at(-1)], [500000, 200000]);
+  assert.deepEqual([f.unassigned, f.lack, f.shared[0].topups, D.orphanRules(s, '2026-12-26')], [[], null, [], []]);
+  // третий платёж уже не помещается: 900 000 против 700 000, доллары не в счёт
+  const [x] = D.forecast(s, '2026-12-26', 3).shared;
+  assert.deepEqual([x.accounts.map((a) => a.id), x.names, x.currency, x.topups], [['a', 'n'], ['Такси'], 'ARS', [{ date: '2027-03-10', amount: 200000 }]]);
+  assert.deepEqual(D.forecast(D.put(s, { ...cash, access: 'blocked' }), '2026-12-26', 1).shared[0].topups, []);
+  assert.deepEqual(D.forecast(D.put(s, { ...cash, access: 'blocked' }), '2026-12-26', 2).shared[0].topups, [{ date: '2027-02-10', amount: 100000 }]);
+});
+test('расход с нескольких счетов: лимит, пересекающиеся и вложенные наборы, разные валюты', () => {
+  const food = rule({ id: 'f', kind: 'expense', name: 'Еда', currency: 'ARS', amount: 310000, freq: 'budget', start: '2027-01-01', category: 'Еда', accountIds: ['a', 'n'] });
+  const spent = { id: 't', type: 'tx', kind: 'expense', date: '2027-01-02', accountId: 'u', amount: 50, category: 'Еда' };
+  const f = D.forecast(build(rates, usd, ars, cash, food, spent), '2027-01-05', 0);
+  near(f.total.at(-1), f.startTotal - 260); assert.equal(f.accounts.a.series.at(-1), 500000);
+  // у каждого набора денег хватает, а у обоих вместе — нет
+  const only = { ...ars, opening: 300000 }; const zero = { ...cash, opening: 0 }; const third = { ...cash, id: 'm', name: 'Кошелёк', opening: 0 };
+  const once = { ...taxi, freq: 'once', amount: 200000 };
+  const both = D.forecast(build(rates, usd, only, zero, third, once, { ...once, id: 't2', name: 'Обед', accountIds: ['a', 'm'] }), '2026-12-26', 1).shared.filter((x) => x.topups.length);
+  assert.deepEqual(both.map((x) => [x.accounts.length, [...x.names].sort(), x.topups]), [[3, ['Обед', 'Такси'], [{ date: '2027-01-10', amount: 100000 }]]]);
+  // меньший набор уже попросил денег: больший второй раз их не просит
+  const inner = D.forecast(build(rates, usd, { ...only, opening: 0 }, zero, third, once, { ...once, id: 't2', name: 'Обед', amount: 1, accountIds: ['a', 'n', 'm'] }), '2026-12-26', 1).shared;
+  assert.deepEqual(inner.map((x) => x.topups.map((t) => t.amount)), [[200000], [1]]);
+  const mixed = D.forecast(build(rates, usd, ars, { ...once, amount: 1600000, accountIds: ['u', 'a'] }), '2026-12-26', 1).shared[0];
+  assert.equal(mixed.currency, 'USD'); near(mixed.topups[0].amount, 100);
+});
+test('расход с нескольких счетов: удалённый счёт, риски и нехватка на расходы без счёта', () => {
+  const s = build(rates, usd, ars, cash, taxi);
+  const one = D.forecast(D.remove(s, 'n'), '2026-12-26', 1); assert.equal(one.accounts.a.series.at(-1), 200000); assert.deepEqual(one.shared, []);
+  const none = D.remove(D.remove(s, 'n'), 'a'); assert.deepEqual(D.orphanRules(none, '2026-12-26').map((r) => r.id), ['tx']); near(D.forecast(none, '2026-12-26', 1).total.at(-1), 1000);
+  const blocked = (...xs) => D.risks(xs.reduce((x, a) => D.put(x, { ...a, access: 'blocked' }), s), '2026-12-26').filter((r) => r.kind === 'blocked').length;
+  assert.deepEqual([blocked(cash), blocked(cash, ars)], [0, 1]);
+  // 1700 свободно, с набора уйдёт 300, без счёта 1500: не хватит 100
+  const f = D.forecast(build(rates, usd, ars, cash, { ...taxi, freq: 'once' }, { ...school, freq: 'once', amount: 1500000 }), '2026-12-26', 1);
+  near(f.lack.amount, 100);
+  // старая версия поставила один счёт, а список остался: действует он
+  assert.deepEqual(D.payers(s, { ...taxi, accountId: 'u' }).map((a) => a.id), ['u']);
+});
+
 // ---------- оплата через обмен ----------
 test('обмен: отдал × курс = получил', () => {
   const x = (v, c, t) => { const r = D.solveExchange(v, c, t); return [r.sent, r.rate, r.got]; };
@@ -553,4 +596,13 @@ test('разовая запись, оплаченная раньше срока,
   const s = [{ id: 'a', type: 'account', name: 'A', currency: 'USD', opening: 0 }, r('paid', '2026-12-31'), r('skipped', '2026-12-31', { skips: ['2026-12-31'] }), r('open', '2026-12-31'), r('late', '2026-12-01'), r('far', '2029-01-01'),
     { id: 't', type: 'tx', kind: 'expense', date: '2026-12-26', accountId: 'a', amount: 10, category: 'Другое', ruleId: 'paid', ruleDate: '2026-12-31' }].reduce((x, i) => D.put(x, i, 1), D.emptyState());
   assert.deepEqual([...D.activeRules(s, '2026-12-26')].sort(), ['far', 'late', 'open']);
+});
+
+test('новая категория встаёт в конец списка, та же другими буквами не повторяется', () => {
+  const first = D.addCategory(D.emptyState(), 'Кафе', 5);
+  assert.deepEqual(D.categories(first), [...D.DEFAULT_CATEGORIES, 'Кафе']);
+  assert.equal(D.addCategory(first, 'кафе', 6), first);
+  const own = D.addCategory(D.put(D.emptyState(), { id: 'settings', type: 'settings', base: 'EUR', categories: ['Еда'], routes: ['SWIFT'] }, 1), 'Кафе', 5);
+  const { updatedAt, ...st } = D.get(own, 'settings'); assert.equal(updatedAt, 5);
+  assert.deepEqual(st, { id: 'settings', type: 'settings', base: 'EUR', categories: ['Еда', 'Кафе'], routes: ['SWIFT'] });
 });

@@ -1,11 +1,11 @@
 // Листы групп: новый составной расход или доход одним действием, сама группа с частями и итогами, выбор записей из плана.
 import * as D from './domain.js';
 import { TYPES, carry, fresh, filled } from './schema.js';
-import { esc, about, freqText, loadRow, loadText } from './format.js';
+import { esc, plural, about, freqText, loadRow, loadText } from './format.js';
 import { rows, tabs } from './lists.js';
 import { guessCategory } from './hints.js';
 import { sheet, over, input, select, check, uid, showIf } from './sheet.js';
-import { accOpts, statRows } from './parts.js';
+import { accOpts, listSheet, payInput, statRows } from './parts.js';
 import { whoKit } from './who.js';
 import { readRepeat, FREQ } from './repeat.js';
 
@@ -37,8 +37,10 @@ export const newGroup = (app, { kind = 'expense', parent } = {}) => {
   const id = uid(); const parentId = uid();
   const list = spare(app, id, kind);
   const roots = D.list(state, 'group').filter((g) => !D.parentGroup(state, g));
-  const last = D.list(state, 'rule').filter((r) => r.kind === kind && D.get(state, r.accountId)).sort((a, b) => b.updatedAt - a.updatedAt)[0];
-  const accountId = last?.accountId ?? D.accountGroups(state)[0].accounts[0].id;
+  const last = D.list(state, 'rule').filter((r) => r.kind === kind && D.payers(state, r).length).sort((a, b) => b.updatedAt - a.updatedAt)[0];
+  const own = last ? D.payers(state, last) : [D.accountGroups(state)[0].accounts[0]];
+  const pay = spend ? payInput(state, own.map((a) => a.id), true) : null;
+  const currency = select('Валюта', 'currency', D.currencies(state).map((c) => [c, c]), own[0].currency);
   const cats = D.categories(state);
   const ids = Array.from({ length: PARTS }, uid);
   let open = 2;
@@ -62,7 +64,7 @@ export const newGroup = (app, { kind = 'expense', parent } = {}) => {
     const value = D.parseNum(whole);
     if (!(value > 0)) throw new Error(`${name}: введи сумму больше нуля`);
     if (!v[`start${n}`]) throw new Error(`${name}: укажи дату`);
-    const r = { id: rid, type: 'rule', kind, name, amount: value, currency: v.currency, ...(v.accountId && { accountId: v.accountId }), ...readRepeat({ freq: v[`freq${n}`] }), start: v[`start${n}`], ...(spend && { category: v[`category${n}`] }), ...(people && { people }) };
+    const r = { id: rid, type: 'rule', kind, name, amount: value, currency: v.currency, ...(v.accountId && { accountId: v.accountId }), ...(v.accountIds && { accountIds: v.accountIds }), ...readRepeat({ freq: v[`freq${n}`] }), start: v[`start${n}`], ...(spend && { category: v[`category${n}`] }), ...(people && { people }) };
     if (v[`approx${n}`] && D.canApprox(r)) r.approx = true;
     return [fresh(r)];
   });
@@ -70,12 +72,13 @@ export const newGroup = (app, { kind = 'expense', parent } = {}) => {
     title: w.title, focus: '[name=name]',
     body: `${nameInput('Название', 'name', '', w.name)}
       ${parent ? `<p class="note">Входит в «${esc(parent.name)}».</p>` : `${nameInput('Входит в', 'parent', '', w.parent, 'list="groups"', 'Кому или на что это. Можно оставить пустым.')}<datalist id="groups">${roots.map((g) => `<option value="${esc(g.name)}"></option>`).join('')}</datalist>`}
-      <div class="two even">${select(spend ? 'Со счёта' : 'На счёт', 'accountId', [...accOpts(state), ...(spend ? [['', 'Решу при оплате']] : [])], accountId)}${select('Валюта', 'currency', D.currencies(state).map((c) => [c, c]), D.get(state, accountId).currency)}</div>
+      ${pay ? `${pay.html}${currency}` : `<div class="two even">${select('На счёт', 'accountId', accOpts(state), own[0].id)}${currency}</div>`}
       ${ids.map((_, n) => part(n)).join('')}
       <button type="button" class="btn ghost" data-morepart>Ещё часть</button>
       ${list.length ? `<details class="more"><summary>Взять из плана</summary>${pickRules(app, list)}</details>` : ''}
       <p class="lead" data-total role="status"></p>`,
     onInput: (v, form, target) => {
+      if (pay) Object.assign(v, pay.read(form, target));
       form.querySelectorAll('[data-part]').forEach((n, i) => { n.hidden = i >= open; });
       showIf(form, '[data-morepart]', open < PARTS);
       const [, key, n] = /^(category|name|freq)(\d)$/.exec(target?.name ?? '') ?? [];
@@ -95,7 +98,8 @@ export const newGroup = (app, { kind = 'expense', parent } = {}) => {
       } catch { /* часть ещё вводят, ошибку покажет сохранение */ }
       form.querySelector('[data-total]').innerHTML = text;
     },
-    onSave: (v) => {
+    onSave: (v, form) => {
+      if (pay) Object.assign(v, pay.read(form));
       const group = fresh({ id, type: 'group', ...filled({ name: v.name.trim(), parentId: parent?.id }) });
       const rules = read(v); const take = taken(v, list);
       if (!rules.length && !take.length) throw new Error('Добавь хотя бы одну часть');
@@ -121,6 +125,37 @@ const takeSheet = (app, group) => {
   });
 };
 
+// ---------- все группы ----------
+/** Тёзка на том же месте: вписанное в форме название попало бы не в ту группу. */
+const single = (state, next) => {
+  if (D.list(state, 'group').some((g) => g.id !== next.id && g.name.toLowerCase() === next.name.toLowerCase() && (D.parentGroup(state, g)?.id ?? '') === (next.parentId ?? ''))) throw new Error('Такая группа уже есть');
+};
+const parentSelect = (roots, value = '') => (roots.length ? select('Входит в', 'parentId', [['', 'Никуда, сама по себе'], ...roots.map((g) => [g.id, g.name])], value) : '');
+/** Завести, переименовать, переложить или удалить группу, даже пустую. */
+export const groupsSheet = (app) => {
+  const { state } = app;
+  const of = D.grouper(state); const own = {};
+  for (const i of [...D.list(state, 'rule'), ...D.list(state, 'tx')]) { const id = of(i); if (id) own[id] = (own[id] ?? 0) + 1; }
+  // Тот же порядок, что в «Плане»: главный — у расходов
+  const placed = (groups) => ['income', 'expense'].reduce((xs, key) => D.inOrder(state, key, xs), groups.sort((a, b) => a.name.localeCompare(b.name)));
+  const all = placed(D.list(state, 'group').filter((g) => !D.parentGroup(state, g))).flatMap((g) => [g, ...placed(D.innerGroups(state, g.id))]);
+  return listSheet(() => groupsSheet(app), 'Группы', all.map(({ id }) => ({ id, name: D.groupName(state, id) })), ({ id, name }) => {
+    const [n, inner] = [own[id] ?? 0, D.innerGroups(state, id).length];
+    const small = [n && `${n} ${plural(n, 'запись', 'записи', 'записей')}`, inner && `${inner} ${plural(inner, 'группа', 'группы', 'групп')} внутри`].filter(Boolean).join(', ');
+    return `<span class="main">${esc(name)}<small>${small || 'пусто'}</small></span>`;
+  }, 'Группа собирает расходы и доходы на одно дело: «Ребёнок», «Машина», «Работа».', 'Добавить группу', (id) => (id ? groupSheet(app, id) : groupForm(app)));
+};
+/** Пустая группа без частей: записи в неё добавят потом. */
+const groupForm = (app) => sheet({
+  title: 'Новая группа', focus: '[name=name]',
+  body: `${nameInput('Название', 'name', '', WORDS.expense.name)}${parentSelect(D.list(app.state, 'group').filter((g) => !D.parentGroup(app.state, g)))}`,
+  onSave: (v) => {
+    const next = fresh({ id: uid(), type: 'group', ...filled({ name: v.name.trim(), parentId: v.parentId }) });
+    single(app.state, next);
+    app.commit((x) => D.put(x, next), 'Группа добавлена');
+  },
+});
+
 // ---------- группа ----------
 /** Есть ли у группы лимит, который ещё не закончился. */
 const limits = (state, today, id) => D.list(state, 'rule').some((r) => r.byGroup && r.groupId === id && !(r.end && r.end < today));
@@ -134,10 +169,10 @@ export const groupSheet = (app, id) => {
     const of = D.grouper(state); const active = D.activeRules(state, today);
     const list = [...inner().map((g) => {
       const has = D.inGroup(state, g.id); const load = D.groupLoad(state, D.list(state, 'rule').filter((r) => active.has(r.id) && has(r)), today);
-      return `<li><button type="button" class="row" data-g="${esc(g.id)}"><span class="main">${esc(g.name)}</span><span class="amt">${['expense', 'income'].map((k) => loadRow(load, k)).join('')}</span></button></li>`;
+      return { id: g.id, html: `<li><button type="button" class="row" data-g="${esc(g.id)}"><span class="main">${esc(g.name)}</span><span class="amt">${['expense', 'income'].map((k) => loadRow(load, k)).join('')}</span></button></li>` };
     }), ...D.list(state, 'rule').filter((r) => of(r) === id).sort((a, b) => active.has(b.id) - active.has(a.id) || a.name.localeCompare(b.name))
-      .map((r) => `<li><button type="button" class="row ${active.has(r.id) ? '' : 'off'}" data-rule="${esc(r.id)}"><span class="main">${esc(r.name)}<small>${ruleNote(state, r)}</small></span><span class="amt ${r.kind}">${amount(r, today)}</span></button></li>`)];
-    return `${list.length ? rows('group-parts', list) : '<p class="note">Частей пока нет.</p>'}
+      .map((r) => ({ id: r.id, html: `<li><button type="button" class="row ${active.has(r.id) ? '' : 'off'}" data-rule="${esc(r.id)}"><span class="main">${esc(r.name)}<small>${ruleNote(state, r)}</small></span><span class="amt ${r.kind}">${amount(r, today)}</span></button></li>` }))];
+    return `${list.length ? rows('group-parts', D.inOrder(state, kindOf(), list).map((x) => x.html)) : '<p class="note">Частей пока нет.</p>'}
       <button type="button" class="btn ghost" data-x="part">${WORDS[kindOf()].add}</button><button type="button" class="btn ghost" data-x="take">Взять из плана</button>
       ${kindOf() === 'expense' && !limits(state, today, id) ? '<button type="button" class="btn ghost" data-x="limit">Лимит на месяц для группы</button>' : ''}
       ${D.parentGroup(state, D.get(state, id)) ? '' : '<button type="button" class="btn ghost" data-x="inner">Составной расход или доход внутри</button>'}`;
@@ -152,13 +187,15 @@ export const groupSheet = (app, id) => {
     title: 'Группа',
     back: () => { if (D.get(app.state, id)) draw(s.form); else s.close(); },
     body: `${nameInput('Название', 'name', first.name, WORDS.expense.name)}
-      ${!inner().length && roots.length ? select('Входит в', 'parentId', [['', 'Никуда, сама по себе'], ...roots.map((g) => [g.id, g.name])], D.parentGroup(app.state, first)?.id ?? '') : ''}
+      ${inner().length ? '' : parentSelect(roots, D.parentGroup(app.state, first)?.id)}
       ${tabs('group', 'Раздел группы', [{ id: 'parts', name: 'Состав', body: '<div data-parts></div>' }, { id: 'sums', name: 'Итоги', body: '<div data-sums></div>' }])}`,
     onSave: (v) => {
       const now = D.get(app.state, id);
       const kept = v.parentId === undefined ? now.parentId : v.parentId;
       const next = fresh({ ...carry(now, ['name', 'parentId']), id, type: 'group', ...filled({ name: v.name.trim(), parentId: kept }) });
-      if (next.name !== now.name || (next.parentId ?? '') !== (now.parentId ?? '')) app.commit((x) => D.put(x, next), 'Сохранено');
+      if (next.name === now.name && (next.parentId ?? '') === (now.parentId ?? '')) return;
+      single(app.state, next);
+      app.commit((x) => D.put(x, next), 'Сохранено');
     },
     onDelete: () => app.commit((x) => D.removeGroup(x, id), 'Группа удалена'),
     sure: 'Точно удалить? Записи плана и операции останутся',
@@ -172,7 +209,7 @@ export const groupSheet = (app, id) => {
     if (rule) app.open(D.get(app.state, rule));
     if (x === 'part' || x === 'limit') {
       const like = D.list(app.state, 'rule').filter(D.inGroup(app.state, id)).sort((a, c) => c.updatedAt - a.updatedAt)[0];
-      app.planPart({ kind: kindOf(), preset: { groupId: id, ...(x === 'limit' && { name: 'Прочие траты', freq: 'budget', byGroup: true }), ...(like && filled({ accountId: D.get(app.state, like.accountId)?.id, currency: like.currency })) } });
+      app.planPart({ kind: kindOf(), preset: { groupId: id, ...(x === 'limit' && { name: 'Прочие траты', freq: 'budget', byGroup: true }), ...(like && filled({ accountId: D.get(app.state, like.accountId)?.id, accountIds: like.accountIds, currency: like.currency })) } });
     }
     if (x === 'take') over(() => takeSheet(app, D.get(app.state, id)));
     if (x === 'inner') over(() => newGroup(app, { kind: kindOf(), parent: D.get(app.state, id) }));

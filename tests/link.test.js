@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as D from '../js/domain.js';
 import * as L from '../js/link.js';
+import { duePreset, readRule } from '../js/entry.js';
+import { problems } from '../js/schema.js';
 
 const today = '2026-12-26';
 const acc = { id: 'a', type: 'account', name: 'Счёт', currency: 'USD', opening: 1000 };
@@ -56,4 +58,21 @@ test('дату оплаченной записи поправили на ден�
 test('чем закрыта запись', () => {
   assert.deepEqual(L.closedAs(build(acc, gift), { ...gift, skips: [gift.start] }), { state: 'skipped' });
   assert.deepEqual(L.closedAs(build(acc), { ...gift, freq: 'month', end: '2026-12-01' }), { state: 'over', date: '2026-12-01' });
+});
+test('несколько счетов: форма, оплата, похожая запись, перенос в план', () => {
+  const [b, c] = ['b', 'c'].map((id) => ({ ...acc, id }));
+  const v = { name: 'Такси', amount: '100', currency: 'USD', start: '2026-12-27', freq: 'once', category: 'Такси', note: '', ixPct: '', ...{ accountId: '', accountIds: ['a', 'b'] } };
+  const rule = readRule({ state: build(acc, b, c), kind: 'expense', v, id: 'g', today });
+  assert.deepEqual([rule.accountId, rule.accountIds, problems(rule)], [undefined, ['a', 'b'], []]);
+  // выбрали один счёт — списка в записи больше нет
+  const one = readRule({ state: build(acc, b, c, rule), rule, kind: 'expense', v: { ...v, accountId: 'b', accountIds: undefined }, id: 'g', today });
+  assert.deepEqual([one.accountId, one.accountIds], ['b', undefined]);
+  assert.equal(problems({ ...rule, accountId: 'a' }).length, 1);
+  const s = build(acc, b, c, rule); const events = L.openEvents(s, today);
+  assert.deepEqual(['a', 'b', 'c'].map((accountId) => !!L.suggest(s, events, tx({ accountId }))), [true, true, false]);
+  // счёт прошлой оплаты подставляется, только если он среди отмеченных
+  const month = { ...rule, freq: 'month' }; const before = (accountId) => duePreset(build(acc, b, c, month, { ...paid, accountId, ruleId: 'g', ruleDate: '2026-12-27' }), month, '2027-01-27', today).accountId;
+  assert.deepEqual([duePreset(s, rule, rule.start, today).accountId, before('b'), before('c')], [undefined, 'b', undefined]);
+  const later = D.toPlan(s, { ...paid, id: 'n', date: '2027-01-05', accountId: 'c', ruleId: 'g', ruleDate: rule.start }, 2);
+  assert.deepEqual([D.get(later, 'g').accountId, D.get(later, 'g').accountIds], ['c', undefined]);
 });

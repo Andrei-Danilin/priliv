@@ -8,7 +8,7 @@ const positive = (s, what = 'сумму') => { const v = D.parseNum(s); if (!(v 
 const needAccount = (id) => { if (!id) throw new Error('Выбери счёт'); };
 // Поля, которыми управляет форма. Остальные поля записи правка не трогает.
 const TX_FORM = 'kind date accountId amount note category toAccountId toAmount route routeId loss fee feeCurrency feeAccountId exchangeId origin proof declarationIds withheld taxRates ruleId ruleDate inBudget adjust groupId people'.split(' ');
-const RULE_FORM = 'kind name amount currency accountId toAccountId freq interval start end from paused category delay loss index url note approx inBudget byGroup groupId people'.split(' ');
+const RULE_FORM = 'kind name amount currency accountId toAccountId freq interval start end from paused category delay loss index url note accountIds approx inBudget byGroup groupId people'.split(' ');
 
 // ---------- для кого ----------
 /** Как поделена сумма: each — всем поровну, own — у каждого своя доля, all — одна на всех. */
@@ -167,7 +167,7 @@ export const readRule = ({ state, rule, kind, v, id, today }) => {
   if (v.accountId !== '') needAccount(v.accountId);
   if (kind === 'transfer') needAccount(v.toAccountId);
   const amount = positive(v.amount);
-  const next = { ...carry(rule, RULE_FORM), id, type: 'rule', kind, name, amount, currency: v.currency, ...(v.accountId && { accountId: v.accountId }), ...readRepeat(v), start: v.start };
+  const next = { ...carry(rule, RULE_FORM), id, type: 'rule', kind, name, amount, currency: v.currency, ...(v.accountId && { accountId: v.accountId }), ...(kind === 'expense' && v.accountIds && { accountIds: v.accountIds }), ...readRepeat(v), start: v.start };
   if (kind === 'expense') next.category = v.category;
   if (v.groupId) next.groupId = v.groupId;
   if (v.byGroup && kind === 'expense' && next.freq === 'budget') {
@@ -231,7 +231,10 @@ export const factPreset = (state, kind, v) => {
  */
 export const duePreset = (state, rule, date, today) => {
   const { before, sample } = lastPayment(state, rule);
-  const accountId = sample ? before.accountId : rule.accountId ?? before?.accountId; // у расхода без счёта — как в прошлый раз
+  // Счёт не один или не выбран — как в прошлый раз, если тот счёт ещё подходит
+  const all = D.payers(state, rule);
+  const again = before && D.canPay(state, rule, before.accountId) ? before.accountId : undefined;
+  const accountId = sample ? before.accountId : rule.accountId ?? again ?? (all.length === 1 || D.isApprox(rule) ? all[0]?.id : undefined);
   const due = D.dueOf(state, rule, date);
   const amount = D.isApprox(rule) ? NaN : due.amount; // сколько ушло на самом деле, знает только владелец
   const rates = D.ratesOf(state);

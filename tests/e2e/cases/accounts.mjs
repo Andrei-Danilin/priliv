@@ -1,8 +1,22 @@
 // Счета, банки, наличные, документы счёта.
 import assert from 'node:assert/strict';
-import { plus, NEW_ACC, addPaper, tab, shot, S, shutAll, save, fresh, acc, main, delAcc, pick, savedItems, narrow } from '../kit.mjs';
+import { plus, NEW_ACC, addPaper, tab, shot, S, shutAll, save, fresh, acc, main, delAcc, pick, savedItems, restore, narrow, openOrg } from '../kit.mjs';
 
 export default {
+  'порядок счетов: организации и счета внутри перетаскиваются, порядок остаётся': async () => {
+    for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
+      const p = await fresh(o); const acc = (id, name, currency, serviceId) => ({ id, type: 'account', name, currency, opening: 100, ...(serviceId && { serviceId }) });
+      await restore(p, [acc('x', 'Кошелёк', 'USD'), { id: 's', type: 'service', kind: 'bank', name: 'Банк' }, acc('b1', 'Банк USD', 'USD', 's'), acc('b2', 'Банк EUR', 'EUR', 's'), acc('y', 'Запас', 'USD')]); await shutAll(p);
+      const order = (list) => p.locator(`main ${list} > [data-key]`).evaluateAll((xs) => xs.map((x) => x.dataset.key));
+      const drag = async (key, by) => { const m = p.locator(`main [data-key=${key}] .main`).first(); await m.scrollIntoViewIfNeeded(); const b = await m.boundingBox(); await p.mouse.move(b.x + 20, b.y + 10); await p.mouse.down(); await p.mouse.move(b.x + 20, b.y + 10 + by, { steps: 6 }); await p.waitForTimeout(100); await shot(p, `99-order-accounts-${k}`); await p.mouse.up(); };
+      const top = '[data-order=accounts]:not(.inner)'; const inner = '[data-key=s] .inner';
+      assert.deepEqual(await order(top), ['x', 's', 'y']);
+      await openOrg(p, 'Банк'); await drag('b2', -70); assert.deepEqual(await order(inner), ['b2', 'b1']); assert.ok(await S(p).isHidden());
+      await drag('s', -90); assert.deepEqual(await order(top), ['s', 'x', 'y']); assert.ok(await S(p).isHidden());
+      assert.ok(await p.locator('main .bank').getAttribute('open') !== null); // перетаскивание не свернуло организацию
+      await p.waitForTimeout(400); await p.reload(); await p.locator('.now').waitFor(); assert.deepEqual(await order(top), ['s', 'x', 'y']); assert.deepEqual(await order(inner), ['b2', 'b1']);
+    }
+  },
   'сервисы, доступ, тарифы, комиссия и сравнение способов': async () => {
     const p = await fresh(); await acc(p, 'Один', '1000'); await acc(p, 'Два', '1000');
     const list = async (x) => { await p.click('.gear'); await p.click(`#sheet [data-x=${x}]`); };
@@ -44,12 +58,14 @@ export default {
       await p.click('#sheet [data-more]'); await p.click('#sheet [data-more]'); await p.selectOption('#sheet [name=currency1]', 'BRL'); await p.fill('#sheet [name=balance1]', '540'); await p.fill('#sheet [name=balance2]', '7');
       await err(/Выбери валюту/); await p.selectOption('#sheet [name=currency2]', 'USD'); await err(/Страна/); await p.selectOption('#sheet [name=country]', 'US'); await err(/«Мой <b> USD» уже есть/); await p.selectOption('#sheet [name=currency2]', 'USDC');
       await shot(p, `40-bank-new-${k}`); await fits('банк@320'); await save(p);
-      const group = p.locator('main .bank').first(); await p.waitForFunction(() => /207/.test(document.querySelector('.now').innerText)); assert.match(await group.innerText(), /Мой <b>[\s\S]*207 USD[\s\S]*Доллар США[\s\S]*100 USD[\s\S]*Бразильский реал[\s\S]*540 BRL[\s\S]*USDC[\s\S]*7 USDC/);
+      const group = p.locator('main .bank').first(); await p.waitForFunction(() => /207/.test(document.querySelector('.now').innerText));
+      // сначала видна только организация с суммой, счета внутри — по нажатию
+      assert.match(await group.innerText(), /Мой <b>[\s\S]*USD, BRL, USDC[\s\S]*207 USD/); assert.equal(await p.locator('main [data-act=account][data-id]:visible').count(), 0); await shot(p, `44-bank-folded-${k}`, true); await openOrg(p, 'Мой <b>'); assert.match(await group.innerText(), /Мой <b>[\s\S]*207 USD[\s\S]*Доллар США[\s\S]*100 USD[\s\S]*Бразильский реал[\s\S]*540 BRL[\s\S]*USDC[\s\S]*7 USDC/);
       assert.equal(await p.locator('.strip', { hasText: 'Нет курса' }).count(), 0); // курс новой валюты загружен сразу
       await p.click('[data-act=add]'); assert.equal(await p.locator('#sheet [name=accountId]').count(), 3); await p.fill('#sheet [name=amount]', '40'); await pick(p, 'accountId', 'Мой <b> BRL'); await shot(p, `41-bank-add-${k}`); await save(p); assert.match(await group.innerText(), /500 BRL/);
       // подписка списывается со счёта в банке и после переименования остаётся на нём
       await p.click('nav [data-go=plan]'); await plus(p, 'expense'); await p.fill('#sheet [name=name]', 'Облако'); await p.fill('#sheet [name=amount]', '3'); await pick(p, 'accountId', 'Мой <b> BRL'); await p.selectOption('#sheet [name=category]', 'Подписки'); await save(p);
-      assert.match(await p.locator('main [data-act=rule]', { hasText: 'Облако' }).innerText(), /Мой <b> BRL[\s\S]*3 BRL/); await p.click('nav [data-go=home]');
+      assert.match(await p.locator('main [data-act=rule]', { hasText: 'Облако' }).innerText(), /Мой <b> BRL[\s\S]*3 BRL/); await p.click('nav [data-go=home]'); assert.equal(await p.locator('main [data-act=bank]').isVisible(), false); await openOrg(p, 'Мой <b>');
       // банк целиком: название и остатки вместе, операция на месте
       await p.click('main [data-act=bank]'); await p.fill('#sheet [name=name]', 'Другой'); await p.fill('#sheet [name=bal0]', '150'); await shot(p, `42-bank-edit-${k}`); await save(p);
       assert.match(await group.innerText(), /Другой[\s\S]*150 USD[\s\S]*500 BRL/); await p.click('nav [data-go=ops]'); assert.match(await main(p), /Другой BRL/); await p.click('nav [data-go=plan]'); assert.match(await p.locator('main [data-act=rule]', { hasText: 'Облако' }).innerText(), /Другой BRL/); await shot(p, `49-bank-plan-${k}`, true); await p.click('nav [data-go=home]');
@@ -57,10 +73,10 @@ export default {
       await acc(p, 'Старый USD', '1000'); await p.locator(NEW_ACC).click(); await p.fill('#sheet [name=name]', 'Старый EUR'); await p.selectOption('#sheet [name=currency]', 'EUR'); await p.fill('#sheet [name=balance]', '20'); await save(p); await p.click('[data-act=add]'); await p.fill('#sheet [name=amount]', '10'); await pick(p, 'accountId', 'Старый USD'); await save(p);
       await open('Старый USD'); await p.click('#sheet [data-bank]'); assert.equal(await p.inputValue('#sheet [name=name]'), 'Старый'); await p.locator('#sheet .seg span', { hasText: 'Кошелёк' }).click(); assert.ok(await p.locator('#sheet details .check', { hasText: 'Старый EUR' }).locator('input').isChecked());
       await p.selectOption('#sheet [name=currency]', 'ARS'); await p.fill('#sheet [name=balance]', '5000'); await shot(p, `43-bank-join-${k}`); await fits('присоединение@320'); await save(p);
-      const old = p.locator('main .bank').nth(1); assert.match(await old.innerText(), /Старый[\s\S]*990 USD[\s\S]*20 EUR[\s\S]*5\s000 ARS/); await shot(p, `44-bank-home-${k}`, true); await fits('обзор@320');
-      await p.waitForTimeout(400); await p.reload(); await p.locator('.now').waitFor(); assert.match(await old.innerText(), /990 USD/);
+      const old = await openOrg(p, 'Старый'); assert.match(await old.innerText(), /Старый[\s\S]*990 USD[\s\S]*20 EUR[\s\S]*5\s000 ARS/); await shot(p, `44-bank-home-${k}`, true); await fits('обзор@320');
+      await p.waitForTimeout(400); await p.reload(); await p.locator('.now').waitFor(); assert.doesNotMatch(await old.innerText(), /990 USD/); await openOrg(p, 'Старый'); assert.match(await old.innerText(), /990 USD/);
       // название существующего банка само выбирает его
-      await p.locator(NEW_ACC).click(); await p.fill('#sheet [name=name]', 'другой'); assert.equal(await p.locator('#sheet [name=serviceId] option:checked').innerText(), 'Другой'); await p.selectOption('#sheet [name=currency]', 'EUR'); await save(p); assert.match(await group.innerText(), /Другой[\s\S]*Евро/);
+      await p.locator(NEW_ACC).click(); await p.fill('#sheet [name=name]', 'другой'); assert.equal(await p.locator('#sheet [name=serviceId] option:checked').innerText(), 'Другой'); await p.selectOption('#sheet [name=currency]', 'EUR'); await save(p); await openOrg(p, 'Другой'); assert.match(await group.innerText(), /Другой[\s\S]*Евро/);
     }
   },
   'наличные: места, валюты, переложить': async () => {
@@ -72,14 +88,14 @@ export default {
         assert.equal(await p.locator('#sheet [name=country]').isVisible(), false); await shot(p, `45-cash-new-${k}`); await save(p);
       };
       await add('Дома', [['USD', '900'], ['ARS', '100000']]); await add('', [['USD', '50']]);
-      const home = p.locator('main .bank').first(); assert.match(await home.innerText(), /Дома\s*наличные[\s\S]*900 USD[\s\S]*100\s000 ARS/);
+      const home = await openOrg(p, 'Дома'); assert.match(await home.innerText(), /Дома\s*наличные[\s\S]*900 USD[\s\S]*100\s000 ARS/);
       const one = p.locator('main [data-act=account]', { hasText: 'Наличные USD' }); assert.match(await one.innerText(), /50 USD/);
       // переложить: счета уже выбраны, остаётся сумма
       await p.click('main [data-act=bank]'); assert.equal(await p.locator('#sheet [data-move]').count(), 1); await shot(p, `46-cash-edit-${k}`); await p.click('#sheet [data-move]'); await p.fill('#sheet [name=amount]', '100'); await shot(p, `47-cash-move-${k}`); await save(p);
       assert.match(await home.innerText(), /800 USD/); assert.match(await one.innerText(), /150 USD/);
       await one.click(); await p.click('#sheet [data-move]'); await p.fill('#sheet [name=amount]', '30'); await save(p); assert.match(await home.innerText(), /830 USD/); assert.match(await one.innerText(), /120 USD/);
       // без названия второй раз: та же «Наличные», новая валюта
-      await add('', [['EUR', '10']]); assert.match(await p.locator('main .bank').nth(1).innerText(), /Наличные[\s\S]*120 USD[\s\S]*10 EUR/); await shot(p, `48-cash-home-${k}`, true);
+      await add('', [['EUR', '10']]); assert.match(await (await openOrg(p, /^\s*Наличные/)).innerText(), /Наличные[\s\S]*120 USD[\s\S]*10 EUR/); await shot(p, `48-cash-home-${k}`, true);
       // уже внесённый отдельный счёт становится наличными, остаток прежний
       await acc(p, 'Сейф', '70'); await p.locator('main [data-act=account]', { hasText: 'Сейф' }).click(); await p.click('#sheet [data-bank]'); await p.locator('#sheet .seg span', { hasText: 'Наличные' }).click(); await save(p); assert.match(await p.locator('main [data-act=account]', { hasText: 'Сейф USD' }).innerText(), /наличные[\s\S]*70 USD/);
     }
@@ -195,7 +211,7 @@ export default {
       assert.equal(await p.locator('main [data-act=tx]').count(), 1); assert.equal((await txs()).find((t) => t.kind === 'income').adjust, undefined);
       // банк с несколькими валютами: то же самое из общей формы
       await open(); await p.click('#sheet [data-bank]'); await p.selectOption('#sheet [name=currency]', 'EUR'); await p.fill('#sheet [name=balance]', '10'); await p.selectOption('#sheet [name=country]', 'US'); assert.ok(await p.locator('#sheet [data-moved]').isHidden()); await save(p); await shutAll(p);
-      await p.click('main [data-act=bank]'); await p.fill('#sheet [name=bal0]', '790'); await p.fill('#sheet [name=bal1]', '12'); assert.match(await p.locator('#sheet [data-moved] p').innerText(), /−10 USD, \+2 EUR/); await shot(p, `87-adjust-bank-${k}`); await save(p);
+      await openOrg(p, 'Банк <b>'); await p.click('main [data-act=bank]'); await p.fill('#sheet [name=bal0]', '790'); await p.fill('#sheet [name=bal1]', '12'); assert.match(await p.locator('#sheet [data-moved] p').innerText(), /−10 USD, \+2 EUR/); await shot(p, `87-adjust-bank-${k}`); await save(p);
       assert.equal((await txs()).filter((t) => t.adjust).length, 3);
     }
   },

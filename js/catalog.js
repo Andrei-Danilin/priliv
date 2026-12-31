@@ -2,8 +2,9 @@
 import * as D from './domain.js';
 import { TYPES, carry, fresh, filled } from './schema.js';
 import { esc, num, pct, about, dayYear, plural, countries, countryName, raw, tariffText } from './format.js';
-import { sheet, over, busy, input, select, check, showIf, uid } from './sheet.js';
+import { sheet, busy, input, select, check, showIf, uid } from './sheet.js';
 import { rows } from './lists.js';
+import { listSheet } from './parts.js';
 import { askAi, serviceOf } from './ai.js';
 import { pageUrl, tariffTask, tariffValues } from './tasks.js';
 
@@ -12,12 +13,6 @@ const ROUTE_FORM = 'name fromServiceId toServiceId fromCurrency toCurrency feePc
 const kinds = TYPES.service.fields.kind.options;
 const byName = (a, b) => a.name.localeCompare(b.name);
 export const CHECK = { unconfirmed: '<em class="soft">не подтверждено: нет источника или даты проверки</em>', stale: '<em>пора проверить снова</em>' };
-
-/** Список: запись открывается поверх него, после неё список собирается заново (again). */
-const listSheet = (again, title, items, row, hint, add, open) => {
-  const s = sheet({ title, back: again, add, body: `${items.length ? rows(title, items.map((i) => `<li><button type="button" class="row" data-id="${esc(i.id)}">${row(i)}</button></li>`)) : `<p class="note">${hint}</p>`}` });
-  s.form.addEventListener('click', (e) => { const b = e.target.closest('[data-id],[data-new]'); if (b) over(() => open(b.dataset.id)); });
-};
 
 // ---------- сервисы ----------
 export const servicesSheet = (app) => listSheet(() => servicesSheet(app), 'Сервисы', D.list(app.state, 'service').sort(byName), (x) => {

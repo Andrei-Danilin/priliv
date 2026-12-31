@@ -12,10 +12,11 @@ import { fetchRates, complete, ARS_SOURCES } from './rates.js';
 import { esc, field, day } from './format.js';
 import { home, plan, forecastView, remindersView, chartData, operations, OPS, plusFor } from './views.js';
 import { tabs, pick, refold, watchLists } from './lists.js';
+import { watchDrag } from './drag.js';
 import { incomesSheet, lawsSheet, lawForm, filingSheet, moneySheet } from './incomes.js';
 import { goalForm } from './goals.js';
-import { groupSheet, newGroup } from './groups.js';
-import { personSheet } from './people.js';
+import { groupSheet, groupsSheet, newGroup } from './groups.js';
+import { peopleSheet, personSheet } from './people.js';
 import { arrangeSheet, splitSheet } from './arrange.js';
 import { reminderForm, doneReminder } from './reminders.js';
 import { watchSheet, statusSheet, statusLabel, FORMS } from './visibility.js';
@@ -533,7 +534,7 @@ const settings = () => {
   const rateText = (v) => (v ? String(Math.round(v * 1e4) / 1e4).replace('.', ',') : '');
   const rate = (c) => input(`${esc(c)} за 1 USD`, `rate_${esc(c)}`, rateText(r.values[c]?.v), 'inputmode="decimal" autocomplete="off" placeholder="нет курса"', r.values[c]?.manual ? 'Задан вручную. Очисти поле, чтобы снова брать автоматически.' : '');
   // Подписи кнопок, которые меняются в листах, открытых из настроек
-  const labels = () => ({ status: statusLabel(app.state), services: `Сервисы: ${D.list(app.state, 'service').length}`, tariffs: `Тарифы переводов: ${D.list(app.state, 'route').length}`,
+  const labels = () => ({ status: statusLabel(app.state), services: `Сервисы: ${D.list(app.state, 'service').length}`, tariffs: `Тарифы переводов: ${D.list(app.state, 'route').length}`, groups: `Группы: ${D.list(app.state, 'group').length}`, people: `Люди: ${D.persons(app.state).length}`,
     laws: `Декларации: ${D.list(app.state, 'law').filter((l) => l.kind === 'declaration').length}`, ai: app.ai ? `Агент: ${serviceOf(app.ai).name}` : 'Подключить Claude или Gemini' });
   const s = sheet({
     title: 'Настройки',
@@ -560,7 +561,10 @@ const settings = () => {
         ${rated.map(rate).join('')}
         <p class="note">${r.date ? `Обновлены ${day(r.date)}. ` : ''}USDT и USDC считаются равными доллару${app.demo ? '' : ', пока не задан курс'}.</p>
         ${app.demo ? '' : '<button type="button" class="btn ghost" data-x="rates">Обновить курсы</button><p class="note" role="status" data-from="button" hidden></p>'}</section>` },
-      { id: 'lists', name: 'Списки', body: `<section><h3>Списки</h3><p class="note">По одному в строке.</p>
+      { id: 'lists', name: 'Списки', body: `<section><h3>Группы и люди</h3><p class="note">Новое имя сразу появится во всех записях. Удалишь — записи останутся.</p>
+        <button type="button" class="btn ghost" data-x="groups">${labels().groups}</button>
+        <button type="button" class="btn ghost" data-x="people">${labels().people}</button></section>
+      <section><h3>Списки</h3><p class="note">По одному в строке.</p>
         ${area('Валюты', 'currencies', shown.currencies, 'Например USD или BRL. Валюты твоих счетов и плана остаются в списке.', 'autocapitalize="characters" autocorrect="off" spellcheck="false"')}
         ${area('Способы перевода', 'routes', shown.routes)}
         ${area('Категории', 'categories', D.categories(app.state).join('\n'))}</section>` },
@@ -660,6 +664,8 @@ const settings = () => {
     if (x === 'status') over(() => statusSheet(app));
     if (x === 'services') over(() => servicesSheet(app));
     if (x === 'tariffs') over(() => tariffsSheet(app));
+    if (x === 'groups') over(() => groupsSheet(app));
+    if (x === 'people') over(() => peopleSheet(app));
     if (x === 'laws') over(() => lawsSheet(app));
     if (x === 'now') syncNow();
     if (x === 'rates') { b.disabled = true; await loadRates('button'); b.disabled = false; }
@@ -824,7 +830,7 @@ const ACTIONS = {
   due: (d) => dueSheet(app, D.get(app.state, d.id), d.date),
   topup: (d) => {
     const a = D.get(app.state, d.id);
-    ruleForm(app, { kind: 'transfer', preset: { name: `Пополнить: ${a.name}`, amount: Math.ceil(d.amount), currency: a.currency, toAccountId: a.id, freq: 'once', start: d.date > app.today ? D.addDays(d.date, -1) : app.today } });
+    ruleForm(app, { kind: 'transfer', preset: { name: `Пополнить: ${a.name}`, amount: Math.ceil(d.amount), currency: d.cur, toAccountId: a.id, freq: 'once', start: d.date > app.today ? D.addDays(d.date, -1) : app.today } });
   },
   months: (d) => { app.months = Number(d.n); local.set('months', d.n); render(); },
   focus: (d) => { app.focus = d.id; const x = $('.chips.scroll')?.scrollLeft; render(); if ($('.chips.scroll')) $('.chips.scroll').scrollLeft = x; },
@@ -851,6 +857,7 @@ $('#sheet').addEventListener('mousedown', (e) => { if (e.target === e.currentTar
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.isComposing && $('#sheet').open) { e.preventDefault(); dismiss(); } });
 watchFiles(document);
 watchLists(document);
+watchDrag(main, (key, ids) => app.commit((s) => D.saveOrder(s, key, ids)));
 document.addEventListener('click', (e) => { if (e.target.closest('main [data-tab]')) showPlus(); }); // после watchLists: вкладка уже переключена
 document.addEventListener('visibilitychange', () => {
   if (!app.vault || document.body.classList.contains('locked')) return;

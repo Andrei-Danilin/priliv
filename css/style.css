@@ -51,6 +51,10 @@ h2 { font-size: 19px; font-weight: 650; margin-bottom: 8px; }
 .note { font-size: 15px; color: var(--soft); margin: 8px 0; }
 
 .rows { list-style: none; padding: 0; background: var(--surface); border-radius: 14px; overflow: hidden; }
+/* перетаскивание строк: в [data-order] долгое нажатие не должно выделять текст */
+[data-order] > [data-key] { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.sorting, .sorting * { cursor: grabbing !important; } .sorting > li > details > :not(summary) { display: none; }
+.sorting > .held { position: relative; z-index: 1; background: color-mix(in srgb, var(--main) 14%, var(--surface)); box-shadow: 0 2px 14px rgb(9 15 28 / .35); }
 .rows li + li { border-top: 1px solid var(--line); }
 .row { display: flex; align-items: baseline; gap: 12px; width: 100%; min-height: 52px; padding: 12px 14px; }
 .row .main { flex: 1; min-width: 0; }
@@ -63,8 +67,7 @@ h2 { font-size: 19px; font-weight: 650; margin-bottom: 8px; }
 h4 { font-size: 16px; font-weight: 650; margin: 16px 0 6px; } h4 small { display: block; font-weight: 400; }
 .row .amt.soft { color: var(--soft); font-weight: 400; }
 .row.off { opacity: .55; }
-.bank .row + .row { border-top: 1px solid var(--line); margin-left: 14px; width: calc(100% - 14px); }
-.bank .row:first-child { font-weight: 650; } .bank .row:first-child small { font-weight: 400; } .bank .row + .row .amt { font-weight: 500; }
+.group.bank .inner { padding-left: 28px; } .bank .inner .amt { font-weight: 500; }
 .group summary { align-items: center; cursor: pointer; list-style: none; } .group summary::-webkit-details-marker { display: none; } .group summary .main { overflow-wrap: anywhere; }
 .group > summary::after { content: ''; flex: none; align-self: center; width: 8px; height: 8px; border: solid var(--soft); border-width: 0 2px 2px 0; transform: translateY(-2px) rotate(45deg); } .group[open] > summary::after { transform: translateY(2px) rotate(225deg); }
 .group[open] > summary { font-weight: 650; } .group > .row + .row { border-top: 1px solid var(--line); margin-left: 14px; width: calc(100% - 14px); }
@@ -259,6 +262,6 @@ dialog header .link { white-space: nowrap; }
 .doc h1 { font-size: 28px; line-height: 1.2; margin: 24px 0 8px; } .doc h2 { font-size: 20px; margin: 28px 0 8px; }
 .doc p, .doc li { margin-bottom: 10px; } .doc ul { padding-left: 22px; } .doc section { margin-top: 48px; border-top: 1px solid var(--line); }
 .doc a, .gate a { color: var(--main); }
-.who .line { display: flex; gap: 8px; margin-top: 10px; } .who .line[hidden] { display: none; } .who .line input { flex: 1; min-width: 0; } .who .line .btn { width: auto; margin: 0; }
+.who .line, .adds .line { display: flex; gap: 8px; margin-top: 10px; } .who .line[hidden], .adds .line[hidden] { display: none; } .who .line input, .adds .line input, .adds .line .f { flex: 1; min-width: 0; } .who .line .btn, .adds .line .btn { width: auto; margin: 0; } .adds .f + .btn { flex: none; align-self: end; width: 48px; padding: 0; } .adds .line:first-child { margin-top: 0; }
 .who .chips label { max-width: 100%; } .who .chips label span { overflow: hidden; text-overflow: ellipsis; } .who [data-split], .who [data-even], .who .two { margin-top: 12px; } .part .who, .part .two + .f { margin-top: 14px; }
 .box.pad { padding: 6px 10px; } .box.pad dd { flex: none; } [data-parts] .f + .rows { margin-top: 14px; }
