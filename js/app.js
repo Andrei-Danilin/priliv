@@ -12,6 +12,7 @@ import { fetchRates, complete, ARS_SOURCES } from './rates.js';
 import { esc, field, day } from './format.js';
 import { home, plan, forecastView, remindersView, chartData, operations, OPS, plusFor } from './views.js';
 import { tabs, pick, refold, watchLists } from './lists.js';
+import { watchDrag } from './drag.js';
 import { incomesSheet, lawsSheet, lawForm, filingSheet, moneySheet } from './incomes.js';
 import { goalForm } from './goals.js';
 import { groupSheet, newGroup } from './groups.js';
@@ -851,6 +852,7 @@ $('#sheet').addEventListener('mousedown', (e) => { if (e.target === e.currentTar
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.isComposing && $('#sheet').open) { e.preventDefault(); dismiss(); } });
 watchFiles(document);
 watchLists(document);
+watchDrag(main, (key, ids) => app.commit((s) => D.saveOrder(s, key, ids)));
 document.addEventListener('click', (e) => { if (e.target.closest('main [data-tab]')) showPlus(); }); // после watchLists: вкладка уже переключена
 document.addEventListener('visibilitychange', () => {
   if (!app.vault || document.body.classList.contains('locked')) return;

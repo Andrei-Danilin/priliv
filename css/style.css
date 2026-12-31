@@ -51,6 +51,10 @@ h2 { font-size: 19px; font-weight: 650; margin-bottom: 8px; }
 .note { font-size: 15px; color: var(--soft); margin: 8px 0; }
 
 .rows { list-style: none; padding: 0; background: var(--surface); border-radius: 14px; overflow: hidden; }
+/* перетаскивание строк: в [data-order] долгое нажатие не должно выделять текст */
+[data-order] > [data-key] { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.sorting, .sorting * { cursor: grabbing !important; } .sorting > li > details > :not(summary) { display: none; }
+.sorting > .held { position: relative; z-index: 1; background: color-mix(in srgb, var(--main) 14%, var(--surface)); box-shadow: 0 2px 14px rgb(9 15 28 / .35); }
 .rows li + li { border-top: 1px solid var(--line); }
 .row { display: flex; align-items: baseline; gap: 12px; width: 100%; min-height: 52px; padding: 12px 14px; }
 .row .main { flex: 1; min-width: 0; }

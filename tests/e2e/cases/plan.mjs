@@ -4,6 +4,40 @@ import assert from 'node:assert/strict';
 import { plus, NEW_ACC, tab, mk, shot, S, shutAll, save, fresh, acc, main, pick, restore, savedItems, narrow, U } from '../kit.mjs';
 
 export default {
+  'порядок: перетаскивание мышкой и пальцем, прокрутка, сохранение': async () => {
+    for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
+      const p = await fresh(o); const E = '[data-panel=expense]';
+      const group = (id, name) => ({ id, type: 'group', name }); const rule = (id, name, groupId) => ({ id, type: 'rule', kind: 'expense', name, amount: 10, currency: 'USD', accountId: 'a', freq: 'month', interval: 1, start: '2027-01-05', category: 'Другое', ...(groupId && { groupId }) });
+      await restore(p, [{ id: 'a', type: 'account', name: 'Счёт', currency: 'USD', opening: 900 }, group('g1', 'Аренда'), group('g2', 'Жизнь'), group('g3', 'Лошади'), rule('r1', 'Дом', 'g1'), rule('r2', 'Еда', 'g2'), rule('r3', 'Кафе', 'g2'), rule('r4', 'Корм', 'g3'), ...[5, 6, 7, 8, 9, 10, 11, 12].map((n) => rule(`r${n}`, `Запись ${String(n).padStart(2, '0')}`))]);
+      await shutAll(p); await p.click('nav [data-go=plan]'); await tab(p, 'expense');
+      const top = `${E} [data-order=expense]:not(.inner)`; const inner = `${E} [data-key=g2] .inner`;
+      const order = (list = top) => p.locator(`${list} > [data-key]`).evaluateAll((xs) => xs.map((x) => x.dataset.key));
+      const at = async (key) => { const b = await p.locator(`${E} [data-key=${key}] .main`).first().boundingBox(); return [b.x + 30, b.y + b.height / 2]; };
+      const first = await order(); assert.deepEqual(first.slice(0, 4), ['g1', 'g2', 'g3', 'r5']);
+      await p.locator(`${E} [data-key=g1]`).evaluate((x) => window.scrollBy(0, x.getBoundingClientRect().top - 200));
+      // мышкой внутри группы: запись меняется местами с соседней и не открывается
+      let [x, y] = await at('r3'); await p.mouse.move(x, y); await p.mouse.down(); await p.mouse.move(x, y - 20); await p.mouse.move(x, y - 70, { steps: 4 }); await p.waitForTimeout(100); await p.mouse.up();
+      assert.deepEqual(await order(inner), ['r3', 'r2']); assert.ok(await S(p).isHidden()); assert.deepEqual(await order(), first);
+      // пальцем: быстрое движение прокручивает страницу, удержание поднимает строку, страница стоит
+      const cdp = await p.context().newCDPSession(p); const touch = (type, ...pt) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pt.length ? [{ x: pt[0], y: pt[1] }] : [] });
+      const swipe = async (from, to, n = 8) => { for (let i = 1; i <= n; i++) { await touch('touchMove', from[0], from[1] + ((to - from[1]) * i) / n); await p.waitForTimeout(16); } };
+      const scroll = () => p.evaluate(() => window.scrollY);
+      let was = await scroll(); let a = await at('g2'); await touch('touchStart', ...a); await swipe(a, a[1] - 120); await touch('touchEnd'); await p.waitForTimeout(200);
+      assert.ok(await scroll() > was + 50); assert.deepEqual(await order(), first);
+      await p.evaluate((v) => window.scrollTo(0, v), was); a = await at('g2'); await touch('touchStart', ...a); await p.waitForTimeout(500); await p.locator('.held').waitFor();
+      was = await scroll(); await swipe(a, (await at('g1'))[1] - 12); await p.waitForTimeout(100); assert.equal(await scroll(), was); await shot(p, `99-order-drag-${k}`); await touch('touchEnd'); await p.waitForTimeout(100);
+      assert.deepEqual((await order()).slice(0, 3), ['g2', 'g1', 'g3']); assert.ok(await S(p).isHidden()); assert.equal(await p.locator('.sorting, .held').count(), 0);
+      // удержал и отпустил на месте — обычное нажатие; прерванное касание порядок не меняет
+      a = await at('g1'); await touch('touchStart', ...a); await p.waitForTimeout(500); await swipe(a, a[1] + 150); await touch('touchCancel'); await p.waitForTimeout(100); assert.deepEqual((await order()).slice(0, 3), ['g2', 'g1', 'g3']);
+      // список длиннее экрана: у края страница едет сама
+      await p.click(`${E} [data-unfold=plan-expense]`); await p.locator(`${E} [data-key=g2]`).evaluate((n) => window.scrollBy(0, n.getBoundingClientRect().top - 200)); await p.waitForTimeout(50);
+      a = await at('g2'); await touch('touchStart', ...a); await p.waitForTimeout(500); await swipe(a, 830); await p.waitForFunction(() => !document.querySelector('.held').nextElementSibling); await touch('touchEnd'); await p.waitForTimeout(100);
+      assert.equal((await order()).at(-1), 'g2'); await shot(p, `99-order-after-${k}`, true);
+      // порядок пережил перезапуск, записи не изменились
+      await p.waitForTimeout(400); await p.reload(); await p.click('nav [data-go=plan]'); await tab(p, 'expense'); assert.equal((await order()).at(-1), 'g2'); assert.deepEqual(await order(inner), ['r3', 'r2']);
+      const items = await savedItems(p); assert.equal(items.r3.updatedAt, 1); assert.equal(items['order-expense'].ids.at(-1), 'g2');
+    }
+  },
   'уведомления: срок, сворачивание и новое срочное': async () => {
     for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
       const p = await fresh(o); await acc(p, 'Один', '1000');
@@ -262,7 +296,7 @@ export default {
       const p = await fresh(o); await acc(p, 'Один', '1000'); const head = p.locator('main [data-act=gist]'); const how = p.locator('.how .strip');
       await p.click('nav [data-go=plan]'); await plus(p, 'expense'); await p.fill('#sheet [name=name]', 'Аренда'); await p.fill('#sheet [name=amount]', '300'); await p.fill('#sheet [name=start]', '2027-01-05'); await save(p);
       assert.match(await p.locator('.facts').innerText(), /Уходит в месяц\s+300\sUSD[\s\S]*Не хватает\s+300\sUSD/); assert.equal(await how.first().isVisible(), false); await shot(p, `100-gist-${k}`);
-      await p.click('.how summary'); assert.equal(await how.first().isVisible(), true); assert.equal(await how.count(), 2);
+      await p.click('.how summary'); assert.equal(await how.first().isVisible(), true); assert.equal(await how.count(), 3);
       await p.click('main [data-act=by][data-k=month]'); assert.equal(await how.count(), 4); assert.equal(await how.first().isVisible(), true); await shot(p, `101-gist-how-${k}`, true);
       await p.setViewportSize({ width: 320, height: 700 }); assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'сводка@320'); await shot(p, `102-gist-320-${k}`, true); await p.setViewportSize({ width: 390, height: 844 });
       // ушёл и вернулся: пояснения снова закрыты
