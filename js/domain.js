@@ -161,6 +161,21 @@ export const sameState = (a, b) => {
     && ka.every((k) => b.items[k] && b.items[k].updatedAt === a.items[k].updatedAt && !!b.items[k].deleted === !!a.items[k].deleted);
 };
 
+// ---------- порядок списков ----------
+// order-<список> хранит, в каком порядке владелец расставил записи. Сами записи не меняются: перестановка не спорит с правкой суммы на другом устройстве.
+const orderId = (key) => `order-${key}`;
+/** Строки в порядке владельца. Чего он не расставлял, идёт следом в прежнем порядке. */
+export const inOrder = (state, key, items, idOf = (x) => x.id) => {
+  const at = new Map((get(state, orderId(key))?.ids ?? []).map((id, i) => [id, i]));
+  const place = (x) => at.get(idOf(x)) ?? at.size;
+  return at.size ? [...items].sort((a, b) => place(a) - place(b)) : items;
+};
+/** Запоминает порядок соседних строк: ids — все строки одной группы или верхнего уровня. Порядок в других группах того же списка остаётся. */
+export const saveOrder = (state, key, ids, now = Date.now()) => {
+  const rest = (get(state, orderId(key))?.ids ?? []).filter((id) => !ids.includes(id) && !state.items[id]?.deleted);
+  return put(state, { id: orderId(key), type: 'order', ids: [...rest, ...ids] }, now);
+};
+
 // ---------- списки пользователя ----------
 /** Валюты для выбора. Валюта, которая уже используется, остаётся в списке, даже если её убрали в настройках. */
 export const currencies = (state) => {

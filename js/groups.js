@@ -132,7 +132,10 @@ export const groupsSheet = (app) => {
   const { state } = app;
   const of = D.grouper(state); const own = {};
   for (const i of [...D.list(state, 'rule'), ...D.list(state, 'tx')]) { const id = of(i); if (id) own[id] = (own[id] ?? 0) + 1; }
-  return listSheet(() => groupsSheet(app), 'Группы', D.groupOptions(state).map(([id, name]) => ({ id, name })), ({ id, name }) => {
+  // Тот же порядок, что в «Плане»: главный — у расходов
+  const placed = (groups) => ['income', 'expense'].reduce((xs, key) => D.inOrder(state, key, xs), groups.sort((a, b) => a.name.localeCompare(b.name)));
+  const all = placed(D.list(state, 'group').filter((g) => !D.parentGroup(state, g))).flatMap((g) => [g, ...placed(D.innerGroups(state, g.id))]);
+  return listSheet(() => groupsSheet(app), 'Группы', all.map(({ id }) => ({ id, name: D.groupName(state, id) })), ({ id, name }) => {
     const [n, inner] = [own[id] ?? 0, D.innerGroups(state, id).length];
     const small = [n && `${n} ${plural(n, 'запись', 'записи', 'записей')}`, inner && `${inner} ${plural(inner, 'группа', 'группы', 'групп')} внутри`].filter(Boolean).join(', ');
     return `<span class="main">${esc(name)}<small>${small || 'пусто'}</small></span>`;
@@ -162,10 +165,10 @@ export const groupSheet = (app, id) => {
     const of = D.grouper(state); const active = D.activeRules(state, today);
     const list = [...inner().map((g) => {
       const has = D.inGroup(state, g.id); const load = D.groupLoad(state, D.list(state, 'rule').filter((r) => active.has(r.id) && has(r)), today);
-      return `<li><button type="button" class="row" data-g="${esc(g.id)}"><span class="main">${esc(g.name)}</span><span class="amt">${['expense', 'income'].map((k) => loadRow(load, k)).join('')}</span></button></li>`;
+      return { id: g.id, html: `<li><button type="button" class="row" data-g="${esc(g.id)}"><span class="main">${esc(g.name)}</span><span class="amt">${['expense', 'income'].map((k) => loadRow(load, k)).join('')}</span></button></li>` };
     }), ...D.list(state, 'rule').filter((r) => of(r) === id).sort((a, b) => active.has(b.id) - active.has(a.id) || a.name.localeCompare(b.name))
-      .map((r) => `<li><button type="button" class="row ${active.has(r.id) ? '' : 'off'}" data-rule="${esc(r.id)}"><span class="main">${esc(r.name)}<small>${ruleNote(state, r)}</small></span><span class="amt ${r.kind}">${amount(r, today)}</span></button></li>`)];
-    return `${list.length ? rows('group-parts', list) : '<p class="note">Частей пока нет.</p>'}
+      .map((r) => ({ id: r.id, html: `<li><button type="button" class="row ${active.has(r.id) ? '' : 'off'}" data-rule="${esc(r.id)}"><span class="main">${esc(r.name)}<small>${ruleNote(state, r)}</small></span><span class="amt ${r.kind}">${amount(r, today)}</span></button></li>` }))];
+    return `${list.length ? rows('group-parts', D.inOrder(state, kindOf(), list).map((x) => x.html)) : '<p class="note">Частей пока нет.</p>'}
       <button type="button" class="btn ghost" data-x="part">${WORDS[kindOf()].add}</button><button type="button" class="btn ghost" data-x="take">Взять из плана</button>
       ${kindOf() === 'expense' && !limits(state, today, id) ? '<button type="button" class="btn ghost" data-x="limit">Лимит на месяц для группы</button>' : ''}
       ${D.parentGroup(state, D.get(state, id)) ? '' : '<button type="button" class="btn ghost" data-x="inner">Составной расход или доход внутри</button>'}`;
