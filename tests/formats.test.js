@@ -80,3 +80,24 @@ test('прочитанное агентом: валюты порознь, сум
   assert.deepEqual(F.fromPaper({ rows: [row('2026-12-01', -1)], balances: [{ currency: 'EUR', opening: 2, closing: 1 }] }).parts.map(brief), [['EUR', 2, 1, 0, [-1]]]);
   assert.throws(() => F.fromPaper({ rows: [] }), /не нашлось/);
 });
+test('свежие строки без остатка банк ещё не провёл: они ждут следующей выписки, валюта названа над таблицей', async () => {
+  const text = ';Cuenta;1\n;Moneda;Dólares\n;Fecha;Descripción;Caja;Saldo\n;05/12/2026;Kiosco;-5.00;\n;05/12/2026;Café;-3.00;\n;04/12/2026;Tienda;-20.00;70.00\n;03/12/2026;Cliente;90.00;90.00\n';
+  const { parts, table } = await read(text);
+  assert.deepEqual(brief(parts[0]), ['USD', 0, 70, 0, [90, -20]]); assert.equal(parts[0].waiting, 2); assert.ok(F.sure(table, { parts, bad: 0 }));
+  // пропуск со старого края — не ожидание: строки остаются, остатков нет
+  const old = (await read('Fecha;Concepto;Importe;Saldo\n04/12/2026;a;-20.00;70.00\n03/12/2026;b;90.00;90.00\n02/12/2026;c;-5.00;\n')).parts[0]; assert.deepEqual([old.lines.length, old.waiting, old.closing], [3, undefined, undefined]);
+  assert.equal((await read('Moneda;Coronas\nFecha;Concepto;Importe\n03/12/2026;a;-1,50\n')).parts[0].currency, '');
+});
+test('у каждой валюты свой столбец: строки разделены, остатки после группы проверяют их', async () => {
+  const text = (end) => `Date,Details,,GEL,USD,EUR\n02/12/2026,"Payment - Amount: USD10.50; Merchant: SHOP, Land; Card No: 1",,,-10.5,\nBalance,,,0.0,89.5,0.0\n03/12/2026,"Income - Amount GEL25.00; Automatic conversion, rate: 2.5",,25,,\n03/12/2026,"Payment - Amount USD10.00; Automatic conversion, rate: 2.5",,,-10,\n03/12/2026,"Outgoing Transfer - Amount: USD5.00; Beneficiary: 1/Some Name\\3/XX; Details: x",,,-5,\n03/12/2026,Fee,,-1,,\nBalance,,,24.0,${end},0.0\n`;
+  const { parts, table, bad } = await read(text('74.5'));
+  assert.deepEqual(parts.map(brief), [['USD', 100, 74.5, 0, [-10.5, -10, -5]], ['GEL', 0, 24, 0, [25, -1]]]); assert.ok(F.sure(table, { parts, bad }));
+  assert.deepEqual(parts[0].lines.map((l) => l.text), ['Payment: SHOP, Land', 'Payment: Automatic conversion, rate: 2.5', 'Outgoing Transfer: Some Name']);
+  const wrong = await read(text('70')); assert.ok(!F.sure(wrong.table, wrong));
+});
+test('несколько дат и сумм: день проведения и сумма за вычетом комиссии, одинаковые описания дополнены', async () => {
+  const row = (i, from, day) => `${1000 + i},available_money,Pago aprobado,${100 + i}.00,2026-12-${from}T10:00:00.000-03:00,-1.00,2026-12-${day}T10:00:00.000-03:00,${99 + i}.00,${i % 2 ? 'Código QR' : ''}`;
+  const { parts, table } = await read(['ID,MEDIO,TIPO DE OPERACIÓN,VALOR DE LA COMPRA,FECHA DE ORIGEN,COMISIONES,FECHA DE APROBACIÓN,MONTO NETO,PLATAFORMA', ...Array.from({ length: 10 }, (_, i) => row(i, i % 3 ? '08' : '15', String(29 - i)))].join('\n'));
+  assert.deepEqual([table.names[table.cols.date], table.names[table.cols.amount]], ['FECHA DE APROBACIÓN', 'MONTO NETO']);
+  assert.deepEqual(parts[0].lines.slice(-2), [{ date: '2026-12-28', amount: 100, text: 'Pago aprobado, Código QR' }, { date: '2026-12-29', amount: 99, text: 'Pago aprobado' }]);
+});
