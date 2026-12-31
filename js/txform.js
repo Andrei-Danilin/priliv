@@ -163,6 +163,7 @@ export const txForm = (app, { tx, kind = 'expense', preset, due, sample, done, f
   const lastOf = (k) => recent.find((t) => t.kind === k && !t.adjust && D.get(state, t.accountId));
   const t = tx ?? { kind, date: app.today, ...preset };
   const last = lastOf(t.kind);
+  const suits = D.payers(state, D.get(state, t.ruleId) ?? {}).map((a) => a.id); // счета, отмеченные в плане, стоят первыми
   const from = t.accountId ?? (due ? undefined : last?.accountId ?? accounts[0].id);
   const to = t.toAccountId ?? (last?.toAccountId !== from ? last?.toAccountId : null) ?? accounts.find((a) => a.id !== from)?.id;
   // Частые категории первыми: быстрее попасть пальцем
@@ -263,7 +264,7 @@ export const txForm = (app, { tx, kind = 'expense', preset, due, sample, done, f
       ${amountBox('amount', field(t.kind === 'transfer' ? t.amount : who.shown), '', 'Сумма')}
       ${helper.html}
       ${usual.length ? `<fieldset class="f" data-usual><legend>Как раньше</legend><div class="chips">${usual.map((x, i) => `<button type="button" data-like="${i}" data-kind="${x.kind}">${esc(x.note)}</button>`).join('')}</div></fieldset>` : ''}
-      ${chips('Счёт', 'accountId', [...accOpts(state), ...withGone(state, tx?.accountId), ...(newCash ? [[NEW, `${newCash.name}, новый счёт`]] : [])], from)}
+      ${chips('Счёт', 'accountId', [...accOpts(state).sort(([a], [b]) => suits.includes(b) - suits.includes(a)), ...withGone(state, tx?.accountId), ...(newCash ? [[NEW, `${newCash.name}, новый счёт`]] : [])], from)}
       ${planned.top}
       ${transferFields(state, { tx, t, from, to, last, feeFrom, feeOpts })}
       ${incomeFields(t, laws, fxCurs)}

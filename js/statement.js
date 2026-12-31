@@ -1,5 +1,5 @@
 // Разбор выписки CSV: кодировка, разделитель, столбцы, даты и суммы. Чистые функции без DOM и сети.
-import { addDays, diffDays, list, paidLater, pending } from './domain.js';
+import { addDays, canPay, diffDays, list, pending } from './domain.js';
 import { isLike } from './link.js';
 
 /** Банки отдают UTF-8, UTF-16, а старые выгрузки — кириллицу или латиницу Windows. */
@@ -179,7 +179,7 @@ export const compare = (state, account, rows, today) => {
     ...(t.toAccountId === account.id ? [{ t, amount: t.toAmount }] : []),
   ])];
   const last = rows.reduce((m, r) => (r.date > m ? r.date : m), today);
-  const due = pending(state, today, addDays(last, 10)).filter((p) => !p.approx && (paidLater(p.rule) || p.rule.accountId === account.id) && p.rule.kind !== 'transfer' && p.rule.currency === account.currency);
+  const due = pending(state, today, addDays(last, 10)).filter((p) => !p.approx && canPay(state, p.rule, account.id) && p.rule.kind !== 'transfer' && p.rule.currency === account.currency);
   const known = new Map(list(state, 'tx').filter((t) => t.note && t.category).sort((a, b) => a.updatedAt - b.updatedAt).map((t) => [t.note.toLowerCase(), t.category]));
   const take = (from, test, gap) => {
     const best = from.filter(test).sort((a, b) => gap(a) - gap(b))[0];

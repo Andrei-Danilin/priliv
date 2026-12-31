@@ -46,6 +46,9 @@ const shared = (i) => {
   return own.reduce((s, p) => s + p.amount, 0) > i.amount * (1 + 1e-6) + 1e-7 ? 'Для кого: доли вместе больше суммы' : '';
 };
 
+/** У записи плана либо один счёт, либо несколько на выбор. */
+const paying = (i) => (i.accountId && i.accountIds?.length ? 'Счёт: укажи либо accountId, либо accountIds' : shared(i));
+
 const placed = (i) => (!i.serviceId && !i.accountId && !i.ruleId && !i.txId ? 'Укажи сервис, счёт, запись плана или операцию' : '');
 
 export const TYPES = {
@@ -203,7 +206,8 @@ export const TYPES = {
     fields: {
       kind: pick('Вид', { income: 'Доход', expense: 'Расход', transfer: 'Перевод' }, { req: true }),
       name: NAME, amount: num('Сумма', { req: true, above: 0 }), currency: currency('Валюта', { req: true }),
-      accountId: ref('account', 'Счёт', { req: (i) => i.kind !== 'expense', hint: 'У расхода можно не указывать: счёт выбирают при оплате' }), toAccountId: ref('account', 'На счёт', { kinds: ['transfer'], req: true }),
+      accountId: ref('account', 'Счёт', { req: (i) => i.kind !== 'expense', hint: 'У расхода можно не указывать: счёт выбирают при оплате' }),
+      accountIds: list('ref', 'Счета, с любого из которых платят', { to: 'account', kinds: ['expense'], hint: 'Два и больше, вместо accountId. Прогноз вычитает расход из общей суммы и следит, хватит ли этих счетов вместе' }), toAccountId: ref('account', 'На счёт', { kinds: ['transfer'], req: true }),
       freq: pick('Как часто', { once: 'Один раз', week: 'По неделям', month: 'По месяцам', budget: 'Понемногу весь месяц' }, { req: true }),
       interval: num('Раз в сколько недель или месяцев', { int: true, min: 1, max: 1200, def: 1 }),
       start: date('Ближайшая дата', { req: true }), end: date('Последняя дата'), paused: bool('На паузе'),
@@ -220,7 +224,7 @@ export const TYPES = {
       index: { t: 'index', label: 'Индексация', hint: '{ pct, every, next }: рост в % (больше −100 и до 1000), раз в сколько месяцев (целое, до 120), ближайшее повышение' },
       draft: { t: 'draft', label: 'Подробности для операции', private: true, owner: true, hint: 'Поля операции, которую внесли будущей датой: происхождение, декларации, способ, комиссия, курс перевода. Подставляются при оплате' },
     },
-    check: shared,
+    check: paying,
   },
   group: {
     label: 'Группа',

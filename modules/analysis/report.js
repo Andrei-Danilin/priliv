@@ -61,7 +61,7 @@ export const analysis = (state, today, { ahead, back }) => {
   const extra = (r) => [r.delay && `может задержаться на ${r.delay} дн.`, r.loss && `потери ${n(r.loss)}%`, r.index?.pct && `рост на ${n(r.index.pct)}% раз в ${r.index.every} мес., ближайший ${r.index.next}`,
     r.start > today && r.freq === 'budget' && `с ${r.start}`, r.end && `до ${r.end}`, D.isApprox(r) && 'сумма примерная', D.isApprox(r) && next[r.id]?.spent && `уже потрачено ${n(next[r.id].spent)}`, r.note].filter(Boolean).join('; ');
   const perMonth = (r) => { if (r.freq === 'once') return ''; const t = D.monthlyTotal(state, [r], today); return sum(t.missing.length ? null : t.month); };
-  const where = (r) => (r.kind === 'transfer' ? `${name(r.accountId)} → ${name(r.toAccountId)}` : D.paidLater(r) ? 'выбирается при оплате' : name(r.accountId));
+  const where = (r) => (r.kind === 'transfer' ? `${name(r.accountId)} → ${name(r.toAccountId)}` : D.paidLater(r) ? 'выбирается при оплате' : D.payers(state, r).map((a) => a.name).join(' или ') || name(r.accountId));
 
   const budgets = rules.filter((r) => r.freq === 'budget' && !r.paused).flatMap((r) => { const b = D.budgetMonth(state, r, month, today); return b ? [{ r, b }] : []; });
   const totals = [...new Set(past.map((g) => g.month))].map((m) => {
@@ -117,6 +117,7 @@ export const analysis = (state, today, { ahead, back }) => {
       table(['Счёт', 'Валюта', ...f.months.map((m) => m.month)], accounts.map((a) => [a.name, a.currency, ...monthEnd.map((i) => n(f.accounts[a.id].series[i]))]))),
     section('Каких денег не хватит и когда',
       table(['Счёт', 'Завести не позже', 'Сумма', 'Валюта'], accounts.flatMap((a) => f.accounts[a.id].topups.map((t) => [a.name, t.date, n(t.amount), a.currency])), 'Ни один счёт не уходит в минус.'),
+      f.shared.some((x) => x.topups.length) && `Расходы, которые можно оплатить с любого из нескольких счетов. На этих счетах вместе не хватит:\n\n${table(['Счета', 'На что', 'Завести не позже', 'Сумма', 'Валюта'], f.shared.flatMap((x) => x.topups.map((t) => [x.accounts.map((a) => a.name).join(', '), x.names.join(', '), t.date, n(t.amount), x.currency])))}`,
       f.unassigned.length > 0 && `Расходы, счёт которых выбирается при оплате:\n\n${table(['Приготовить к', 'На что', 'Сумма', 'Валюта'], f.unassigned.map((u) => [u.date, u.names.join(', '), n(u.amount), u.currency]))}`,
       f.lack && `На эти расходы не хватит ${n(f.lack.amount)} ${base}, доступные деньги закончатся ${f.lack.date}.`),
     section('Ожидаемые события прогноза',

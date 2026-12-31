@@ -1,6 +1,6 @@
 // Люди и доли: одна сумма на нескольких, оплата не за всех, вид «Люди», разложить и разделить уже внесённое.
 import assert from 'node:assert/strict';
-import { S, acc, fresh, narrow, plus, save, savedItems, shot, shutAll, tab } from '../kit.mjs';
+import { S, acc, fresh, narrow, pick, plus, save, savedItems, shot, shutAll, tab } from '../kit.mjs';
 
 const live = async (p) => Object.values(await savedItems(p)).filter((i) => !i.deleted);
 const chip = (p, name, n = '') => p.locator(`#sheet [data-who="${n}"] .chips label`, { hasText: name }).click();
@@ -53,7 +53,7 @@ export default {
   },
   'категория из формы, группы и люди в настройках': async () => {
     for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
-      const p = await fresh(o); await acc(p, 'Счёт', '5000');
+      const p = await fresh(o); await acc(p, 'Счёт', '5000'); await acc(p, 'Карта', '100');
       const chosen = () => p.locator('#sheet [name=category]:checked').getAttribute('value');
       const typed = async (name) => { await p.click('#sheet [data-more-cat]'); await p.fill('#sheet [name=newcat]', name); };
       const cats = async () => (await live(p)).find((i) => i.type === 'settings')?.categories;
@@ -69,8 +69,8 @@ export default {
       await p.click('nav [data-go=plan]'); await plus(p, 'expense'); await p.fill('#sheet [name=name]', 'Корм'); await p.fill('#sheet [name=amount]', '20'); await typed('Питомцы'); await narrow(p, `141-category-plan-${k}`); await p.click('#sheet [data-add-cat]');
       assert.equal(await p.inputValue('#sheet [name=category]'), 'Питомцы'); await p.locator('#sheet [name=when][value=fact] + span').click(); await p.locator('#sheet h2', { hasText: 'Новая операция' }).waitFor(); assert.equal(await chosen(), 'Питомцы'); await save(p);
       assert.equal((await cats()).at(-1), 'Питомцы');
-      await p.click('nav [data-go=plan]'); await plus(p, 'expense'); await p.fill('#sheet [name=name]', 'Врач'); await p.fill('#sheet [name=amount]', '20'); await typed('Ветеринар'); await p.click('#sheet [data-add-cat]'); await p.fill('#sheet [name=group]', 'Дом / Кот'); await person(p, 'Аня'); await save(p);
-      assert.equal((await cats()).at(-1), 'Ветеринар'); assert.equal((await live(p)).find((i) => i.name === 'Врач').category, 'Ветеринар');
+      await p.click('nav [data-go=plan]'); await plus(p, 'expense'); await p.fill('#sheet [name=name]', 'Врач'); await p.fill('#sheet [name=amount]', '20'); await pick(p, 'accountId', 'Карта'); await typed('Ветеринар'); await p.click('#sheet [data-add-cat]'); await pick(p, 'accountId', 'Счёт'); assert.equal(await p.inputValue('#sheet [name=category]'), 'Ветеринар'); await p.fill('#sheet [name=group]', 'Дом / Кот'); await person(p, 'Аня'); await save(p);
+      assert.equal((await cats()).at(-1), 'Ветеринар'); const vet = (await live(p)).find((i) => i.name === 'Врач'); assert.equal(vet.category, 'Ветеринар'); assert.equal(vet.accountIds.length, 2);
       // группы: завести, тёзка, переименовать, удалить — записи остаются
       await open(); await narrow(p, `142-lists-${k}`); await p.click('#sheet [data-x=groups]'); assert.match(await S(p).innerText(), /Дом[\s\S]*1 группа внутри[\s\S]*Дом \/ Кот[\s\S]*1 запись/);
       await p.click('#sheet [data-new]'); await p.fill('#sheet [name=name]', 'дом'); await p.click('#sheet [type=submit]'); await p.locator('#sheet .err', { hasText: 'уже есть' }).waitFor();

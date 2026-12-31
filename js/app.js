@@ -830,7 +830,7 @@ const ACTIONS = {
   due: (d) => dueSheet(app, D.get(app.state, d.id), d.date),
   topup: (d) => {
     const a = D.get(app.state, d.id);
-    ruleForm(app, { kind: 'transfer', preset: { name: `Пополнить: ${a.name}`, amount: Math.ceil(d.amount), currency: a.currency, toAccountId: a.id, freq: 'once', start: d.date > app.today ? D.addDays(d.date, -1) : app.today } });
+    ruleForm(app, { kind: 'transfer', preset: { name: `Пополнить: ${a.name}`, amount: Math.ceil(d.amount), currency: d.cur, toAccountId: a.id, freq: 'once', start: d.date > app.today ? D.addDays(d.date, -1) : app.today } });
   },
   months: (d) => { app.months = Number(d.n); local.set('months', d.n); render(); },
   focus: (d) => { app.focus = d.id; const x = $('.chips.scroll')?.scrollLeft; render(); if ($('.chips.scroll')) $('.chips.scroll').scrollLeft = x; },

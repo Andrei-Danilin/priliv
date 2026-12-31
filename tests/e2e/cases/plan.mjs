@@ -274,6 +274,35 @@ export default {
       assert.match(await home('Кошелёк'), /1 000 USDT/); assert.match(await home('Наличные'), / 0 ARS/);
     }
   },
+  'расход и лимит с нескольких счетов': async () => {
+    for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
+      const p = await fresh(o); for (const [n, b] of [['Банк <b>', '100'], ['Кошелёк', '60'], ['Копилка', '1000']]) await acc(p, n, b);
+      const on = () => p.locator('#sheet [name=accountId]:checked + span').allInnerTexts();
+      const rule = (n) => p.locator('main [data-act=rule]', { hasText: n });
+      const begin = async (n, sum) => { await p.click('nav [data-go=plan]'); await plus(p, 'expense'); await p.fill('#sheet [name=name]', n); await p.fill('#sheet [name=amount]', sum); await p.fill('#sheet [name=start]', '2027-01-05'); };
+      await begin('Такси', '120');
+      // счёт подставило приложение: первое нажатие выбирает, следующие добавляют
+      assert.deepEqual(await on(), ['Банк <b>']); await pick(p, 'accountId', 'Кошелёк'); assert.deepEqual(await on(), ['Кошелёк']); await pick(p, 'accountId', 'Банк'); assert.deepEqual(await on(), ['Банк <b>', 'Кошелёк']);
+      assert.ok(await p.locator('#sheet [data-several]').isVisible()); await pick(p, 'accountId', 'Решу при оплате'); assert.deepEqual(await on(), ['Решу при оплате']); assert.ok(await p.locator('#sheet [data-later]').isVisible());
+      await pick(p, 'accountId', 'Банк'); await pick(p, 'accountId', 'Банк'); assert.deepEqual(await on(), ['Банк <b>']); await pick(p, 'accountId', 'Кошелёк');
+      await p.locator('#sheet [data-several]').scrollIntoViewIfNeeded(); await narrow(p, `95-several-form-${k}`); await save(p);
+      assert.match(await rule('Такси').innerText(), /Банк <b> или Кошелёк/); await rule('Такси').click(); assert.deepEqual(await on(), ['Банк <b>', 'Кошелёк']); await save(p);
+      // лимит с тех же счетов
+      await begin('Еда', '31'); await p.selectOption('#sheet [name=freq]', 'budget'); await p.selectOption('#sheet [name=category]', 'Еда'); await pick(p, 'accountId', 'Банк'); await pick(p, 'accountId', 'Кошелёк'); await save(p);
+      const saved = Object.values(await savedItems(p)).filter((i) => i.type === 'rule'); assert.deepEqual(saved.map((r) => [r.accountId, r.accountIds.length]), [[undefined, 2], [undefined, 2]]);
+      // 160 на двух счетах, в январе уйдёт 151, в феврале не хватит
+      await p.click('nav [data-go=forecast]'); assert.match(await main(p), /Банк <b> и Кошелёк\s*на любой из них, иначе не хватит: Такси, Еда/); assert.doesNotMatch(await main(p), /Счёт выберешь при оплате/); await shot(p, `96-several-forecast-${k}`, true);
+      await p.locator('main .chips button', { hasText: 'Кошелёк' }).click(); assert.match(await main(p), /Без расходов, которые можно оплатить и с другого счёта: Такси, Еда/);
+      await p.locator('main [data-act=topup]').first().click(); assert.match(await S(p).innerText(), /Перевод в план/); await shutAll(p);
+      // при оплате счёт выбирает владелец, отмеченные стоят первыми
+      await p.click('nav [data-go=home]'); await p.locator('main .tick-btn').first().click(); assert.deepEqual(await on(), []); await pick(p, 'accountId', 'Кошелёк'); await p.fill('#sheet [name=amount]', '50'); await save(p);
+      assert.match(await p.locator('main [data-act=account]', { hasText: 'Кошелёк' }).innerText(), /10 USD/);
+      // составной расход: счета общие для всех частей
+      await p.click('nav [data-go=plan]'); await tab(p, 'expense'); await p.click('main [data-act=group][data-kind=expense]'); await p.fill('#sheet [name=name]', 'Бассейн'); await p.fill('#sheet [name=name0]', 'Уроки'); await p.fill('#sheet [name=amount0]', '4');
+      assert.deepEqual(await on(), ['Банк <b>', 'Кошелёк']); await pick(p, 'accountId', 'Копилка'); assert.deepEqual(await on(), ['Копилка']); await pick(p, 'accountId', 'Кошелёк'); await narrow(p, `97-several-group-${k}`); await save(p);
+      assert.match(await rule('Уроки').innerText(), /Кошелёк или Копилка/);
+    }
+  },
   'подписки: период, адрес сервиса, заметка': async () => {
     for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
       const p = await fresh(o); await acc(p, 'Один', '1000');
