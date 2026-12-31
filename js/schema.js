@@ -255,6 +255,7 @@ export const TYPES = {
       hash: text('Отпечаток файла', { owner: true, hint: 'Ставит приложение при загрузке, чтобы не принять файл дважды' }),
       opening: num('Остаток на начало', { kinds: ['statement'], min: undefined, owner: true }), closing: num('Остаток на конец', { kinds: ['statement'], min: undefined, owner: true, hint: 'Остаток в банке на конец периода, с ним сверяется счёт' }),
       since: date('Сверка с', { kinds: ['statement'], owner: true, hint: 'Строки раньше этого дня в сверку не входят' }), open: bool('Сверка не закончена', { kinds: ['statement'], owner: true }),
+      feed: pick('Загружено напрямую', { bybit: 'Bybit' }, { kinds: ['statement'], owner: true }),
       lines: { t: 'lines', label: 'Строки выписки', kinds: ['statement'], private: true, owner: true, hint: '{ date, amount, text, ok }. Пока сверка открыта — все, после закрытия — не расписанные и последний день' },
       keep: bool('Загрузка не меняла остаток', { kinds: ['statement'], owner: true, hint: 'Начальный остаток счёта сдвинут на сумму операций из выписки' }),
     },

@@ -129,6 +129,28 @@ export const dropDoc = (state, doc, now = Date.now()) => {
   const kept = D.statementTxs(state, doc.id).filter((t) => t.id !== restId(doc)).reduce((s, { docId, ...t }) => D.put(s, t, now), state);
   return D.remove(putRest(kept, doc, 0, doc.to, now), doc.id, now);
 };
+/** С какого дня забирать движения напрямую: с последней сверки, иначе с первой операции счёта, а без них за месяц. */
+export const feedFrom = (state, accountId, today) => lastClosed(state, accountId)?.to
+  ?? D.list(state, 'tx').filter((t) => t.accountId === accountId || t.toAccountId === accountId).map((t) => t.date).sort()[0] ?? D.addDays(today, -30);
+/** Сверка из движений биржи. Незаконченная прежняя обновляется, а не добавляется второй. null — нового нет и остаток верный. */
+export const feedDoc = (state, { id, accountId, from, today, lines, closing }) => {
+  const old = openDocs(state).find((d) => d.accountId === accountId && d.feed);
+  const doc = { ...(old ?? { id, type: 'doc', kind: 'statement', name: 'Bybit', accountId, open: true, feed: 'bybit' }), from, to: today, lines, closing };
+  const got = reconcile(state, doc, today);
+  return old || got.missing.length || Math.abs(got.diff) >= 0.005 ? doc : null;
+};
+/**
+ * Деньги ушли с биржи: чаще всего это обмен на наличные или на счёт в другой валюте. Сколько пришло, знает только владелец.
+ * Возвращает поля перевода: счёт и способ — как в прошлый раз, без него первый счёт наличных. null — строка не об этом.
+ */
+export const swapOf = (state, doc, row) => {
+  if (!doc.feed || row.amount > 0 || row.due || row.category || !/withdraw|p2p|fiat|otc|sell/i.test(row.text)) return null;
+  const { currency } = D.get(state, doc.accountId);
+  const other = (id) => D.get(state, id) && D.get(state, id).currency !== currency;
+  const last = D.list(state, 'tx').filter((t) => t.kind === 'transfer' && t.accountId === doc.accountId && other(t.toAccountId)).sort((a, b) => b.date.localeCompare(a.date) || b.updatedAt - a.updatedAt)[0];
+  const toAccountId = last?.toAccountId ?? D.list(state, 'account').find((a) => D.isCash(state, a) && other(a.id))?.id;
+  return toAccountId ? { kind: 'transfer', date: row.date, accountId: doc.accountId, toAccountId, amount: Math.abs(row.amount), docId: doc.id, ...(last?.route && { route: last.route }) } : null;
+};
 /** Дней без сверки, после которых о ней пора напомнить. */
 const STALE = 35;
 /** Счета, которые уже сверяли, но давно: [{ account, to }]. */

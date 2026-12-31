@@ -51,7 +51,7 @@ const local = { // мелкие настройки интерфейса; без 
 const OPEN = { rule: (a, rule) => ruleForm(a, { rule }), tx: (a, tx) => txForm(a, { tx }), service: serviceForm, route: tariffForm, group: (a, g) => groupSheet(a, g.id), person: (a, x) => personSheet(a, x.id), term: paperForm, doc: (a, d) => (d.lines ? settleSheet(a, d.id) : paperForm(a, d)), status: FORMS.status, law: (a, l) => (l.kind === 'declaration' ? lawForm : FORMS[l.kind])(a, l) };
 
 const app = {
-  state: D.emptyState(), vault: null, cfg: null, ai: null, inbox: D.emptyState(), demo: false, tab: 'home', today: D.localToday(),
+  state: D.emptyState(), vault: null, cfg: null, ai: null, bybit: null, inbox: D.emptyState(), demo: false, tab: 'home', today: D.localToday(),
   months: Number(local.get('months', 6)) || 6, by: local.get('by', ''), seen: local.get('seen', ''), gist: local.get('gist', '1'), span: 'week', focus: '', filter: '', find: {}, findOpen: false, limit: OPS, sync: { status: 'off', text: '' }, unsaved: '',
   commit(fn, message) {
     app.state = fn(app.state);
@@ -62,6 +62,7 @@ const app = {
   /** Решение по предложению агента: отметка уходит на GitHub вместе с данными. */
   settle(id, result) { app.inbox = settle(app.inbox, id, result); saveInbox(); render(); scheduleSync(); },
   saveAi: async (ai) => { app.ai = ai; await saveOwn('ai', ai); render(); },
+  saveBybit: async (own) => { app.bybit = own; await saveOwn('bybit', own); render(); },
   setAi: (done) => aiForm(app, done),
   /** Документ и проверка в интернете из формы плана: лист поверх формы, введённое в ней остаётся. */
   readPlan: (o) => over(() => planSheet(app, o)),
@@ -204,7 +205,7 @@ const saveState = (vault = app.vault) => locked(async () => {
   // Пароль сменился: всё под ним записывается одной транзакцией, иначе обрыв оставил бы часть под прежним
   if (app.vault && app.vault !== vault) {
     const own = async (v) => (v ? seal(vault, v) : undefined);
-    await store.swap({ state: await seal(vault, app.state), cfg: await own(app.cfg), ai: await own(app.ai), inbox: await own(app.inbox), ...(await store.read('key') && { key: vault }) }, STAGED);
+    await store.swap({ state: await seal(vault, app.state), cfg: await own(app.cfg), ai: await own(app.ai), bybit: await own(app.bybit), inbox: await own(app.inbox), ...(await store.read('key') && { key: vault }) }, STAGED);
   } else if (!same) await store.write('state', await seal(vault, app.state));
   app.vault = vault;
 });
@@ -782,7 +783,7 @@ const load = async (vault, env) => {
   app.state = await open(vault, env);
   app.vault = vault;
   const own = async (name) => { const x = await store.read(name); return x ? open(vault, x).catch(() => null) : null; };
-  app.cfg = await own('cfg'); app.ai = readAi(await own('ai')); app.inbox = (await own('inbox')) ?? app.inbox;
+  app.cfg = await own('cfg'); app.ai = readAi(await own('ai')); app.bybit = await own('bybit'); app.inbox = (await own('inbox')) ?? app.inbox;
 };
 const startDemo = () => { app.demo = true; app.state = demoState(app.today); enter(); };
 
