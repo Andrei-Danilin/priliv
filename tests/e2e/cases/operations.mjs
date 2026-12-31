@@ -118,7 +118,7 @@ export default {
     for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
       const p = await fresh(o); const text = () => S(p).innerText(); const title = (t) => p.locator('#sheet h2', { hasText: t }).waitFor();
       const move = (id, day, dir, amt, type) => ({ memberId: '777', currency: 'USDT', ioDirection: dir, txnAmt: amt, createTime: String(Date.parse(`${day}T12:00:00Z`) / 1000), showBusiTypeEn: type, descriptionEn: type, currcCursor: id });
-      Object.assign(bybit, { site: k === 'dark' ? 'eu' : 'com', readOnly: 0, balance: '440', list: [move('2', '2026-12-24', 'O', '100', 'Withdraw <b>'), move('1', '2026-12-22', 'I', '40', 'Deposit')] });
+      Object.assign(bybit, { site: k === 'dark' ? 'eu' : 'com', readOnly: 0, balance: '40', earn: '400', usdc: '25', list: [move('0', '2026-12-23', 'I', '60', 'Earn: Flexible Redemption'), move('2', '2026-12-24', 'O', '100', 'Withdraw <b>'), move('1', '2026-12-22', 'I', '40', 'Deposit')] });
       await restore(p, [{ id: 'sv', type: 'service', kind: 'cash', name: 'Дом' }, { id: 'a', type: 'account', name: 'Биржа', currency: 'USDT', opening: 500 }, { id: 'n', type: 'account', name: 'Песо', currency: 'ARS', opening: 0, serviceId: 'sv' },
         { id: 't1', type: 'tx', kind: 'income', date: '2026-12-22', accountId: 'a', amount: 40, category: 'Прочее' }]);
       await p.click('nav [data-go=home]'); await p.click('main .btn[data-act=statements]'); await title('Сверка с банком'); await p.click('#sheet [data-bybit=key]'); await title('Bybit');
@@ -126,7 +126,7 @@ export default {
       assert.equal(await p.getAttribute('#sheet [name=secret]', 'type'), 'password'); await narrow(p, `35-bybit-key-${k}`);
       await connect('KEY1', ''); await err('и ключ, и секрет'); await connect('ключ', 'x'); await err('латинские'); await connect('KEY1', 'WRONG'); await err('Проверь секрет'); await connect('KEY1', 'SECRET1'); await err('не только читать');
       bybit.readOnly = 1; await p.click('#sheet [type=submit]'); await title('Сверка с банком'); assert.match(await text(), /Ключ действует до 2 янв/); await narrow(p, `36-bybit-hub-${k}`);
-      await p.click('#sheet [data-bybit=load]'); await title('Биржа'); assert.match(await text(), /счёт Funding[\s\S]*440 USDT/); assert.match(await text(), /Withdraw <b>[\s\S]*Похоже на обмен: Песо/); assert.equal(await p.locator('#sheet [data-quick]').count(), 0); await narrow(p, `37-bybit-${k}`);
+      await p.click('#sheet [data-bybit=load]'); await title('Биржа'); assert.match(await text(), /Funding 40 USDT, Earn 400 USDT[\s\S]*440 USDT/); assert.doesNotMatch(await text(), /Redemption/); assert.match(await p.locator('#toast, .toast').first().innerText(), /ещё 25 USDC/); assert.match(await text(), /Withdraw <b>[\s\S]*Похоже на обмен: Песо/); assert.equal(await p.locator('#sheet [data-quick]').count(), 0); await narrow(p, `37-bybit-${k}`);
       // загрузка сама ничего не записала; строка открывает перевод, сколько пришло — вписывает владелец
       await p.click('#sheet [data-line]'); assert.equal(await p.inputValue('#sheet [name=amount]'), '100'); assert.equal(await p.locator('#sheet [name=toAccountId]:checked + span').innerText(), 'Песо'); await shot(p, `38-bybit-swap-${k}`);
       await p.fill('#sheet [name=toAmount]', '150000'); await p.click('#sheet [type=submit]'); await p.locator('#sheet', { hasText: 'Всё сошлось' }).waitFor();
@@ -134,10 +134,11 @@ export default {
       await shutAll(p); const kept = JSON.stringify(await savedItems(p)); assert.doesNotMatch(kept, /SECRET1|KEY1|777/); assert.match(await main(p), /Ключ Bybit действует до 2 января/);
       const disk = await p.evaluate(async () => { const db = await new Promise((ok) => { indexedDB.databases().then(([d]) => { const q = indexedDB.open(d.name); q.onsuccess = () => ok(q.result); }); }); const all = []; for (const n of db.objectStoreNames) all.push(await new Promise((ok) => { const q = db.transaction(n).objectStore(n).getAll(); q.onsuccess = () => ok(q.result); })); return JSON.stringify(all); });
       assert.doesNotMatch(disk, /SECRET1/);
-      bybit.list.push(move('3', '2026-12-25', 'O', '7', 'P2P')); bybit.balance = '433';
+      bybit.list.push(move('3', '2026-12-25', 'O', '7', 'P2P')); bybit.balance = '33';
       await p.locator('.strip', { hasText: 'Ключ Bybit' }).locator('[data-act=statements]').click(); await title('Сверка с банком'); await p.click('#sheet [data-bybit=load]'); await title('Биржа'); assert.deepEqual(await p.locator('#sheet [data-tab] small').allInnerTexts(), ['1', '0', '2']);
       await shutAll(p); const docs = Object.values(await savedItems(p)).filter((x) => !x.deleted); assert.equal(docs.filter((x) => x.type === 'doc').length, 1); assert.equal(docs.filter((x) => x.type === 'file').length, 1); assert.equal(docs.find((x) => x.kind === 'transfer').toAmount, 150000);
-      await p.click('main .btn[data-act=statements]'); await p.click('#sheet [data-bybit=key]'); await p.click('#sheet [data-del]'); await p.click('#sheet [data-del]'); await p.locator('#sheet', { hasText: 'Подключить Bybit' }).waitFor();
+      await p.click('main .btn[data-act=statements]'); await p.click('#sheet [data-bybit=key]'); await p.selectOption('#sheet [name=acc_USDC]', 'new'); await p.click('#sheet [type=submit]'); await title('Сверка с банком'); assert.match(await text(), /Bybit USDC/);
+      await p.click('#sheet [data-bybit=load]'); await title('Биржа'); await p.click('#sheet [data-close]'); await title('Сверка с банком'); await p.click('#sheet [data-bybit=key]'); await p.click('#sheet [data-del]'); await p.click('#sheet [data-del]'); await p.locator('#sheet', { hasText: 'Подключить Bybit' }).waitFor();
     }
   },
   'подсказки при вводе: как раньше, категория по заметке, сумма и комиссия перевода': async () => {
