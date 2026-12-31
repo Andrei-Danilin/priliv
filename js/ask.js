@@ -40,6 +40,7 @@ const forecast = (state, { months }, today) => {
     base: f.base, now: { total: sumUp(f.startTotal), available: sumUp(f.startFree) }, noRate: f.missing,
     months: f.months.map((m) => ({ month: m.month, income: sumUp(m.income), expense: sumUp(m.expense), approximateExpense: sumUp(m.approx), lostOnTransfers: sumUp(m.loss), endTotal: sumUp(m.end), endAvailable: sumUp(m.endFree) })),
     topUp: D.list(state, 'account').flatMap((a) => f.accounts[a.id].topups.map((t) => ({ account: a.name, by: t.date, amount: sumUp(t.amount), currency: a.currency }))),
+    topUpAnyOf: f.shared.flatMap((x) => x.topups.map((t) => ({ accounts: x.accounts.map((a) => a.name), expenses: x.names, by: t.date, amount: sumUp(t.amount), currency: x.currency }))),
     withoutAccount: f.unassigned.map((x) => ({ from: x.date, amount: sumUp(x.amount), currency: x.currency, names: x.names })),
     ...(f.lack && { shortage: { date: f.lack.date, amount: sumUp(f.lack.amount), currency: f.base } }),
     ...(orphans.length && { notCounted: orphans }),
@@ -50,7 +51,7 @@ const plan = (state, { until }, today) => {
   const of = D.grouper(state);
   const far = D.addDays(today, 366); // дальше считать долго, а ответа это не меняет
   const asked = day(until, 'until') ?? D.addDays(today, 60); const to = asked < far ? asked : far;
-  return { until: to, events: D.pending(state, today, to).slice(0, ROWS).map((p) => filled({ name: p.rule.name, group: D.groupName(state, of(p.rule)), forWhom: p.people ? D.forWhom(state, { people: p.people }, HIDDEN) : null, kind: p.rule.kind, date: p.date, latest: p.latest === p.date ? null : p.latest, late: p.late, approximate: p.approx, spent: p.spent ? sumUp(p.spent) : null, amount: sumUp(p.amount), currency: p.rule.currency, category: p.rule.category, account: nameOf(state, p.rule.accountId), toAccount: nameOf(state, p.rule.toAccountId) })),
+  return { until: to, events: D.pending(state, today, to).slice(0, ROWS).map((p) => filled({ name: p.rule.name, group: D.groupName(state, of(p.rule)), forWhom: p.people ? D.forWhom(state, { people: p.people }, HIDDEN) : null, kind: p.rule.kind, date: p.date, latest: p.latest === p.date ? null : p.latest, late: p.late, approximate: p.approx, spent: p.spent ? sumUp(p.spent) : null, amount: sumUp(p.amount), currency: p.rule.currency, category: p.rule.category, account: nameOf(state, p.rule.accountId), anyOfAccounts: p.rule.accountId || !p.rule.accountIds?.length ? null : D.payers(state, p.rule).map((a) => a.name), toAccount: nameOf(state, p.rule.toAccountId) })),
     monthlyBudgets: D.list(state, 'rule').filter((r) => r.freq === 'budget' && !r.paused).map((r) => ({ name: r.name, ...(r.byGroup ? { group: D.groupName(state, r.groupId) } : { category: r.category }), amount: sumUp(r.amount), currency: r.currency })) };
 };
 

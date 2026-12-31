@@ -39,7 +39,7 @@ export const suggest = (state, events, { kind, amount, date, accountId, note }) 
   if (!date) return null;
   const currency = D.get(state, accountId)?.currency;
   const named = (p) => p.rule.kind === kind && !!plain(note) && plain(p.rule.name) === plain(note) && near(p.date, date, NAME_DAYS);
-  const alike = (p) => !D.isApprox(p.rule) && (D.paidLater(p.rule) || p.rule.accountId === accountId) && p.rule.currency === currency && isLike(p, { kind, amount, date });
+  const alike = (p) => !D.isApprox(p.rule) && D.canPay(state, p.rule, accountId) && p.rule.currency === currency && isLike(p, { kind, amount, date });
   const gap = (p) => Math.abs(D.diffDays(p.date, date));
   return events.filter((p) => named(p) || alike(p)).sort((a, b) => named(b) - named(a) || gap(a) - gap(b))[0] ?? null;
 };

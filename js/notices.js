@@ -16,6 +16,10 @@ export const filingData = ({ law, year, month }) => `data-act="filing" data-id="
 /** Денег на счёте хватит, но только вместе с отложенным на цели. */
 export const fromReserve = (f, a) => f.accounts[a.id].reserved > 0 && Math.min(...f.accounts[a.id].series) + f.accounts[a.id].reserved >= -0.005;
 
+/** «Банк, Наличные и Кошелёк» */
+export const allNames = (accounts) => accounts.map((a) => a.name).join(', ').replace(/, (?=[^,]*$)/, ' и ');
+export const topupData = (id, t, currency) => `data-act="topup" data-id="${esc(id)}" data-date="${t.date}" data-amount="${t.amount}" data-cur="${esc(currency)}"`;
+
 // ---------- без даты ----------
 const rate = (cur) => ({ key: `rate-${cur}`, calc: true, title: `Нет курса ${esc(cur)}`, text: 'Эти суммы не вошли в итоги. Указать курс', act: 'data-act="settings" data-part="settings:money"' });
 /** Операции с будущей датой остались с прошлых версий. */
@@ -52,8 +56,9 @@ const lack = (today, f) => (f.lack ? [shortage(today, { key: 'lack', date: f.lac
 const short = ({ state, today }, f, over) => [...lack(today, f), ...D.list(state, 'account').filter((a) => !over.has(a.id)).flatMap((a) => {
   const [t] = f.accounts[a.id].topups;
   return t ? [shortage(today, { key: `short-${a.id}`, date: t.date, title: `${esc(a.name)}: не хватит ${about(t.amount, a.currency)}`,
-    text: `${fromReserve(f, a) ? `Иначе ${day(t.date)} придётся взять из отложенного на цели.` : `Уйдёт в минус ${day(t.date)}.`} Запланировать перевод`, act: `data-act="topup" data-id="${esc(a.id)}" data-date="${t.date}" data-amount="${t.amount}"` })] : [];
-})];
+    text: `${fromReserve(f, a) ? `Иначе ${day(t.date)} придётся взять из отложенного на цели.` : `Уйдёт в минус ${day(t.date)}.`} Запланировать перевод`, act: topupData(a.id, t, a.currency) })] : [];
+}), ...f.shared.flatMap(({ accounts, to, names, currency, topups: [t] }) => (t ? [shortage(today, { key: `short-${accounts.map((a) => a.id).sort().join('-')}`, date: t.date, title: `${esc(allNames(accounts))}: вместе не хватит ${about(t.amount, currency)}`,
+  text: `Деньги закончатся ${day(t.date)}, с этих счетов оплачиваешь: ${esc(names.join(', '))}. Запланировать перевод`, act: topupData(to.id, t, currency) })] : []))];
 /** Декларации, налоги и свои напоминания. Расходов плана здесь нет: они уже стоят в «Ближайших 30 днях». */
 const terms = ({ state, today }) => {
   const seen = new Set();

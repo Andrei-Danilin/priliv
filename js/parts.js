@@ -3,9 +3,35 @@ import * as D from './domain.js';
 import { esc, dayYear, about, monthName } from './format.js';
 import { input } from './fields.js';
 import { remindTexts } from './hints.js';
-import { uid } from './sheet.js';
+import { chips, showIf, uid } from './sheet.js';
 
 export const accOpts = (state) => D.accountGroups(state).flatMap((g) => g.accounts).map((a) => [a.id, a.name]);
+/**
+ * «Со счёта» у расхода плана: один счёт, несколько на выбор или «Решу при оплате». ids — отмеченные счета, [''] — решу при оплате.
+ * preset — счёт подставило приложение: первое нажатие выбирает другой, а не добавляет к нему.
+ * read(form, target) — { accountId, accountIds } для записи.
+ */
+export const payInput = (state, ids, preset) => {
+  let untouched = preset;
+  return {
+    html: `${chips('Со счёта, можно несколько', 'accountId', [...accOpts(state), ['', 'Решу при оплате']], ids)}
+      <p class="note" data-later>В прогнозе сумма уменьшит общий остаток. Счёт выберешь, когда отметишь оплату.</p>
+      <p class="note" data-several>Прогноз считает эти счета вместе и предупредит, если на них не хватит денег. С какого платишь, выберешь при оплате.</p>`,
+    read: (form, target) => {
+      const boxes = [...form.querySelectorAll('[name=accountId]')];
+      if (target?.name === 'accountId') {
+        const others = boxes.filter((b) => b !== target);
+        for (const b of others) if (untouched || !target.value || !b.value) b.checked = false;
+        if (untouched || !others.some((b) => b.checked)) target.checked = true; // последний отмеченный не снимается
+        untouched = false;
+      }
+      const chosen = boxes.filter((b) => b.checked).map((b) => b.value);
+      showIf(form, '[data-later]', chosen[0] === '');
+      showIf(form, '[data-several]', chosen.length > 1);
+      return chosen.length > 1 ? { accountId: '', accountIds: chosen } : { accountId: chosen[0] };
+    },
+  };
+};
 /** Группа вписывается или выбирается из списка. Новую заводит readGroup() вместе с записью. */
 export const groupInput = (state, value = '', { name = 'group', label = 'Группа', list = true } = {}) => `${input(label, name, value, 'maxlength="123" autocomplete="off" list="groups" placeholder="Скалолазание или Дети / Школа"')}
   ${list ? `<datalist id="groups">${D.groupOptions(state).map(([, name]) => `<option value="${esc(name)}"></option>`).join('')}</datalist>` : ''}`;
