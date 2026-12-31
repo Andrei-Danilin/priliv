@@ -141,7 +141,6 @@ const balances = async (ask, after = 0) => {
   };
   return { funding, trade, earn: await earn().catch((e) => { if (e.code !== DENIED) throw e; return summary(); }) };
 };
-export const readBalances = async (own, signal) => totals(await balances((await connect(own, signal)).ask));
 const totals = (places) => Object.fromEntries(COINS.map((c) => [c, round(Object.values(places).reduce((s, p) => s + p[c], 0))]));
 
 /** Одну продажу P2P биржа списывает частями: остаток Funding, потом Earn. Складываем их обратно. */
