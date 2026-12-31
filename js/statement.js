@@ -1,5 +1,6 @@
 // Разбор выписки CSV: кодировка, разделитель, столбцы, даты и суммы. Чистые функции без DOM и сети.
 import { addDays, diffDays, list, paidLater, pending } from './domain.js';
+import { isLike } from './link.js';
 
 /** Банки отдают UTF-8, UTF-16, а старые выгрузки — кириллицу или латиницу Windows. */
 export const decode = (bytes) => {
@@ -188,7 +189,7 @@ export const compare = (state, account, rows, today) => {
   const twins = rows.map((r) => take(moves, (m) => Math.abs(m.amount - r.amount) < 0.005 && near(m.t.date, r.date, 3), (m) => Math.abs(diffDays(m.t.date, r.date)))?.t);
   const matched = rows.map((r, i) => {
     const foreign = !!r.currency && /^[A-Z]{3,4}$/.test(r.currency) && r.currency !== account.currency;
-    const plan = twins[i] || foreign ? undefined : take(due, (p) => (p.rule.kind === 'income') === r.amount > 0 && Math.abs(p.amount - Math.abs(r.amount)) <= p.amount * 0.05 && near(p.date, r.date, 10), (p) => Math.abs(diffDays(p.date, r.date)));
+    const plan = twins[i] || foreign ? undefined : take(due, (p) => isLike(p, { kind: r.amount > 0 ? 'income' : 'expense', amount: Math.abs(r.amount), date: r.date }), (p) => Math.abs(diffDays(p.date, r.date)));
     return { ...r, twin: twins[i], due: plan, foreign, category: plan?.rule.category ?? known.get(r.text.toLowerCase()), fee: r.amount < 0 && /comisi[oó]n|commission|\bfee\b|комисси/i.test(r.text) };
   });
   return { rows: matched, left: moves };
