@@ -3,7 +3,6 @@ import * as D from './domain.js';
 import { TYPES, carry, fresh, filled, webUrl } from './schema.js';
 import { esc, dayYear, plural, raw, termValue } from './format.js';
 import { FILE_LIMIT, pictureType, readSource } from './files.js';
-import { importSheet } from './import.js';
 import { readerSheet, webReview } from './reader.js';
 import { tabs, rows } from './lists.js';
 import { toB64 } from './crypto.js';
@@ -44,8 +43,8 @@ export const papersSheet = (app, accountId) => {
     title: D.itemName(acc), add: 'Добавить условие или документ', back: () => papersSheet(app, accountId),
     body: tabs(`papers-${accountId}`, 'Условия или документы', [{ id: 'terms', name: 'Условия', n: terms.length, body: `<section>${terms.length ? rows(`terms-${accountId}`, terms.map(termRow), { must: terms.map((t) => !old(t) && (t.warn || !t.confirmed)) }) : `<p class="note">${once ? 'Внеси гарантию или срок возврата.' : plan ? 'Внеси цену, правила продления и отказа.' : 'Внеси комиссии, лимиты и ограничения из тарифов счёта.'}</p>`}
         ${app.demo || once ? '' : '<button type="button" class="btn ghost" data-new="web">Проверить условия в интернете</button>'}</section>` }, { id: 'docs', name: 'Документы', n: docs.length, body: `<section>${docs.length ? rows(`docs-${accountId}`, docs.map(docRow)) : '<p class="note">Приложи договор, тарифы, выписку или справку, чтобы источник всегда был под рукой.</p>'}
-        ${plan ? '' : '<button type="button" class="btn ghost" data-new="csv">Загрузить выписку CSV</button>'}
-        ${app.demo || once ? '' : '<button type="button" class="btn ghost" data-new="read">Прочитать PDF или фото</button>'}</section>` }]),
+        ${plan || app.demo ? '' : '<button type="button" class="btn ghost" data-new="csv">Загрузить выписку</button>'}
+        ${app.demo || once ? '' : '<button type="button" class="btn ghost" data-new="read">Прочитать тарифы или договор</button>'}</section>` }]),
   });
   s.form.addEventListener('click', (e) => {
     const b = e.target.closest('[data-term],[data-doc],[data-new]');
@@ -53,12 +52,13 @@ export const papersSheet = (app, accountId) => {
     const { term, doc } = b.dataset;
     const add = b.dataset.new || (s.form.querySelector('[data-tab=terms]').ariaPressed === 'true' ? 'term' : 'doc'); // кнопка в шапке добавляет в открытую вкладку
     // Загрузка идёт в несколько листов, в конце последний закрывается сам (shut)
-    if (add === 'csv') over(() => importSheet(app, accountId, shut));
+    if (add === 'csv') app.upload(accountId);
     else if (add === 'read') over(() => readerSheet(app, accountId, shut));
     else if (add === 'web') {
       const service = D.get(app.state, acc.serviceId);
       over(() => webReview(app, service ? { serviceId: service.id } : placeOf(acc), service?.name ?? (plan ? acc.name : ''), shut));
     } else if (term || (!doc && add === 'term')) over(() => termForm(app, accountId, D.get(app.state, term)));
+    else if (D.get(app.state, doc)?.lines) app.open(D.get(app.state, doc)); // выписка открывается сверкой
     else over(() => docForm(app, accountId, D.get(app.state, doc)));
   });
 };

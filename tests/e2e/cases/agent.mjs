@@ -99,7 +99,7 @@ export default {
       const papers = async () => { await p.locator('main [data-act=account]', { hasText: 'Один' }).click(); await p.click('#sheet [data-papers]'); };
       const title = (t) => p.locator('#sheet h2', { hasText: t }).waitFor();
       const err = async (re) => { await p.locator('#sheet .err:not([hidden])').waitFor(); assert.match(await p.locator('#sheet .err').innerText(), re); };
-      const read = async (name, mimeType, kind) => { await p.click('#sheet [data-new=read]'); await title('PDF или фото'); if (kind) await p.locator('#sheet .seg span', { hasText: kind }).click(); await p.setInputFiles('#sheet [name=file]', { name, mimeType, buffer: Buffer.from('файл') }); };
+      const read = async (name, mimeType) => { await p.click('#sheet [data-new=read]'); await title('PDF или фото'); await p.setInputFiles('#sheet [name=file]', { name, mimeType, buffer: Buffer.from('файл') }); };
       const go = () => p.click('#sheet [type=submit]');
       // без ключа сначала просим ключ; неверный ключ виден сразу при чтении
       await papers(); await p.click('#sheet [data-new=read]'); await title('Ключ агента'); await narrow(p, `33-key-${k}`); await giveKey(p, 'gemini', 'bad'); await title('PDF или фото');
@@ -109,10 +109,15 @@ export default {
       await papers(); await read('a.pdf', 'application/pdf'); await go(); await title('Проверь правки'); assert.match(await p.locator('[data-sum]').innerText(), /Отмечено 2 из 3/); assert.match(await S(p).innerText(), /Валюта: не заполнено/); await shot(p, `35-terms-${k}`);
       await go(); await p.locator('#sheet [data-term]').waitFor(); assert.match(await p.locator('#sheet [data-term]').innerText(), /1,125%, не меньше 10 USD/); assert.match(await p.locator('#sheet [data-term]').innerText(), /не проверено/); assert.match(await p.locator('#sheet [data-doc]').innerText(), /Тарифы <b>/);
       await p.click('#sheet [data-doc]'); await p.locator('#sheet [data-file]', { hasText: 'a.pdf' }).waitFor(); await p.click('#sheet [data-close]'); // исходник остался при документе
-      gemini.answer = { opening: 1000, closing: 1100, rows: [{ date: '2026-12-10', text: 'Tienda', amount: -1500, currency: 'USD' }, { date: '2026-12-11', text: 'Cliente', amount: 1500.5, currency: 'USD' }] };
-      await read('a.jpg', 'image/jpeg', 'Выписка'); await go(); await title('Проверь строки'); assert.match(await S(p).innerText(), /не сходятся с остатками выписки на 99,5/); assert.match(await p.locator('#sheet [data-list]').innerText(), /−1\s500 USD[\s\S]*\+1\s500,5 USD/); await shot(p, `36-photo-${k}`);
-      await go(); await p.locator('#sheet [data-doc]').nth(1).waitFor(); await shutAll(p);
+      await shutAll(p); await papers(); await p.click('#sheet [data-new=csv]'); await title('Выписки из банка'); assert.match(await S(p).innerText(), /уйдут в Google/);
+      gemini.answer = { balances: [{ currency: 'USD', opening: 1000, closing: 1100 }], rows: [{ date: '2026-12-10', text: 'Tienda', amount: -1500, currency: 'USD' }, { date: '2026-12-11', text: 'Cliente', amount: 1500.5, currency: 'USD' }] };
+      await p.setInputFiles('#sheet [name=files]', { name: 'a.jpg', mimeType: 'image/jpeg', buffer: Buffer.from([0xff, 0xd8, 1]) }); await go(); await title('Проверь выписку'); assert.match(await S(p).innerText(), /не сходятся с остатками выписки на 99,5/); assert.match(await p.locator('#sheet [data-parts]').innerText(), /−1\s500 USD[\s\S]*\+1\s500,5 USD/); await shot(p, `36-photo-${k}`);
+      await go(); await title('Один'); assert.match(await S(p).innerText(), /Нет у меня/); await shutAll(p);
       const [pdf, jpg] = gemini.asked; assert.equal(gemini.asked.length, 2); assert.equal(pdf.input[0].type, 'document'); assert.equal(jpg.input[0].type, 'image'); assert.ok(!JSON.stringify(gemini.asked).includes('Один')); // кроме файла ничего не уходит
+      // незнакомая таблица: агенту уходит только её начало, столбцы он называет номерами, суммы считает приложение
+      gemini.answer = { head: 0, date: 1, text: 2, amount: null, debit: 3, credit: 4, currency: null, balance: 5, fee: null, state: null, order: 'dmy', flip: false };
+      await papers(); await p.click('#sheet [data-new=csv]'); await p.setInputFiles('#sheet [name=files]', { name: 'b.csv', mimeType: 'text/csv', buffer: Buffer.from('Nro;Alta;Que;Sale;Entra;Queda\n1;14/12/2026;Kiosco;10,00;;990,00\n2;15/12/2026;Cobro;;30,00;1.020,00\n') }); await go(); await title('Проверь выписку');
+      assert.match(await p.locator('[data-verdict]').innerText(), /сошлись[\s\S]*Прочитал агент/); assert.match(await p.locator('#sheet [data-parts]').innerText(), /−10 USD[\s\S]*\+30 USD/); assert.match(JSON.stringify(gemini.asked.at(-1)), /Entra/); await shutAll(p);
       // тариф по ссылке: заполняет форму, сохраняет владелец
       await p.click('.gear'); await p.click('#sheet [data-x=tariffs]'); await p.click('#sheet [data-new]'); await p.fill('#sheet [name=name]', 'Обмен'); assert.match(await p.locator('#sheet [data-hint]').innerText(), /^Gemini откроет страницу/); await p.fill('#sheet [name=source]', 'сайт банка'); await p.click('#sheet [data-fill]'); await err(/Вставь в «Источник» ссылку/);
       gemini.answer = { found: true, feePct: 0.125, feeFixed: 2, feeCurrency: 'USD', markupPct: null, min: 10, max: null, daysMin: null, daysMax: null, quote: 'Fee <i>0.125% + 2 USD</i>' };

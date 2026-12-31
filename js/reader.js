@@ -1,13 +1,12 @@
-// Чтение тарифов и выписок из PDF и фото через Claude или Gemini. Файл уходит туда только по нажатию «Прочитать».
+// Чтение тарифов и договоров из PDF и фото через Claude или Gemini. Файл уходит туда только по нажатию «Прочитать».
 import * as D from './domain.js';
 import { askAi, canSearch, searchAi, serviceOf, SERVICES, withKey, withoutKey } from './ai.js';
-import { TERMS, STATEMENT, fromPages, planTask, statementTable, webTask } from './tasks.js';
+import { TERMS, fromPages, planTask, webTask } from './tasks.js';
 import { TYPES, webUrl } from './schema.js';
 import { toReview, trail } from './assist.js';
-import { esc, num } from './format.js';
+import { esc } from './format.js';
 import { sheet, busy, input, fileInput, seg, select, showIf } from './sheet.js';
 import { reviewSheet } from './review.js';
-import { reviewStatement } from './import.js';
 import { readSource } from './files.js';
 
 const LIMIT = 15e6;
@@ -57,10 +56,10 @@ const FILE = fileInput('Файл', 'file', 'accept="application/pdf,image/jpeg,i
 const TEXT = '<label class="f" data-text><span>Или вставь текст</span><textarea name="text" rows="5" placeholder="Условия, письмо поддержки, выжимка из беседы"></textarea></label>';
 const leaves = ({ name, owner }) => `Файл или текст целиком уйдёт в ${owner}, модели ${name}. Остальные данные приложения туда не отправятся. Исходник сохранится вместе с документом, зашифрованным.`;
 /** Файл или вставленный текст из полей листа → { source, pasted, ask }: исходник для хранения и то, что уйдёт модели. */
-const pickSource = async (v, fileOnly) => {
-  const pasted = !fileOnly && !v.file?.size ? v.text.trim() : '';
+const pickSource = async (v) => {
+  const pasted = !v.file?.size ? v.text.trim() : '';
   if (pasted.length > TEXT_LIMIT) throw new Error('Текст слишком длинный. Раздели его на части');
-  if (!pasted && !v.file?.size) throw new Error(fileOnly ? 'Выбери файл' : 'Выбери файл или вставь текст');
+  if (!pasted && !v.file?.size) throw new Error('Выбери файл или вставь текст');
   if (v.file.size > LIMIT) throw new Error('Файл больше 15 МБ. Раздели его на части');
   if (pasted) return { pasted, source: { name: 'Вставленный текст.txt', mime: 'text/plain', bytes: new TextEncoder().encode(pasted) }, ask: { text: pasted } };
   const mime = Object.values(MIME).includes(v.file.type) ? v.file.type : MIME[v.file.name.split('.').pop().toLowerCase()];
@@ -138,24 +137,16 @@ export const readerSheet = (app, id, done) => {
   if (!home && !places.length) { app.toast('Сначала добавь сервис или счёт'); return null; }
   const { form } = sheet({
     title: home ? 'PDF или фото' : 'Документ', save: 'Прочитать',
-    body: `${acc ? seg('kind', [['terms', 'Тарифы, договор'], ['statement', 'Выписка']], 'terms') : home ? '' : select('К чему относится', 'place', places)}
+    body: `${home ? '' : select('К чему относится', 'place', places)}
       ${FILE}${TEXT}
       <p class="note">${home ? `${acc ? 'Счёт' : 'Запись плана'}: ${esc(home.name)}, ${esc(home.currency)}. ` : ''}${leaves(ai)} Длинный документ лучше разделить на части по 20–30 страниц: так меньше риск, что что-то пропущено.</p>`,
-    onInput: (v, f) => showIf(f, '[data-text]', v.kind !== 'statement'),
     onSave: async (v) => {
-      const { ask, ...rest } = await pickSource(v, v.kind === 'statement');
-      const got = await busy(form, `${reader} читает документ`, (signal) => askAi(app.ai, v.kind === 'statement' ? STATEMENT : TERMS, ask, signal));
+      const { ask, ...rest } = await pickSource(v);
+      const got = await busy(form, `${reader} читает документ`, (signal) => askAi(app.ai, TERMS, ask, signal));
       if (!got) return false; // отменили
-      if (v.kind !== 'statement') {
-        const [field, to] = home ? [acc ? 'accountId' : 'ruleId', home.id] : v.place.split(/:(.*)/s);
-        const { file, more } = toReview({ got, by: reader, ...rest }, { [field]: to }, app.today);
-        reviewSheet(app, file, done, undefined, more);
-        return false;
-      }
-      const { found, off } = statementTable(got);
-      const note = off === null ? 'В выписке не нашлось остатков для сверки. Проверь строки по документу.'
-        : off ? `Строки не сходятся с остатками выписки на ${num(Math.abs(off))}. ${reader} мог пропустить или исказить строку.` : 'Строки сошлись с остатками выписки.';
-      await reviewStatement(app, id, found, rest.source, done, `Прочитал ${reader}. ${note}`);
+      const [field, to] = home ? [acc ? 'accountId' : 'ruleId', home.id] : v.place.split(/:(.*)/s);
+      const { file, more } = toReview({ got, by: reader, ...rest }, { [field]: to }, app.today);
+      reviewSheet(app, file, done, undefined, more);
       return false;
     },
   });

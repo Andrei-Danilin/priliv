@@ -97,6 +97,7 @@ export const readTx = ({ state, tx, t, v, id, accountId, today, currencyOf }) =>
   const next = { ...carry(tx, TX_FORM, v.kind), id, type: 'tx', kind: v.kind, date: v.date, accountId, amount };
   if (v.note.trim()) next.note = v.note.trim();
   if (t.ruleId) { next.ruleId = t.ruleId; next.ruleDate = t.ruleDate; }
+  if (!tx && t.docId) next.docId = t.docId; // операция из строки выписки помнит, откуда она
   if (v.adjust && v.kind !== 'transfer') next.adjust = true;
   if (v.kind === 'expense') next.category = v.category || (next.adjust ? D.ADJUST : 'Другое');
   if (tx?.adjust && !next.adjust && next.category === D.ADJUST) throw new Error('Выбери категорию этого расхода');

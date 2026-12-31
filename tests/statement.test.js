@@ -42,7 +42,7 @@ test('внесённое и плановое находится, каждая з
   const s = [acc, { id: 't', type: 'tx', kind: 'expense', date: '2026-12-10', accountId: 'u', amount: 5, note: 'Кофе', category: 'Досуг' }, { id: 'm', type: 'tx', kind: 'transfer', date: '2026-12-11', accountId: 'z', toAccountId: 'u', amount: 9, toAmount: 8 },
     { id: 'r', type: 'rule', kind: 'income', name: 'Зарплата', amount: 100, currency: 'USD', accountId: 'u', freq: 'once', start: '2026-12-15' }].reduce((x, i) => D.put(x, i, 1), D.emptyState());
   const row = (date, amount, text = '', currency = '') => ({ date, amount, text, currency });
-  const m = S.match(s, acc, [row('2026-12-12', -5), row('2026-12-12', -5, 'кофе'), row('2026-12-11', 8), row('2026-12-17', 98), row('2026-12-17', 100), row('2026-12-18', -1, 'Bank fee', 'EUR')], '2026-12-26');
+  const m = S.compare(s, acc, [row('2026-12-12', -5), row('2026-12-12', -5, 'кофе'), row('2026-12-11', 8), row('2026-12-17', 98), row('2026-12-17', 100), row('2026-12-18', -1, 'Bank fee', 'EUR')], '2026-12-26').rows;
   assert.deepEqual(m.map((r) => [r.twin?.id, r.due?.rule.id, r.foreign, r.fee]), [['t', undefined, false, false], [undefined, undefined, false, false], ['m', undefined, false, false], [undefined, 'r', false, false], [undefined, undefined, false, false], [undefined, undefined, true, true]]);
   assert.equal(m[1].category, 'Досуг');
 });
