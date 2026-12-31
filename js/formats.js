@@ -84,6 +84,27 @@ const EDGE = {
   opening: /saldo (inicial|anterior)|initial.?balance|opening|(остат|баланс|сальдо).*(начал|входящ)|(начал|входящ).*(остат|баланс|сальдо)/i,
   closing: /saldo (final|actual|al\b)|final.?balance|closing|(остат|баланс|сальдо).*(конец|конеч|исходящ)|(конеч|исходящ).*(остат|баланс|сальдо)/i,
 };
+/** Валюта, названная над таблицей: «Moneda | Dólares». Песо понимаем как аргентинские. '' — не названа или незнакома. */
+const NAMES = [[/^d[oó]lar|^dollar|^доллар/i, 'USD'], [/^euro|^евро/i, 'EUR'], [/^pesos?\b/i, 'ARS'], [/^рубл/i, 'RUB']];
+const stated = (rows, { head }) => {
+  for (const r of rows.slice(0, Math.max(head, 0))) {
+    const at = r.findIndex((c) => /^(moneda|currency|валюта|divisa)\s*:?$/i.test(c));
+    const word = at < 0 ? '' : r.slice(at + 1).find(Boolean) ?? '';
+    if (word) return /^[A-Z]{3,4}$/.test(word) ? word : NAMES.find(([re]) => re.test(word))?.[1] ?? '';
+  }
+  return '';
+};
+/**
+ * Свежие строки без остатка банк ещё не провёл: они могут измениться и придут в следующей выписке, поэтому сейчас их не берём.
+ * Только если они стоят с нового края, а остальные строки сходятся с остатками.
+ */
+const posted = (list) => {
+  const has = (r) => r.balance !== undefined;
+  const [from, to] = [list.findIndex(has), list.findLastIndex(has) + 1];
+  const rest = list.slice(Math.max(from, 0), to);
+  const run = rest.length > 1 && rest.length < list.length ? chain(rest) : null;
+  return run && !run.broken && (run.list[0] === rest[0] ? from === 0 : to === list.length) ? rest : list;
+};
 /** Остаток, подписанный над таблицей или под ней: число справа от подписи или под ней. */
 const labelled = (rows, table, key) => {
   const skip = new Set([...table.data, table.head >= 0 ? rows[table.head] : null]);
@@ -99,27 +120,28 @@ const labelled = (rows, table, key) => {
 };
 
 /** Выписка по одной валюте. off — расхождение строк с остатками, none — что ставить, если остатков нет. */
-const part = (currency, list, opening, closing, none = null) => {
+const part = (currency, list, opening, closing, none = null, waiting = 0) => {
   const known = opening !== undefined && closing !== undefined;
   const sum = list.reduce((s, l) => s + l.amount, 0);
-  return { currency, opening, closing, off: known ? round(Math.round((opening + sum - closing) * 100) / 100) : none,
+  return { currency, opening, closing, ...(waiting && { waiting }), off: known ? round(Math.round((opening + sum - closing) * 100) / 100) : none,
     lines: list.map(({ date, amount, text }) => ({ date, amount, text })).sort((a, b) => a.date.localeCompare(b.date)) };
 };
 
 /**
  * Прочитанная таблица → выписки, по одной на валюту: [{ currency, lines, opening, closing, off }] и bad — непрочитанные строки.
- * off — насколько строки расходятся с остатками из самого файла, null — сверить не с чем. Так видно, что столбцы поняты верно.
+ * off — насколько строки расходятся с остатками из самого файла, null — сверить не с чем. waiting — сколько свежих строк банк ещё не провёл. Так видно, что столбцы поняты верно.
  */
 export const statements = (rows, table) => {
   const { out, bad } = lines(table, table);
-  const by = {};
+  const by = {}; const named = stated(rows, table);
   for (const l of out) (by[l.currency] ??= []).push(l);
   const single = Object.keys(by).length === 1;
-  const parts = Object.entries(by).map(([currency, list]) => {
+  const parts = Object.entries(by).map(([code, all]) => {
+    const currency = code || named; const list = posted(all);
     const run = chain(list);
     const opening = (single ? labelled(rows, table, 'opening') : undefined) ?? (run?.broken ? undefined : run?.opening);
     const closing = (single ? labelled(rows, table, 'closing') : undefined) ?? (run?.broken ? undefined : run?.closing);
-    return part(currency, run?.list ?? list, opening, closing, run?.broken ? NaN : null);
+    return part(currency, run?.list ?? list, opening, closing, run?.broken ? NaN : null, all.length - list.length);
   });
   return { parts, bad };
 };

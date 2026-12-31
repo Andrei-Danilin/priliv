@@ -1,5 +1,6 @@
 // Файл выписки → строки таблицы. Каждый вид файла — свой читатель, дальше все одинаковы: string[][]. Без DOM и сети.
-import { decode, parseCsv } from './statement.js';
+import { decode, decimalOf, isDate, isMoney, parseCsv, parseMoney } from './statement.js';
+import { currencyCodes } from './format.js';
 
 const LIMIT = 40e6; // распакованный файл: защита от архива, который разворачивается в гигабайты
 const fail = (text) => new Error(text);
@@ -101,4 +102,29 @@ export const paperType = (b) => {
   return starts(b, 0x52, 0x49, 0x46, 0x46) && text(b.subarray(8, 12)) === 'WEBP' ? 'image/webp' : '';
 };
 /** Листы файла: string[][][]. У CSV лист один. */
-export const readTables = async (bytes) => READERS.find((r) => r.fits(bytes)).read(bytes);
+const CODES = new Set(currencyCodes());
+/**
+ * У каждой валюты свой столбец (Date, Details, GEL, USD) → обычная таблица со столбцами «Валюта», «Сумма» и «Остаток».
+ * Остатки банк пишет отдельной строкой после группы операций, по ней считаются остатки внутри группы. Другие таблицы не меняются.
+ */
+export const byCurrency = (rows) => {
+  const head = rows.findIndex((r) => r.filter((c) => CODES.has(c)).length > 1);
+  if (head < 0) return rows;
+  const codes = rows[head].flatMap((c, i) => (CODES.has(c) ? [i] : [])); const rest = rows[head].flatMap((_, i) => (codes.includes(i) ? [] : [i]));
+  const below = rows.slice(head + 1); const dec = decimalOf(below.flatMap((r) => codes.map((i) => r[i] ?? '')));
+  const sum = (r, i) => parseMoney(r[i] ?? '', dec);
+  const out = []; let group = [];
+  for (const r of below) {
+    if (rest.some((i) => isDate(r[i] ?? ''))) {
+      for (const i of codes) if (sum(r, i)) group.push({ i, amount: sum(r, i), cells: rest.map((x) => r[x] ?? '') });
+    } else if (rest.some((i) => /^(balance|saldo|остаток)/i.test(r[i] ?? '')) && codes.some((i) => isMoney(r[i] ?? ''))) {
+      const left = Object.fromEntries(codes.map((i) => [i, sum(r, i)]));
+      for (const m of [...group].reverse()) { m.balance = left[m.i]; left[m.i] -= m.amount; }
+      out.push(...group); group = [];
+    }
+  }
+  out.push(...group);
+  if (!out.length) return rows;
+  return [...rows.slice(0, head), [...rest.map((i) => rows[head][i]), 'Валюта', 'Сумма', 'Остаток'], ...out.map((m) => [...m.cells, rows[head][m.i], plain(m.amount), plain(m.balance)])];
+};
+export const readTables = async (bytes) => (await READERS.find((r) => r.fits(bytes)).read(bytes)).map(byCurrency);

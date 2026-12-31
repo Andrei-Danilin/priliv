@@ -1,7 +1,7 @@
 // Общее для сквозных сценариев: мобильный Chromium, имитация GitHub, Google, Claude, Gemini и курсов, частые действия.
 // У каждого процесса свой браузер, свой сервер и свои имитации, поэтому сценарии не мешают друг другу.
 import { chromium } from 'playwright';
-import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import assert from 'node:assert/strict'; import { once } from 'node:events';
+import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import assert from 'node:assert/strict'; import { once } from 'node:events'; import { createHmac } from 'node:crypto';
 import { deriveVault, seal, open } from '../../js/crypto.js';
 import { emptyState, put } from '../../js/domain.js';
 const root = path.resolve(import.meta.dirname, '../..');
@@ -18,6 +18,7 @@ export const claude = {}; // replies — [блоки ответа, stop_reason]
 export const giveKey = async (p, use, key) => { await p.locator('#sheet .seg span', { hasText: use === 'claude' ? 'Claude' : 'Gemini' }).click(); await p.fill(`#sheet [name=key_${use}]`, key); await p.click('#sheet [type=submit]'); };
 // Google: вход и Drive. deny — пользователь нажал «Отмена», life — срок токена в секундах
 export const gd = {};
+export const bybit = {}; // список движений, остаток и ключ, который биржа примет
 export const errors = [];
 /** Каждый сценарий начинает с чистых имитаций и не зависит от порядка. */
 const clean = (o, first) => { for (const k of Object.keys(o)) delete o[k]; Object.assign(o, first); };
@@ -26,6 +27,7 @@ export const reset = async () => {
   clean(gh, { file: null, sha: 0, inbox: null, docs: new Map() });
   clean(gemini, { answer: null, asked: [] });
   clean(claude, { replies: [], asked: [] });
+  clean(bybit, { site: 'com', key: 'KEY1', secret: 'SECRET1', readOnly: 1, expires: '2027-01-02T00:00:00Z', list: [], balance: '0', asked: [] });
   clean(gd, { files: new Map(), n: 0, deny: false, life: 3600, logins: [], tokens: 0 });
 };
 export const stop = async () => { await browser.close(); srv.close(); };
@@ -66,6 +68,19 @@ export const mk = async (o = {}) => {
   const j = (r, status, b) => r.fulfill({ status, headers: cors, contentType: 'application/json', body: JSON.stringify(b ?? {}) });
   await c.route('https://open.er-api.com/**', (r) => j(r, 200, { rates: { EUR: 0.934, RUB: 82.4, ARS: 1630, BRL: 5.4 } }));
   await c.route('https://dolarapi.com/**', (r) => j(r, 200, [{ casa: 'cripto', compra: 1744, venta: 1750 }, { casa: 'blue', compra: 1685, venta: 1705 }]));
+  await c.route(/^https:\/\/api\.bybit\.(com|eu)\//, (r) => {
+    const q = r.request(); const url = new URL(q.url()); const h = q.headers();
+    if (q.method() === 'OPTIONS') return j(r, 200);
+    const ok = (result, o) => j(r, 200, { retCode: 0, result, ...o });
+    if (url.pathname === '/v5/market/time') return ok({}, { time: START });
+    bybit.asked.push(url.pathname);
+    if (h['x-bapi-api-key'] !== bybit.key || url.host !== `api.bybit.${bybit.site}`) return j(r, 200, { retCode: 10003 });
+    const sign = createHmac('sha256', bybit.secret).update(`${h['x-bapi-timestamp']}${bybit.key}${h['x-bapi-recv-window']}${url.search.slice(1)}`).digest('hex');
+    if (sign !== h['x-bapi-sign']) return j(r, 200, { retCode: 10004 });
+    if (url.pathname === '/v5/user/query-api') return ok({ readOnly: bybit.readOnly, expiredAt: bybit.expires });
+    if (url.pathname === '/v5/asset/fundinghistory') { const [a, b] = ['createTimeFrom', 'createTimeTo'].map((k) => Number(url.searchParams.get(k))); return ok({ nextPageCursor: '', list: bybit.list.filter((x) => x.createTime >= a && x.createTime <= b) }); }
+    return ok({ balance: [{ coin: 'USDT', walletBalance: bybit.balance }] });
+  });
   await c.route('https://api.github.com/**', async (r) => {
     const q = r.request();
     if (q.method() === 'OPTIONS') return j(r, 204);

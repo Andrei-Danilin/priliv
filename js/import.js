@@ -116,12 +116,15 @@ const next = async (app, [read, ...rest], given, ids, form, done) => {
   const chosen = read.parts.map((part) => ({ part, accountId: accountFor(app.state, part, given, read.table?.format) }));
   if (read.table?.format && sure(read.table, read) && chosen.every((x) => x.accountId && !late(app.state, x.accountId, x.part))) {
     const more = await keepRead(app, read, chosen, form);
+    if (more && waits(read.parts)) app.toast(waits(read.parts), 5000);
     if (more) await go(more, form);
     return;
   }
   checkSheet(app, read, given, go);
 };
 
+/** Свежие строки без остатка в сверку не вошли. */
+const waits = (parts) => { const n = parts.reduce((x, p) => x + (p.waiting ?? 0), 0); return n && `Не взято: ${n} ${plural(n, 'строка', 'строки', 'строк')}. Банк их ещё не провёл, они придут в следующей выписке.`; };
 /** Что проверено и чему верить нельзя. */
 const verdict = ({ parts, bad, table, trouble, byAgent }) => {
   const offs = parts.filter((p) => p.off !== null && p.off !== 0);
@@ -129,6 +132,7 @@ const verdict = ({ parts, bad, table, trouble, byAgent }) => {
     parts.length && !offs.length && parts.every((p) => p.off === 0) && 'Строки сошлись с остатками в самой выписке.',
     offs.length && `Строки не сходятся с остатками выписки${Number.isFinite(offs[0].off) ? ` на ${field(Math.abs(offs[0].off))}` : ''}. ${table ? 'Проверь столбцы.' : 'Агент мог пропустить или исказить строку.'}`,
     parts.some((p) => p.off === null) && 'Остатков в выписке не нашлось, поэтому проверь строки сам.',
+    waits(parts),
     bad && `${plural(bad, 'Не прочитана', 'Не прочитаны', 'Не прочитано')} ${bad} ${plural(bad, 'строка', 'строки', 'строк')}.`,
     table?.unsure && 'По датам непонятно, где день, а где месяц: проверь порядок.',
     byAgent && 'Прочитал агент.', trouble && `Агент не помог: ${trouble}`,

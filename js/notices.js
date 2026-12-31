@@ -68,10 +68,14 @@ const terms = ({ state, today }) => {
   });
 };
 
+/** За сколько дней предупреждать, что ключ биржи кончается. */
+const KEY_DAYS = 10;
 /** Сверка с банком: не закончена или давно не делалась. Дата — день, по который счёт сверен. */
-const checks = ({ state, today }) => {
+const checks = ({ state, today, bybit }) => {
   const [open, old] = [openDocs(state), staleAccounts(state, today)];
-  return [...(open.length ? [{ key: `settle-${open[0].id}`, date: open[0].to, title: `Сверка не закончена: ${open.length === 1 ? esc(D.get(state, open[0].accountId).name) : open.length}`, text: 'Записать нужное и закрыть', act: `data-act="statements" ${open.length === 1 ? `data-id="${esc(open[0].id)}"` : ''}` }] : []),
+  const left = bybit?.expires ? D.diffDays(today, bybit.expires) : Infinity;
+  return [...(left <= KEY_DAYS ? [{ key: `bybit-${bybit.expires}`, date: bybit.expires, title: left < 0 ? 'Ключ Bybit больше не действует' : `Ключ Bybit действует до ${dayFull(bybit.expires)}`, text: 'Создай новый и вставь его', act: 'data-act="statements"' }] : []),
+    ...(open.length ? [{ key: `settle-${open[0].id}`, date: open[0].to, title: `Сверка не закончена: ${open.length === 1 ? esc(D.get(state, open[0].accountId).name) : open.length}`, text: 'Записать нужное и закрыть', act: `data-act="statements" ${open.length === 1 ? `data-id="${esc(open[0].id)}"` : ''}` }] : []),
     ...(old.length ? [{ key: `stale-${old.map((x) => x.account.id + x.to).join('-')}`, date: old[0].to, title: `Пора сверить с банком: ${old.length === 1 ? esc(old[0].account.name) : `${old.length} ${plural(old.length, 'счёт', 'счёта', 'счетов')}`}`, text: `Сверено по ${dayFull(old[0].to)}. Загрузить выписки`, act: 'data-act="statements"' }] : [])].map((n) => ({ ...n, level: 'info', soon: true, check: true }));
 };
 
