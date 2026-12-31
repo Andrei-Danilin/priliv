@@ -69,5 +69,5 @@ test('обзор: счета сразу после суммы и уведомл�
   const [, head, body] = html.match(/<details class="group bank" data-fold="org-s" ><summary class="row">([\s\S]*?)<\/summary>([\s\S]*?)<\/details>/);
   assert.match(head, /Биржа &lt;b&gt;<small>USDT, USDC<\/small><em>минус: USDC<\/em><em>заблокирован<\/em>[\s\S]*70/);
   assert.match(body, /data-id="a"[\s\S]*data-id="b"[\s\S]*data-act="bank" data-id="s"/);
-  assert.equal(html.match(/data-fold="org-/g).length, 1); assert.match(html, /<li><button class="row" data-act="account" data-id="c">/); // у одного счёта лишнего уровня нет
+  assert.equal(html.match(/data-fold="org-/g).length, 1); assert.match(html, /<li data-key="o"><button class="row" data-act="account" data-id="c">/); // у одного счёта лишнего уровня нет
 });
