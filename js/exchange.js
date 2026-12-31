@@ -1,7 +1,7 @@
 // Листы Bybit: ключ и загрузка движений в сверку.
 import * as D from './domain.js';
 import { COINS, HISTORY, checkKey, readBybit } from './bybit.js';
-import { addCoin, feedDoc, feedFrom, isMixed } from './reconcile.js';
+import { addCoin, feedDoc, feedFrom, isMixed, putSwaps } from './reconcile.js';
 import { esc, dayYear, money } from './format.js';
 import { sheet, busy, input, select, chips, uid } from './sheet.js';
 
@@ -47,12 +47,12 @@ export const bybitForm = (app) => {
   });
 };
 
-/** Исходники сверок в хранилище, затем сами сверки. change(state) — что записать кроме них. false — лист уже закрыли. */
-const saveDocs = async (app, form, docs, coins, change = (s) => s) => {
+/** Исходники сверок в хранилище, затем сами сверки. change(state) — что записать до них, after(state) — после. false — лист уже закрыли. */
+const saveDocs = async (app, form, docs, coins, change = (s) => s, after = (s) => s) => {
   const sources = await app.keep(docs.map((d) => ({ name: `Bybit ${d.coin} ${d.doc.from} – ${d.doc.to}.json`, mime: 'application/json', bytes: new TextEncoder().encode(JSON.stringify(coins[d.coin].raw)) })));
   if (!form.isConnected) { app.unkeep(sources); return false; }
   // Незаконченная сверка обновляется целиком: прежний исходник ей больше не нужен
-  app.commit((s) => docs.reduce((x, { doc }, i) => D.addFiles(D.put(D.filesOf(x, doc.id).reduce((y, f) => D.remove(y, f.id), x), doc), doc.id, sources[i] ? [sources[i]] : []), change(s)));
+  app.commit((s) => after(docs.reduce((x, { doc }, i) => D.addFiles(D.put(D.filesOf(x, doc.id).reduce((y, f) => D.remove(y, f.id), x), doc), doc.id, sources[i] ? [sources[i]] : []), change(s))));
   return true;
 };
 /** Загрузить движения. form — открытый лист, поверх него видно ожидание. Возвращает { ids, fresh }: сверки и монеты без счёта, для coinsForm(). null — отменили. */
@@ -88,14 +88,15 @@ export const coinsForm = (app, { fresh, coins }) => {
       ${chips(`Эти ${esc(r.coin)} уже записаны?`, `c_${r.coin}`, [...(near ? [['split', `Да, на «${near.name}»`]] : []), ['add', near ? 'Нет, добавить' : 'Завести счёт'], ['no', 'Не загружать']], near ? (mixed ? 'split' : '') : 'add')}
       <p class="note" data-say="${esc(r.coin)}" role="status"></p>`).join(''),
     onInput: (v, f) => rows.forEach((r) => {
-      f.querySelector(`[data-say=${r.coin}]`).textContent = { split: `Появится счёт «${r.name}», а начальный остаток «${near?.name}» уменьшится. Общая сумма не изменится.`, add: `Появится счёт «${r.name}», общая сумма вырастет.`, no: `Вернуть ${r.coin} можно в настройках ключа.` }[v[`c_${r.coin}`]] ?? '';
+      f.querySelector(`[data-say=${r.coin}]`).textContent = { split: `Появится счёт «${r.name}», а начальный остаток «${near?.name}» уменьшится. Общая сумма не изменится, обмен между монетами запишется переводом.`, add: `Появится счёт «${r.name}», общая сумма вырастет. Обмен между монетами запишется переводом.`, no: `Вернуть ${r.coin} можно в настройках ключа.` }[v[`c_${r.coin}`]] ?? '';
     }),
     onSave: async (v) => {
       if (rows.some((r) => !v[`c_${r.coin}`])) throw new Error('Ответь, записаны ли уже эти деньги');
       const made = rows.filter((r) => v[`c_${r.coin}`] !== 'no').map((r) => ({ ...r, near: v[`c_${r.coin}`] === 'split' && near, account: { id: uid(), type: 'account', name: r.name, currency: r.coin, locked: false, ...(near?.serviceId && { serviceId: near.serviceId }) } }));
       const add = (state) => made.reduce((s, r) => addCoin(s, r.account, r.near, r.feed).state, state);
+      const swaps = (state) => made.reduce((s, r) => putSwaps(s, D.get(s, r.feed.id), app.today), state);
       const after = add(app.state);
-      if (made.length && !await saveDocs(app, form, made.map((r) => ({ coin: r.coin, doc: D.get(after, r.feed.id) })), coins, add)) return false;
+      if (made.length && !await saveDocs(app, form, made.map((r) => ({ coin: r.coin, doc: D.get(after, r.feed.id) })), coins, add, swaps)) return false;
       await app.saveBybit({ ...app.bybit, accounts: { ...app.bybit.accounts, ...Object.fromEntries(rows.map((r) => [r.coin, made.find((m) => m.coin === r.coin)?.account.id ?? ''])) } });
       return true;
     },

@@ -96,6 +96,18 @@ test('продажа P2P частями — одна строка, торгов�
 
 const today = '2027-01-05';
 const build = (...items) => items.reduce((s, i) => D.put(s, i, 1), D.emptyState());
+test('обмен монет: закрытие одной сверки не прибавляет его к общей сумме, учтённый руками второй раз не пишется', () => {
+  const doc = (id, accountId, closing, lines) => ({ id, type: 'doc', kind: 'statement', name: 'Bybit', accountId, from: '2027-01-02', to: today, since: '2027-01-02', open: true, feed: 'bybit', closing, lines });
+  const swap = (amount) => ({ date: '2027-01-03', amount, text: SWAP }); const all = (st) => { const b = D.balances(st, today); return [b.a, b.c]; };
+  const out500 = { date: '2027-01-04', amount: -500, text: 'Withdraw' };
+  const s = build({ id: 'a', type: 'account', name: 'T', currency: 'USDT', opening: 650 }, { id: 'c', type: 'account', name: 'C', currency: 'USDC', opening: 751 }, doc('dt', 'a', 350, [swap(200), out500]), doc('dc', 'c', 551, [swap(-200)]));
+  for (const id of ['dt', 'dc']) { const x = R.closeDoc(s, D.get(s, id), today, 2); assert.deepEqual(all(x), [id === 'dt' ? 350 : 850, 551]); assert.equal(D.list(x, 'tx').filter((t) => t.kind === 'transfer').length, 1); }
+  const both = R.closeDoc(R.closeDoc(s, D.get(s, 'dt'), today, 2), D.get(s, 'dc'), today, 3); assert.deepEqual(all(both), [350, 551]);
+  // остаток второй монеты уже поправили: через начальный остаток или выравниванием на близкую сумму
+  for (const by of [(x) => D.moveBalance(x, 'c', -200, { today, opening: true }, 2), (x) => D.moveBalance(x, 'c', -199, { today }, 2)]) {
+    const x = by(s); assert.equal(D.list(R.putSwaps(x, D.get(x, 'dt'), today), 'tx').filter((t) => t.kind === 'transfer').length, 0);
+  }
+});
 test('монета без счёта: её выносят с общего счёта, сумма прежняя, обмен и движения сходятся', () => {
   // на счёте записаны обе монеты: было 1000, вывели 100, значит 900. На бирже 350 USDT и 551 USDC
   const near = { id: 'a', type: 'account', name: 'Биржа USDT', currency: 'USDT', opening: 1000 };
@@ -107,7 +119,7 @@ test('монета без счёта: её выносят с общего счё
   const got = R.addCoin(s, account, near, usdc, 2); let x = D.put(got.state, R.feedDoc(got.state, { ...usdt, accountId: 'a' }), 2);
   const sum = (st) => Object.values(D.balances(st, today)).reduce((a, b) => a + b, 0);
   assert.equal(sum(x), 900); assert.deepEqual([D.get(x, 'c').opening, D.get(x, 'a').opening], [750, 250]); assert.deepEqual(problems(D.get(x, 'dc')), []);
-  assert.deepEqual(R.feedTotal(x, ['a', 'c'], today), { coins: [{ currency: 'USDT', sum: 350 }, { currency: 'USDC', sum: 551 }], usd: 901 });
+  assert.deepEqual(R.feedTotal(x, ['a', 'c'], today), { coins: [{ currency: 'USDT', sum: 350 }, { currency: 'USDC', sum: 551 }], usd: 901, app: 900 });
   const doc = D.get(x, 'dc'); const row = R.reconcile(x, doc, today).missing.find((r) => r.text === SWAP);
   x = D.put(x, { ...R.transferOf(row, doc, R.pairOf(x, doc, row, today)), id: 'sw' }, 3);
   const left = (id) => { const r = R.reconcile(x, D.get(x, id), today); return [r.diff, r.missing.map((m) => m.amount), r.earlier]; };
