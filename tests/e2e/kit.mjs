@@ -40,6 +40,26 @@ const reveal = (el) => {
 export const tab = (p, id) => p.click(`[data-tab=${id}]`);
 // Суммы и даты сценария посчитаны для этого дня. Часы страницы идут от него, иначе тест сломается в следующем месяце.
 export const START = Date.parse('2026-12-26T15:00:00Z');
+/** Git внутри GitHub: смена пароля пишет все файлы одним коммитом. gh.halt — выполнить сразу после записи, вместо ответа. */
+const git = async (j, r, q) => {
+  const at = q.url().split('/git/')[1]; const b = q.method() === 'GET' ? null : q.postDataJSON(); const id = at.split('/').at(-1);
+  const docs = [...gh.docs.keys()].map((name) => ({ path: name, type: 'blob', sha: `doc:${name}` }));
+  if (q.method() === 'GET') {
+    if (at.startsWith('ref/')) return j(r, 200, { object: { sha: `c${gh.sha}` } });
+    if (at.startsWith('commits/')) return j(r, 200, { tree: { sha: 'root' } });
+    if (at === 'trees/root') return j(r, 200, { sha: 'root', tree: [{ path: 'data.enc.json', type: 'blob', sha: `data${gh.sha}` }, ...(gh.inbox ? [{ path: 'inbox.enc.json', type: 'blob', sha: 'inbox' }] : []), ...(docs.length ? [{ path: 'files', type: 'tree', sha: 'files' }] : [])] });
+    if (at === 'trees/files') return j(r, 200, { sha: 'files', tree: docs });
+    return j(r, 200, { content: id === 'inbox' ? gh.inbox : id.startsWith('doc:') ? gh.docs.get(id.slice(4)) : gh.file });
+  }
+  if (at === 'blobs') { gh.made = [...gh.made ?? [], Buffer.from(b.content).toString('base64')]; return j(r, 201, { sha: String(gh.made.length - 1) }); }
+  if (at === 'trees') { gh.next = b.tree; return j(r, 201, { sha: 't' }); }
+  if (at === 'commits') { gh.parent = b.parents[0]; return j(r, 201, { sha: 'n' }); }
+  if (gh.parent !== `c${gh.sha}`) return j(r, 422);
+  for (const f of gh.next) { const x = gh.made[f.sha]; if (f.path === 'data.enc.json') gh.file = x; else if (f.path === 'inbox.enc.json') gh.inbox = x; else gh.docs.set(f.path.slice(6), x); }
+  gh.sha++;
+  if (gh.halt) { await gh.halt(); return undefined; }
+  return j(r, 200);
+};
 export const mk = async (o = {}) => {
   const c = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, locale: 'ru-RU', timezoneId: 'America/Argentina/Buenos_Aires', ...o });
   const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
@@ -53,7 +73,8 @@ export const mk = async (o = {}) => {
     if (gh.cut) return r.abort('internetdisconnected');
     if (gh.down) return j(r, 500);
     if (q.headers().authorization !== 'Bearer t0k') return j(r, 401);
-    if (q.url().endsWith('/priliv-data')) return j(r, 200, { private: true });
+    if (q.url().endsWith('/priliv-data')) return j(r, 200, { private: true, default_branch: 'main' });
+    if (q.url().includes('/priliv-data/git/')) return git(j, r, q);
     if (q.url().endsWith('/inbox.enc.json')) { if (q.method() === 'PUT') { gh.inbox = q.postDataJSON().content; return j(r, 200); } return gh.inbox ? j(r, 200, { sha: 'x', content: gh.inbox }) : j(r, 404); }
     if (q.url().endsWith('/contents/files')) return gh.docs.size ? j(r, 200, [...gh.docs.keys()].map((name) => ({ name, sha: name }))) : j(r, 404);
     if (q.url().includes('/contents/files/')) {
@@ -91,10 +112,11 @@ export const mk = async (o = {}) => {
   await c.route('https://www.googleapis.com/**', (r) => {
     const q = r.request(); const u = new URL(q.url()); const id = u.pathname.split('/files/')[1];
     if (q.method() === 'OPTIONS') return j(r, 204);
-    if (q.headers().authorization !== `Bearer g${gd.tokens}`) return j(r, 401);
+    if (!/^Bearer g[1-9]\d*$/.test(q.headers().authorization)) return j(r, 401);
     if (gd.broken) return j(r, 403, { error: { errors: [{ reason: 'accessNotConfigured' }] } });
     if (u.pathname.endsWith('/about')) return j(r, 200, { user: { emailAddress: 'me@example.com' } });
     if (q.method() === 'POST') { const made = `f${++gd.n}`; gd.files.set(made, q.postData().split('\r\n\r\n')[2].split('\r\n')[0]); return j(r, 200, { id: made }); }
+    if (q.method() === 'PATCH' && !u.pathname.startsWith('/upload')) { gd.files.delete(id); return j(r, 200, { id }); }
     if (q.method() === 'PATCH') { gd.files.set(id, q.postData()); return j(r, 200, { id }); }
     if (!id) return j(r, 200, { files: [...gd.files.keys()].reverse().map((x) => ({ id: x })) });
     return gd.files.has(id) ? r.fulfill({ status: 200, headers: cors, body: gd.files.get(id) }) : j(r, 404);

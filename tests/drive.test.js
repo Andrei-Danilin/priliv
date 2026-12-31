@@ -29,6 +29,7 @@ const drive = () => {
       return reply(200, { files: ids.slice(from, from + 2).map((x) => ({ id: x })), ...(ids.length > from + 2 && { nextPageToken: String(from + 2) }) });
     }
     if (!g.files.has(id)) return reply(404);
+    if (init.method === 'PATCH' && !u.pathname.startsWith('/upload')) { assert.deepEqual(JSON.parse(init.body), { trashed: true }); g.files.delete(id); return reply(200, { id }); }
     if (init.method === 'PATCH') { await g.before?.(); g.files.set(id, init.body); g.writes++; return reply(200, { id }); }
     return u.searchParams.get('alt') === 'media' ? reply(200, g.files.get(id)) : reply(200, { trashed: false });
   };
@@ -69,6 +70,14 @@ test('другой пароль: просим его, потом перепис�
   // свой файл под прежним паролем не мешает
   const g = drive(); g.files.set('own', JSON.stringify(await seal(other, tx('2')))); const b = device(); b.cfg.fileId = 'own';
   await b.run(tx('2')); assert.equal(JSON.parse(g.files.get('own')).salt, vault.salt); assert.equal(g.files.size, 1);
+});
+test('пароль сменили: файлы под прежним уходят в корзину, другое устройство узнаёт о новом', async () => {
+  const g = drive(); const a = device(); const b = device(); let sa = await a.run(tx('1')); const sb = await b.run(tx('2')); sa = await a.run(sa);
+  const fresh = await deriveVault('new long password'); a.cfg.past = [vault.salt];
+  sa = await sync(a.cfg, fresh, sa); assert.deepEqual([...g.files.keys()], [a.cfg.fileId]); assert.equal(JSON.parse(g.files.get(a.cfg.fileId)).salt, fresh.salt); assert.deepEqual(ids(sa), ['1', '2']);
+  // правка второго устройства, сделанная до ввода нового пароля, не теряется
+  const late = put(sb, { id: 'late', type: 'tx' }); await assert.rejects(b.run(late), { code: 'SALT' });
+  await sync(b.cfg, fresh, late, (id) => { b.cfg.fileId = id; }); assert.deepEqual(ids(await sync(a.cfg, fresh, sa)), ['1', '2', 'late']); assert.equal(g.files.size, 2);
 });
 test('истёкший вход, отказ и повреждённый файл понятны', async () => {
   const g = drive(); const s = emptyState(); const ok = device().cfg;
