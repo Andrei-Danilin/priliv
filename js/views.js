@@ -116,13 +116,21 @@ const goalsSum = (state, today, fits) => {
 const cashNote = (service, name) => (service?.kind === 'cash' && !/^наличные/i.test(name) ? '<small>наличные</small>' : '');
 /** Главное число — деньги без отложенного, весь остаток — строкой ниже. */
 const accountRow = (a, bal, kept, name, note = '') => `<button class="row" data-act="account" data-id="${esc(a.id)}"><span class="main">${esc(name)}${note}${a.locked ? '<small>трудно вывести</small>' : ''}${ACCESS[a.access] ?? ''}${kept[a.id] ? `<small>всего ${num(bal[a.id])}, отложено ${num(kept[a.id])}</small>` : ''}</span><span class="amt ${bal[a.id] - (kept[a.id] ?? 0) < 0 ? 'neg' : ''}">${money(bal[a.id] - (kept[a.id] ?? 0), a.currency)}</span></button>`;
-/** Банк с несколькими валютами — одна группа с общей суммой, остальные счета — строками. */
-const accountRows = (state, { service, accounts }, bal, kept, base) => {
+/** Что нельзя прятать внутри свёрнутой организации: минус на счёте и ограничения доступа. */
+const alarms = (accounts, free) => {
+  const minus = accounts.filter((a) => free(a) < 0).map((a) => esc(a.currency));
+  return `${minus.length ? `<em>минус: ${[...new Set(minus)].join(', ')}</em>` : ''}${[...new Set(accounts.map((a) => ACCESS[a.access] ?? ''))].join('')}`;
+};
+/** Организация с несколькими счетами — строка с общей суммой, счета внутри скрыты, пока её не нажмут. Единственный счёт — сразу строкой. */
+const orgRow = (state, { service, accounts }, bal, kept, base) => {
   if (accounts.length < 2) return accounts.map((a) => `<li>${accountRow(a, bal, kept, a.name, cashNote(service, a.name))}</li>`).join('');
   const rates = D.ratesOf(state);
-  const sums = accounts.map((a) => D.convert(bal[a.id] - (kept[a.id] ?? 0), a.currency, base, rates));
+  const free = (a) => bal[a.id] - (kept[a.id] ?? 0);
+  const sums = accounts.map((a) => D.convert(free(a), a.currency, base, rates));
   const total = sums.includes(null) ? '<small>нет курса</small>' : about(sums.reduce((x, y) => x + y, 0), base);
-  return `<li class="bank"><button class="row" data-act="bank" data-id="${esc(service.id)}"><span class="main">${esc(service.name)}${cashNote(service, service.name)}</span><span class="amt">${total}</span></button>${accounts.map((a) => accountRow(a, bal, kept, inBank(service, a))).join('')}</li>`;
+  const inner = [...accounts.map((a) => accountRow(a, bal, kept, inBank(service, a))), `<button class="row" data-act="bank" data-id="${esc(service.id)}" aria-label="Изменить остатки и валюты: ${esc(service.name)}"><span class="main link">Изменить остатки и валюты</span></button>`];
+  return `<li>${fold(`org-${service.id}`, `<span class="main">${esc(service.name)}${cashNote(service, service.name)}<small>${[...new Set(accounts.map((a) => esc(a.currency)))].join(', ')}</small>${alarms(accounts, free)}</span><span class="amt">${total}</span>`,
+    `<ul class="rows inner">${inner.map((x) => `<li>${x}</li>`).join('')}</ul>`, false, 'bank')}</li>`;
 };
 export const home = (app) => {
   const { state, today, months, ai } = app;
@@ -143,16 +151,16 @@ export const home = (app) => {
     </section>
     ${noticeBlock(app, f)}
     <section>
+      <div class="titled"><h2>Счета</h2><button class="link strong" data-act="account" aria-label="Добавить счёт">Добавить</button></div>
+      ${rows('accounts', D.accountGroups(state).map((g) => orgRow(state, g, bal, kept, f.base)))}
+      ${app.demo ? '' : '<button class="btn ghost" data-act="statements">Сверить с банком</button>'}
+      <button class="btn ghost" data-act="watch">Обмен данными и риски</button>
+    </section>
+    <section>
       <h2>Ближайшие 30 дней</h2>
       ${next.length ? rows('next', next.map((p) => row(state, p, today)), { must: next.map((p) => p.late) }) : empty('Ничего не ожидается', 'Добавь в план зарплату, аренду и другие регулярные суммы.', '<button class="btn ghost" data-go="plan">Открыть план</button>')}
     </section>
-    ${goals ? `<section><h2>Цели</h2>${goals}</section>` : ''}
-    <section>
-      <div class="titled"><h2>Счета</h2><button class="link strong" data-act="account" aria-label="Добавить счёт">Добавить</button></div>
-      ${rows('accounts', D.accountGroups(state).map((g) => accountRows(state, g, bal, kept, f.base)))}
-      ${app.demo ? '' : '<button class="btn ghost" data-act="statements">Сверить с банком</button>'}
-      <button class="btn ghost" data-act="watch">Обмен данными и риски</button>
-    </section>`;
+    ${goals ? `<section><h2>Цели</h2>${goals}</section>` : ''}`;
 };
 
 const row = (state, p, today) => {
