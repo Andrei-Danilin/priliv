@@ -2,6 +2,7 @@
 // Выписка — запись doc. Пока сверка открыта (open), в lines лежат все её строки, после закрытия — только не расписанные.
 import * as D from './domain.js';
 import { compare } from './statement.js';
+import { SWAP } from './bybit.js';
 import { guessCategory } from './hints.js';
 
 const round = (v) => Math.round(v * 1e8) / 1e8 || 0;
@@ -106,12 +107,14 @@ export const byCategory = (rows) => {
   for (const r of rows) { const name = r.amount > 0 ? 'Поступления' : r.category ?? 'Непонятно что'; const x = out[name] ??= { name, amount: 0, n: 0 }; x.amount = round(x.amount + r.amount); x.n++; }
   return Object.values(out).sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount));
 };
-/** Пара между двумя открытыми выписками: деньги ушли с одного своего счёта и пришли на другой. { doc, row } или null. */
+const close = (a, b) => Math.abs(a + b) <= Math.abs(a) * 0.02;
+/** Пара между двумя открытыми выписками: деньги ушли с одного своего счёта и пришли на другой. На бирже это и обмен USDC на USDT. { doc, row } или null. */
 export const pairOf = (state, doc, row, today) => {
   const currency = D.get(state, doc.accountId)?.currency;
   for (const other of openDocs(state)) {
-    if (other.accountId === doc.accountId || D.get(state, other.accountId).currency !== currency) continue;
-    const hit = reconcile(state, other, today).missing.find((r) => Math.abs(r.amount + row.amount) < 0.005 && Math.abs(D.diffDays(r.date, row.date)) <= 3);
+    const swap = doc.feed && other.feed && row.text === SWAP;
+    if (other.accountId === doc.accountId || (D.get(state, other.accountId).currency !== currency && !swap)) continue;
+    const hit = reconcile(state, other, today).missing.find((r) => (swap ? r.text === SWAP && r.amount * row.amount < 0 && close(r.amount, row.amount) : Math.abs(r.amount + row.amount) < 0.005) && Math.abs(D.diffDays(r.date, row.date)) <= 3);
     if (hit) return { doc: other, row: hit };
   }
   return null;
@@ -119,8 +122,8 @@ export const pairOf = (state, doc, row, today) => {
 /** Перевод между своими счетами вместо двух операций. */
 export const transferOf = (row, doc, pair) => {
   const [from, to] = row.amount < 0 ? [doc, pair.doc] : [pair.doc, doc];
-  const amount = Math.abs(row.amount);
-  return { type: 'tx', kind: 'transfer', date: row.amount < 0 ? row.date : pair.row.date, accountId: from.accountId, toAccountId: to.accountId, amount, toAmount: amount, loss: 0, docId: doc.id };
+  const [amount, toAmount] = [row, pair.row].sort((a, b) => a.amount - b.amount).map((r) => Math.abs(r.amount));
+  return { type: 'tx', kind: 'transfer', date: row.amount < 0 ? row.date : pair.row.date, accountId: from.accountId, toAccountId: to.accountId, amount, toAmount, loss: Math.max(0, (1 - toAmount / amount) * 100), docId: doc.id };
 };
 /** Более ранняя открытая сверка того же счёта: её закрывают первой, иначе остатки собьются. */
 export const before = (state, doc) => openDocs(state).find((d) => d.accountId === doc.accountId && d.id !== doc.id && d.to < doc.to) ?? null;
@@ -133,9 +136,9 @@ export const dropDoc = (state, doc, now = Date.now()) => {
 export const feedFrom = (state, accountId, today) => lastClosed(state, accountId)?.to
   ?? D.list(state, 'tx').filter((t) => t.accountId === accountId || t.toAccountId === accountId).map((t) => t.date).sort()[0] ?? D.addDays(today, -30);
 /** Сверка из движений биржи. Незаконченная прежняя обновляется, а не добавляется второй. null — нового нет и остаток верный. */
-export const feedDoc = (state, { id, accountId, from, today, lines, closing }) => {
+export const feedDoc = (state, { id, accountId, from, today, lines, closing, places }) => {
   const old = openDocs(state).find((d) => d.accountId === accountId && d.feed);
-  const doc = { ...(old ?? { id, type: 'doc', kind: 'statement', name: 'Bybit', accountId, open: true, feed: 'bybit' }), from, to: today, lines, closing };
+  const doc = { ...(old ?? { id, type: 'doc', kind: 'statement', name: 'Bybit', accountId, open: true, feed: 'bybit' }), from, to: today, lines, closing, ...(places && { places }) };
   const got = reconcile(state, doc, today);
   return old || got.missing.length || Math.abs(got.diff) >= 0.005 ? doc : null;
 };

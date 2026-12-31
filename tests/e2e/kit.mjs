@@ -27,7 +27,7 @@ export const reset = async () => {
   clean(gh, { file: null, sha: 0, inbox: null, docs: new Map() });
   clean(gemini, { answer: null, asked: [] });
   clean(claude, { replies: [], asked: [] });
-  clean(bybit, { site: 'com', key: 'KEY1', secret: 'SECRET1', readOnly: 1, expires: '2027-01-02T00:00:00Z', list: [], balance: '0', asked: [] });
+  clean(bybit, { site: 'com', key: 'KEY1', secret: 'SECRET1', readOnly: 1, expires: '2027-01-02T00:00:00Z', list: [], balance: '0', earn: '0', usdc: '0', asked: [] });
   clean(gd, { files: new Map(), n: 0, deny: false, life: 3600, logins: [], tokens: 0 });
 };
 export const stop = async () => { await browser.close(); srv.close(); };
@@ -79,7 +79,10 @@ export const mk = async (o = {}) => {
     if (sign !== h['x-bapi-sign']) return j(r, 200, { retCode: 10004 });
     if (url.pathname === '/v5/user/query-api') return ok({ readOnly: bybit.readOnly, expiredAt: bybit.expires });
     if (url.pathname === '/v5/asset/fundinghistory') { const [a, b] = ['createTimeFrom', 'createTimeTo'].map((k) => Number(url.searchParams.get(k))); return ok({ nextPageCursor: '', list: bybit.list.filter((x) => x.createTime >= a && x.createTime <= b) }); }
-    return ok({ balance: [{ coin: 'USDT', walletBalance: bybit.balance }] });
+    if (url.pathname === '/v5/account/transaction-log') return ok({ list: [] });
+    if (url.pathname === '/v5/earn/position') return ok({ list: url.searchParams.get('category') === 'OnChain' ? [] : [{ coin: 'USDT', amount: bybit.earn }] });
+    const fund = url.searchParams.get('accountType') === 'FUND';
+    return ok({ balance: [{ coin: 'USDT', walletBalance: fund ? bybit.balance : '0' }, { coin: 'USDC', walletBalance: fund ? bybit.usdc : '0' }] });
   });
   await c.route('https://api.github.com/**', async (r) => {
     const q = r.request();

@@ -27,6 +27,9 @@ const draftRow = (app, doc, cur) => (r) => {
 const ownRow = (t, amount, cur, text) => `<li><button type="button" class="row" data-tx="${esc(t.id)}"><span class="main">${esc(t.note || t.category || { income: 'Доход', expense: 'Расход', transfer: 'Перевод' }[t.kind])}<small>${text}</small></span><span class="amt ${amount > 0 ? 'income' : ''}">${signed(amount, cur)}</span></button></li>`;
 const files = (app, doc) => D.filesOf(app.state, doc.id).map((f) => `<button type="button" class="btn ghost" data-file="${esc(f.id)}">Показать исходник «${esc(f.name)}»</button>`).join('');
 
+/** Счета биржи, из которых сложен остаток. */
+const PLACES = { funding: 'Funding', earn: 'Earn', trade: 'торговый счёт' };
+const parts = (doc, cur) => Object.entries(PLACES).filter(([k]) => doc.places?.[k]).map(([k, n]) => `${n} ${money(doc.places[k], cur)}`).join(', ');
 /** Откуда взялась разница, словами. */
 const why = ({ missing, extra, earlier, diff }, cur) => {
   if (diff === null) return '';
@@ -48,8 +51,8 @@ export const settleSheet = (app, id) => {
   const list = drafts.length ? `<p class="note">Нажми на строку, чтобы записать её. Галочка записывает сразу. Остальное можно не трогать.</p>${rows(`miss-${id}`, drafts.map(draftRow(app, doc, cur)))}` : nothing(got ? 'Все строки выписки у тебя записаны.' : 'Всё расписано.');
   const s = sheet({
     title: account.name, back: () => (D.get(app.state, id) ? settleSheet(app, id) : s.close()),
-    body: `<p class="note">${doc.feed ? 'Bybit, счёт Funding,' : 'Выписка'} за ${dayYear(doc.from)} – ${dayYear(doc.to)}</p>${got ? `
-      ${facts([got.bank === null ? fact('В банке', 'неизвестно', 'В выписке нет остатка') : fact(`В банке на ${day(doc.to)}`, money(got.bank, cur)), fact('В «Приливе»', money(got.app, cur)),
+    body: `<p class="note">${doc.feed ? 'Bybit' : 'Выписка'} за ${dayYear(doc.from)} – ${dayYear(doc.to)}</p>${got ? `
+      ${facts([got.bank === null ? fact('В банке', 'неизвестно', 'В выписке нет остатка') : fact(`В банке на ${day(doc.to)}`, money(got.bank, cur), parts(doc, cur)), fact('В «Приливе»', money(got.app, cur)),
         ...(got.diff === null ? [] : [fact('Разница', zero(got.diff) ? money(0, cur) : `<span class="neg">${signed(got.diff, cur)}</span>`)])])}${why(got, cur) ? nothing(why(got, cur)) : ''}
       ${tabs(`settle-${id}`, 'Что показать', [{ id: 'missing', name: 'Нет у меня', n: got.missing.length, body: list },
         { id: 'extra', name: 'Нет в банке', n: got.extra.length, body: got.extra.length ? `<p class="note">Банк мог ещё не провести операцию, или она записана не на тот счёт.</p>${rows(`extra-${id}`, got.extra.map(({ t, amount }) => ownRow(t, amount, cur, day(t.date))))}` : nothing('Лишнего нет.') },
@@ -117,7 +120,6 @@ export const statementsSheet = (app) => {
     try {
       const ids = await loadBybit(app, s.form);
       if (!ids) return;
-      if (!ids.length) app.toast('Нового на Bybit нет, остаток сходится', 4000);
       statementsSheet(app);
       if (ids.length === 1) app.open(D.get(app.state, ids[0]));
     } catch (e) { s.complain(e); }
