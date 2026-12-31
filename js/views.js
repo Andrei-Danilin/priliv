@@ -2,14 +2,14 @@ import * as D from './domain.js';
 import { closedAs } from './link.js';
 import { webUrl } from './schema.js';
 import { esc, money, about, num, fine, round, pct, day, dayHuman, dayYear, spanName, monthName, periodName, plural, inBank, freqText, loadHead, loadRow, rateLine } from './format.js';
-import { aheadNote, filingData, fromReserve, lackNote, missingNote, noticeBlock, partOf, tick, tips } from './notices.js';
+import { aheadNote, allNames, filingData, fromReserve, lackNote, topupData, missingNote, noticeBlock, partOf, tick, tips } from './notices.js';
 import { tabs, rows, fold, boxHead, movable } from './lists.js';
 import { finder, findBar, isFinding } from './filter.js';
 
 const sign = { income: '+', expense: '−', transfer: '' };
 const accName = (state, id) => esc(D.get(state, id)?.name ?? 'удалённый счёт');
-/** Счёт записи плана. У расхода его может не быть, это не ошибка. */
-const payFrom = (state, r) => (D.paidLater(r) ? 'счёт при оплате' : accName(state, r.accountId));
+/** Счёт записи плана. У расхода его может не быть, это не ошибка, а может быть несколько. */
+const payFrom = (state, r) => (D.paidLater(r) ? 'счёт при оплате' : D.payers(state, r).map((a) => esc(a.name)).join(' или ') || 'удалённый счёт');
 
 export const empty = (title, text, btn = '') => `<div class="empty"><p><b>${title}</b></p><p>${text}</p>${btn}</div>`;
 
@@ -179,7 +179,9 @@ export const forecastView = (app) => {
   const net = f.total.at(-1) - f.startTotal;
   const rough = f.months.reduce((s, m) => s + m.approx, 0);
   const acc = D.get(state, focus);
-  const needs = accounts.flatMap((a) => f.accounts[a.id].topups.map((t) => ({ a, t }))).sort((x, y) => (x.t.date < y.t.date ? -1 : 1));
+  const needs = [...accounts.flatMap((a) => f.accounts[a.id].topups.map((t) => ({ t, act: topupData(a.id, t, a.currency), name: esc(a.name), cur: a.currency, why: fromReserve(f, a) ? 'иначе придётся взять из отложенного' : 'иначе уйдёт в минус' }))),
+    ...f.shared.flatMap((x) => x.topups.map((t) => ({ t, act: topupData(x.to.id, t, x.currency), name: esc(allNames(x.accounts)), cur: x.currency, why: `на любой из них, иначе не хватит: ${esc(x.names.join(', '))}` })))].sort((x, y) => (x.t.date < y.t.date ? -1 : 1));
+  const aside = acc ? [...new Set(f.shared.filter((x) => x.accounts.includes(acc)).flatMap((x) => x.names))] : [];
   return `
     <h1 class="title">Прогноз</h1>
     <div class="seg" role="group" aria-label="Срок прогноза, месяцев">${[2, 3, 4, 5, 6].map((n) => `<button data-act="months" data-n="${n}" aria-pressed="${n === months}">${n} мес</button>`).join('')}</div>
@@ -188,8 +190,9 @@ export const forecastView = (app) => {
     ${rough > 0.5 ? `<p class="note">В расходах есть примерные траты: ≈ ${about(rough, f.base)}.</p>` : ''}
     <div class="chips scroll" role="group" aria-label="Что показать на графике"><button data-act="focus" data-id="" aria-pressed="${!acc}">Все счета</button>${D.accountGroups(state).flatMap((g) => g.accounts).map((a) => `<button data-act="focus" data-id="${esc(a.id)}" aria-pressed="${acc?.id === a.id}">${esc(a.name)}</button>`).join('')}</div>
     <div id="chart" class="chart"></div>
+    ${aside.length ? `<p class="note">Без расходов, которые можно оплатить и с другого счёта: ${esc(aside.join(', '))}.</p>` : ''}
     ${tabs('forecast', 'Подробности прогноза', [{ id: 'needs', name: 'Завести на счета', body: `<section>
-      ${needs.length ? rows('needs', needs.map(({ a, t }) => `<li><button class="row" data-act="topup" data-id="${esc(a.id)}" data-date="${t.date}" data-amount="${t.amount}"><time>${day(t.date)}</time><span class="main">${esc(a.name)}<small>${fromReserve(f, a) ? 'иначе придётся взять из отложенного' : 'иначе уйдёт в минус'}</small></span><span class="amt">${about(t.amount, a.currency)}</span></button></li>`)) : `<p class="note">${f.reserved ? 'На всех счетах хватает и без отложенного на цели.' : 'Ни один счёт не уходит в минус.'}</p>`}
+      ${needs.length ? rows('needs', needs.map(({ t, act, name, cur, why }) => `<li><button class="row" ${act}><time>${day(t.date)}</time><span class="main">${name}<small>${why}</small></span><span class="amt">${about(t.amount, cur)}</span></button></li>`)) : `<p class="note">${f.reserved ? 'На всех счетах хватает и без отложенного на цели.' : 'Ни один счёт не уходит в минус.'}</p>`}
       ${f.unassigned.length ? `<h3>Счёт выберешь при оплате</h3>${lackNote(today, f)}<p class="note">Приготовь эти суммы к указанному дню, на любом счёте или наличными.</p>${rows('unassigned', f.unassigned.map((u) => `<li class="row static"><time>${day(u.date)}</time><span class="main">${esc(u.names.join(', '))}<small>${monthName(D.monthOf(u.date))}</small></span><span class="amt">${u.approx ? '≈ ' : ''}${about(u.amount, u.currency)}</span></li>`))}` : ''}
     </section>` }, { id: 'months', name: 'По месяцам', body: `<section>
       <div class="table">

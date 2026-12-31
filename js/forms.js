@@ -9,7 +9,7 @@ import { guessCategory, remindDate } from './hints.js';
 import { repeatFields, repeatInputs, readRepeat } from './repeat.js';
 import { duePreset, factPreset, lastPayment, readRule } from './entry.js';
 import { saveRule } from './link.js';
-import { accOpts, budgetOf, groupInput, readGroup, remindBlock, KEPT } from './parts.js';
+import { accOpts, budgetOf, groupInput, payInput, readGroup, remindBlock, KEPT } from './parts.js';
 import { whoKit } from './who.js';
 import { txForm } from './txform.js';
 
@@ -97,7 +97,9 @@ export const ruleForm = (app, { rule, kind = 'expense', preset, fact, kinds, fol
   if (!accounts.length) return accountForm(app);
   const r = rule ?? { kind, freq: 'month', interval: 1, start: app.today, ...preset };
   if (!rule && r.kind === 'transfer' && accounts.length < 2) return app.toast('Для перевода нужны два счёта');
-  const accountId = (rule && D.paidLater(rule)) || (!rule && r.approx) ? '' : r.accountId ?? accounts.find((a) => a.id !== r.toAccountId).id;
+  const own = D.payers(state, r).map((a) => a.id);
+  const accountId = own[0] ?? ((rule && D.paidLater(rule)) || (!rule && r.approx) ? '' : r.accountId ?? (r.accountIds ? undefined : accounts.find((a) => a.id !== r.toAccountId).id));
+  const pay = r.kind === 'expense' ? payInput(state, own.length ? own : [accountId], !rule) : null;
   const toId = r.toAccountId ?? accounts.find((a) => a.id !== accountId)?.id;
   const currency = r.currency ?? D.get(state, accountId)?.currency ?? 'USD';
   const names = { income: 'Доход', expense: 'Расход', transfer: 'Перевод' };
@@ -133,8 +135,7 @@ export const ruleForm = (app, { rule, kind = 'expense', preset, fact, kinds, fol
       <div class="two">${input('<i data-sumname>Сумма</i>', 'amount', field(who.shown), `${NUM} placeholder="0"`)}${select('Валюта', 'currency', D.currencies(state).map((c) => [c, c]), currency)}</div>
       ${r.kind === 'expense' ? `<div data-approx>${check('Сумма примерная', 'approx', r.approx, 'Войдёт в прогноз с пометкой ≈. Трат по ней можно записать несколько, пока не закроешь.')}</div>` : ''}
       ${r.kind === 'expense' ? `<div data-inbudget>${check('<i data-within>Входит в месячный бюджет</i>', 'inBudget', r.inBudget, 'Он уменьшится на эту сумму. Без отметки трата считается сверх него.')}</div>` : ''}
-      ${chips(r.kind === 'income' ? 'На счёт' : 'Со счёта', 'accountId', [...accOpts(state), ...(r.kind === 'expense' ? [['', 'Решу при оплате']] : [])], accountId)}
-      <p class="note" data-later>В прогнозе сумма уменьшит общий остаток. Счёт выберешь, когда отметишь оплату.</p>
+      ${pay ? pay.html : chips(r.kind === 'income' ? 'На счёт' : 'Со счёта', 'accountId', accOpts(state), accountId)}
       ${r.kind === 'transfer' ? chips('На счёт', 'toAccountId', accOpts(state), toId) : ''}
       ${r.kind === 'expense' ? `<div data-cat>${select('Категория', 'category', cats.map((c) => [c, c]), r.category ?? (cats.includes('Другое') ? 'Другое' : cats[0]))}</div>` : ''}
       ${r.kind === 'transfer' ? '' : `${groupInput(state, D.groupName(state, r.groupId) || r.group || '')}${who.html}`}
@@ -154,6 +155,7 @@ export const ruleForm = (app, { rule, kind = 'expense', preset, fact, kinds, fol
         ${check('На паузе', 'paused', r.paused, 'Не учитывать в прогнозе.')}
       </details>`,
     onInput: (v, form, target) => {
+      if (pay) Object.assign(v, pay.read(form, target));
       if (['when', 'as'].includes(target?.name)) {
         try { if (target.name === 'as') toKind(v); else toFact(v); } catch (e) { form.querySelector(target.name === 'as' ? `[name=as][value=${r.kind}]` : '[name=when]').checked = true; s.complain(e); }
         return;
@@ -168,7 +170,6 @@ export const ruleForm = (app, { rule, kind = 'expense', preset, fact, kinds, fol
         showIf(form, '[data-cat]', !wide);
         form.querySelector('[data-counts]').textContent = wide ? 'Остаток на месяц уменьшает каждая трата, у которой выбрана эта группа или вложенная в неё. Платежи из плана идут отдельно.' : 'Для трат без точной даты, например еды. Записанные расходы этой категории уменьшают остаток на месяц.';
       }
-      showIf(form, '[data-later]', v.accountId === '');
       showIf(form, '[data-custom]', v.freq === 'custom');
       form.querySelector('[data-start]').textContent = v.freq === 'once' ? 'Дата' : v.freq === 'budget' ? 'Считать с' : 'Ближайшая дата';
       if (target?.name === 'currency') curTouched = true;
@@ -184,7 +185,8 @@ export const ruleForm = (app, { rule, kind = 'expense', preset, fact, kinds, fol
       if (r.kind === 'expense') showIf(form, '[data-url]', !!r.url || !!v.url || target?.name === 'url' || form.elements.category.value === D.SUBSCRIPTIONS);
       if (target?.name === 'accountId' && v.accountId && !curTouched && !helper?.has('currency')) form.elements.currency.value = D.get(state, v.accountId).currency;
     },
-    onSave: (v) => {
+    onSave: (v, form) => {
+      if (pay) Object.assign(v, pay.read(form));
       const group = r.kind === 'transfer' ? { add: [] } : readGroup(state, v.group, r.groupId);
       if (r.kind !== 'transfer') Object.assign(v, who.read(v), { groupId: group.id });
       const again = more; more = false;
@@ -195,7 +197,7 @@ export const ruleForm = (app, { rule, kind = 'expense', preset, fact, kinds, fol
       const reviews = helper?.reviews({ ruleId: next.id }) ?? [];
       if (!reviews.length && !again) return true;
       // Следующая часть: та же группа и те же люди, но сумма на всех общая, например дорога
-      if (!reviews.length) { ruleForm(app, { kind: r.kind, preset: { groupId: next.groupId, people: next.people?.map((p) => ({ id: p.id })), currency: next.currency, ...(next.accountId && { accountId: next.accountId }) } }); return false; }
+      if (!reviews.length) { ruleForm(app, { kind: r.kind, preset: { groupId: next.groupId, people: next.people?.map((p) => ({ id: p.id })), currency: next.currency, ...(next.accountId && { accountId: next.accountId }), ...(next.accountIds && { accountIds: next.accountIds }) } }); return false; }
       app.reviewAll(reviews);
       return false;
     },
