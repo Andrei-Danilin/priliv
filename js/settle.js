@@ -1,11 +1,11 @@
 // Сверка счёта с выпиской: остаток в банке и у меня, черновики, закрытие периода.
 import * as D from './domain.js';
-import { absorb, before, byCategory, closeDoc, draftOf, dropDoc, isClear, lastClosed, openDocs, pairOf, reconcile, restOf, swapOf, transferOf } from './reconcile.js';
+import { absorb, before, byCategory, closeDoc, draftOf, dropDoc, feedTotal, isClear, lastClosed, openDocs, pairOf, reconcile, restOf, swapOf, transferOf } from './reconcile.js';
 import { esc, day, dayYear, money, plural } from './format.js';
 import { sheet, over, uid } from './sheet.js';
 import { tabs, rows } from './lists.js';
 import { tick } from './notices.js';
-import { bybitBlock, bybitForm, loadBybit } from './exchange.js';
+import { bybitAccounts, bybitBlock, bybitForm, coinsForm, loadBybit } from './exchange.js';
 
 const signed = (v, cur) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${money(Math.abs(v), cur)}`;
 const fact = (name, value, small = '') => `<div><dt>${name}${small ? `<small>${small}</small>` : ''}</dt><dd>${value}</dd></div>`;
@@ -30,6 +30,13 @@ const files = (app, doc) => D.filesOf(app.state, doc.id).map((f) => `<button typ
 /** Счета биржи, из которых сложен остаток. */
 const PLACES = { funding: 'Funding', earn: 'Earn', trade: 'торговый счёт' };
 const parts = (doc, cur) => Object.entries(PLACES).filter(([k]) => doc.places?.[k]).map(([k, n]) => `${n} ${money(doc.places[k], cur)}`).join(', ');
+/** Обе монеты биржи одной суммой. Счёт один — повторять его остаток незачем. */
+const together = (app, doc) => {
+  const ids = bybitAccounts(app);
+  if (!ids.includes(doc.accountId) || ids.length < 2) return [];
+  const { coins, usd } = feedTotal(app.state, ids, app.today);
+  return usd === null ? [] : [fact('Вместе на Bybit', money(usd, 'USD'), coins.map((c) => money(c.sum, c.currency)).join(', '))];
+};
 /** Откуда взялась разница, словами. */
 const why = ({ missing, extra, earlier, diff }, cur) => {
   if (diff === null) return '';
@@ -53,7 +60,7 @@ export const settleSheet = (app, id) => {
     title: account.name, back: () => (D.get(app.state, id) ? settleSheet(app, id) : s.close()),
     body: `<p class="note">${doc.feed ? 'Bybit' : 'Выписка'} за ${dayYear(doc.from)} – ${dayYear(doc.to)}</p>${got ? `
       ${facts([got.bank === null ? fact('В банке', 'неизвестно', 'В выписке нет остатка') : fact(`В банке на ${day(doc.to)}`, money(got.bank, cur), parts(doc, cur)), fact('В «Приливе»', money(got.app, cur)),
-        ...(got.diff === null ? [] : [fact('Разница', zero(got.diff) ? money(0, cur) : `<span class="neg">${signed(got.diff, cur)}</span>`)])])}${why(got, cur) ? nothing(why(got, cur)) : ''}
+        ...(got.diff === null ? [] : [fact('Разница', zero(got.diff) ? money(0, cur) : `<span class="neg">${signed(got.diff, cur)}</span>`)]), ...(doc.feed ? together(app, doc) : [])])}${why(got, cur) ? nothing(why(got, cur)) : ''}
       ${tabs(`settle-${id}`, 'Что показать', [{ id: 'missing', name: 'Нет у меня', n: got.missing.length, body: list },
         { id: 'extra', name: 'Нет в банке', n: got.extra.length, body: got.extra.length ? `<p class="note">Банк мог ещё не провести операцию, или она записана не на тот счёт.</p>${rows(`extra-${id}`, got.extra.map(({ t, amount }) => ownRow(t, amount, cur, day(t.date))))}` : nothing('Лишнего нет.') },
         { id: 'same', name: 'Сошлось', n: got.same.length, body: got.same.length ? rows(`same-${id}`, got.same.map((r) => ownRow(r.twin, r.amount, cur, `${day(r.date)}, в банке: ${name(r)}`))) : nothing('Пока ничего не совпало.') }])}
@@ -118,10 +125,10 @@ export const statementsSheet = (app) => {
   });
   const load = async () => {
     try {
-      const ids = await loadBybit(app, s.form);
-      if (!ids) return;
+      const got = await loadBybit(app, s.form);
+      if (!got) return;
       statementsSheet(app);
-      if (ids.length === 1) app.open(D.get(app.state, ids[0]));
+      if (got.fresh.length) over(() => coinsForm(app, got)); else if (got.ids.length === 1) app.open(D.get(app.state, got.ids[0]));
     } catch (e) { s.complain(e); }
   };
   s.form.onclick = (e) => {

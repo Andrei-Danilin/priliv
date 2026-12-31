@@ -132,15 +132,37 @@ export const dropDoc = (state, doc, now = Date.now()) => {
   const kept = D.statementTxs(state, doc.id).filter((t) => t.id !== restId(doc)).reduce((s, { docId, ...t }) => D.put(s, t, now), state);
   return D.remove(putRest(kept, doc, 0, doc.to, now), doc.id, now);
 };
-/** С какого дня забирать движения напрямую: с последней сверки, иначе с первой операции счёта, а без них за месяц. */
-export const feedFrom = (state, accountId, today) => lastClosed(state, accountId)?.to
+const openFeed = (state, accountId) => openDocs(state).find((d) => d.accountId === accountId && d.feed);
+/** С какого дня забирать движения напрямую: с последней сверки или с начала открытой, иначе с первой операции счёта, а без них за месяц. */
+export const feedFrom = (state, accountId, today) => lastClosed(state, accountId)?.to ?? openFeed(state, accountId)?.since
   ?? D.list(state, 'tx').filter((t) => t.accountId === accountId || t.toAccountId === accountId).map((t) => t.date).sort()[0] ?? D.addDays(today, -30);
-/** Сверка из движений биржи. Незаконченная прежняя обновляется, а не добавляется второй. null — нового нет и остаток верный. */
-export const feedDoc = (state, { id, accountId, from, today, lines, closing, places }) => {
-  const old = openDocs(state).find((d) => d.accountId === accountId && d.feed);
-  const doc = { ...(old ?? { id, type: 'doc', kind: 'statement', name: 'Bybit', accountId, open: true, feed: 'bybit' }), from, to: today, lines, closing, ...(places && { places }) };
+/** Сверка из движений биржи. Незаконченная прежняя обновляется, а не добавляется второй. since — счёт только что заведён, учёт с этого дня. null — нового нет и остаток верный. */
+export const feedDoc = (state, { id, accountId, from, today, lines, closing, places, since }) => {
+  const old = openFeed(state, accountId);
+  const doc = { ...(old ?? { id, type: 'doc', kind: 'statement', name: 'Bybit', accountId, open: true, feed: 'bybit' }), from, to: today, lines, closing, ...(places && { places }), ...(since && { since }) };
   const got = reconcile(state, doc, today);
-  return old || got.missing.length || Math.abs(got.diff) >= 0.005 ? doc : null;
+  return old || since || got.missing.length || Math.abs(got.diff) >= 0.005 ? doc : null;
+};
+/**
+ * Счёт для монеты, которой в приложении ещё не было, и его сверка: { state, doc }. feed — то же, что у feedDoc().
+ * Начальный остаток — сколько было на бирже на первый день, чтобы движения с того дня можно было записать.
+ * near — счёт, на котором эта монета записана вместе с другой: из его начального остатка она вычитается, общая сумма прежняя.
+ */
+export const addCoin = (state, account, near, feed, now = Date.now()) => {
+  const opening = round(feed.closing - total(feed.lines));
+  const added = D.put(state, { ...account, opening }, now);
+  const split = near ? D.moveBalance(added, near.id, -opening, { today: feed.today, opening: true }, now) : added;
+  const doc = feedDoc(split, { ...feed, accountId: account.id, since: feed.from });
+  return { state: D.put(split, doc, now), doc };
+};
+/** Похоже ли, что на счёте записаны обе монеты: его остаток почти равен их сумме и к ней ближе, чем к своей монете. */
+export const isMixed = (state, account, own, other, today) => { const now = D.balances(state, today)[account.id]; const off = Math.abs(now - own - other); return off < Math.abs(now - own) && off <= (own + other) * 0.02; };
+/** Сколько всего на бирже по счетам ids: { coins: [{ currency, sum }], usd }. Без сверки счёт уже сходится, берём его остаток. */
+export const feedTotal = (state, ids, today) => {
+  const bal = D.balances(state, today);
+  const coins = ids.map((id) => ({ currency: D.get(state, id).currency, sum: openFeed(state, id)?.closing ?? bal[id] }));
+  const usd = coins.map((c) => D.convert(c.sum, c.currency, 'USD', D.ratesOf(state)));
+  return { coins, usd: usd.includes(null) ? null : round(usd.reduce((s, v) => s + v, 0)) };
 };
 /**
  * Деньги ушли с биржи: чаще всего это обмен на наличные или на счёт в другой валюте. Сколько пришло, знает только владелец.
