@@ -79,8 +79,9 @@ const putRest = (state, doc, sum, today, now) => {
   if (Math.abs(sum) < 0.005) return D.get(state, id) ? D.remove(state, id, now) : state;
   return D.put(state, { id, type: 'tx', kind: sum > 0 ? 'income' : 'expense', date: doc.to < today ? doc.to : today, accountId: doc.accountId, amount: Math.abs(sum), adjust: true, docId: doc.id, note: 'Не расписано по выписке', ...(sum < 0 && { category: D.ADJUST }) }, now);
 };
-/** Закрывает сверку: остаток становится как в банке, кроме операций, которых банк ещё не показал. */
-export const closeDoc = (state, doc, today, now = Date.now()) => {
+/** Закрывает сверку: остаток становится как в банке, кроме операций, которых банк ещё не показал. Обмены между монетами биржи записываются переводами. */
+export const closeDoc = (before, doc, today, now = Date.now()) => {
+  const state = putSwaps(before, doc, today, now);
   const { rest, missing, since } = reconcile(state, doc, today);
   const lost = new Set(missing.map((r) => r.i));
   // Последний день остаётся целиком: следующая выписка может начаться с него же. ok — строка разобрана
@@ -125,6 +126,33 @@ export const transferOf = (row, doc, pair) => {
   const [amount, toAmount] = [row, pair.row].sort((a, b) => a.amount - b.amount).map((r) => Math.abs(r.amount));
   return { type: 'tx', kind: 'transfer', date: row.amount < 0 ? row.date : pair.row.date, accountId: from.accountId, toAccountId: to.accountId, amount, toAmount, loss: Math.max(0, (1 - toAmount / amount) * 100), docId: doc.id };
 };
+/**
+ * Объясняет ли строка разницу. Нет — она уже учтена: остаток поправили руками, и запись посчитала бы её второй раз.
+ * Прежние выравнивания здесь не прибавляем обратно: они и есть такая правка.
+ */
+const explains = (state, doc, row, today) => { const { rest, missing } = reconcile(state, doc, today); const other = round(rest - total(missing)); return Math.abs(other) <= Math.abs(other + row.amount); };
+/** Обмен монет, у которого нашлась вторая половина, и он ещё не учтён ни на одном из двух счетов. */
+export const isFresh = (state, doc, row, pair, today) => explains(state, doc, row, today) && explains(state, pair.doc, pair.row, today);
+const nextSwap = (state, doc, today) => {
+  if (!doc.feed) return null;
+  for (const row of reconcile(state, doc, today).missing.filter((r) => r.text === SWAP)) {
+    const pair = pairOf(state, doc, row, today);
+    if (pair && isFresh(state, doc, row, pair, today)) return transferOf(row, doc, pair);
+  }
+  return null;
+};
+/**
+ * Записывает обмены монет переводами. Иначе сверка одной монеты прибавила бы их сама,
+ * а на счёте другой они остались бы не списаны, и общая сумма выросла бы на обмен.
+ */
+export const putSwaps = (state, doc, today, now = Date.now()) => {
+  const tx = nextSwap(state, doc, today);
+  if (!tx) return state;
+  const base = `swap-${tx.accountId}-${tx.date}-${tx.amount}`;
+  let id = base;
+  for (let n = 2; D.get(state, id); n++) id = `${base}-${n}`;
+  return putSwaps(D.put(state, { ...tx, id }, now), doc, today, now);
+};
 /** Более ранняя открытая сверка того же счёта: её закрывают первой, иначе остатки собьются. */
 export const before = (state, doc) => openDocs(state).find((d) => d.accountId === doc.accountId && d.id !== doc.id && d.to < doc.to) ?? null;
 /** Удаляет сверку и её общую операцию. Записанные из неё операции остаются: их записал владелец. */
@@ -157,12 +185,12 @@ export const addCoin = (state, account, near, feed, now = Date.now()) => {
 };
 /** Похоже ли, что на счёте записаны обе монеты: его остаток почти равен их сумме и к ней ближе, чем к своей монете. */
 export const isMixed = (state, account, own, other, today) => { const now = D.balances(state, today)[account.id]; const off = Math.abs(now - own - other); return off < Math.abs(now - own) && off <= (own + other) * 0.02; };
-/** Сколько всего на бирже по счетам ids: { coins: [{ currency, sum }], usd }. Без сверки счёт уже сходится, берём его остаток. */
+/** Сколько всего на бирже по счетам ids: { coins: [{ currency, sum }], usd, app }, app — сколько на них же в приложении. Без сверки счёт уже сходится, берём его остаток. */
 export const feedTotal = (state, ids, today) => {
   const bal = D.balances(state, today);
   const coins = ids.map((id) => ({ currency: D.get(state, id).currency, sum: openFeed(state, id)?.closing ?? bal[id] }));
-  const usd = coins.map((c) => D.convert(c.sum, c.currency, 'USD', D.ratesOf(state)));
-  return { coins, usd: usd.includes(null) ? null : round(usd.reduce((s, v) => s + v, 0)) };
+  const usd = (list) => { const v = list.map((c) => D.convert(c.sum, c.currency, 'USD', D.ratesOf(state))); return v.includes(null) ? null : round(v.reduce((s, x) => s + x, 0)); };
+  return { coins, usd: usd(coins), app: usd(ids.map((id, i) => ({ currency: coins[i].currency, sum: bal[id] }))) };
 };
 /**
  * Деньги ушли с биржи: чаще всего это обмен на наличные или на счёт в другой валюте. Сколько пришло, знает только владелец.

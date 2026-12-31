@@ -142,6 +142,23 @@ export default {
       await p.click('main .btn[data-act=statements]'); await p.click('#sheet [data-bybit=load]'); await p.locator('#sheet .busy').waitFor({ state: 'detached' }); await title('Сверка с банком'); await p.click('#sheet [data-bybit=key]'); await p.click('#sheet [data-del]'); await p.click('#sheet [data-del]'); await p.locator('#sheet', { hasText: 'Подключить Bybit' }).waitFor();
     }
   },
+  'Bybit: обмен USDC на USDT записывается переводом, общая сумма не растёт': async () => {
+    for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
+      const p = await fresh(o); const title = (t) => p.locator('#sheet h2', { hasText: t }).waitFor(); const text = () => S(p).innerText();
+      const swap = (id, day, got, gave) => [['USDT', got], ['USDC', -gave]].map(([currency, change]) => ({ id: `${id}${currency}`, orderId: id, type: 'TRADE', currency, change: String(change), transactionTime: String(Date.parse(`${day}T12:00:00Z`)) }));
+      Object.assign(bybit, { site: 'com', readOnly: 1, balance: '0', earn: '440', usdc: '460', list: [{ currency: 'USDT', ioDirection: 'O', txnAmt: '5', createTime: String(Date.parse('2026-12-23T12:00:00Z') / 1000), showBusiTypeEn: 'Withdraw', descriptionEn: 'Withdraw', currcCursor: 'w' }], log: swap('x', '2026-12-24', 200, 200.5) });
+      await restore(p, [{ id: 'a', type: 'account', name: 'Биржа USDT', currency: 'USDT', opening: 905 }, { id: 't1', type: 'tx', kind: 'expense', date: '2026-12-23', accountId: 'a', amount: 5, category: 'Другое' }]);
+      const sums = async () => { await shutAll(p); const x = Object.values(await savedItems(p)).filter((i) => !i.deleted); return [x.filter((i) => i.kind === 'transfer').map((i) => [i.amount, i.toAmount]), x.filter((i) => i.type === 'account').map((i) => i.opening)]; };
+      await p.click('nav [data-go=home]'); await p.click('main .btn[data-act=statements]'); await p.click('#sheet [data-bybit=key]'); await p.fill('#sheet [name=key]', 'KEY1'); await p.fill('#sheet [name=secret]', 'SECRET1'); await p.click('#sheet [type=submit]'); await title('Сверка с банком');
+      await p.click('#sheet [data-bybit=load]'); await title('Ещё на Bybit'); assert.match(await text(), /обмен между монетами запишется переводом/); await p.click('#sheet [type=submit]'); await title('Сверка с банком'); assert.match(await text(), /Биржа USDC/);
+      assert.deepEqual(await sums(), [[[200.5, 200]], [244.5, 660.5]]); await shutAll(p); await p.click('nav [data-go=home]'); await p.click('main .btn[data-act=statements]');
+      // новый обмен: закрываем одну сверку, вторая половина списывается сама
+      bybit.earn = '540'; bybit.usdc = '360'; bybit.log.push(...swap('y', '2026-12-25', 100, 100));
+      await p.click('#sheet [data-bybit=load]'); await p.locator('#sheet .busy').waitFor({ state: 'detached' }); await p.locator('#sheet [data-doc]', { hasText: 'Биржа USDT' }).click(); await title('Биржа USDT'); assert.match(await text(), /Вместе на Bybit/);
+      await p.click('#sheet [data-end]'); await title('Закрыть сверку'); assert.match(await text(), /Обмен запишется переводом: 100 USDC → 100 USDT/); await narrow(p, `41-bybit-close-${k}`); await p.click('#sheet [type=submit]'); await title('Сверка с банком');
+      assert.deepEqual((await sums())[0], [[200.5, 200], [100, 100]]); await shutAll(p); await p.click('nav [data-go=home]'); assert.match(await main(p), /^\s*900/m);
+    }
+  },
   'подсказки при вводе: как раньше, категория по заметке, сумма и комиссия перевода': async () => {
     const items = [{ id: 'a', type: 'account', name: 'Один', currency: 'USD', opening: 5000 }, { id: 'b', type: 'account', name: 'Два', currency: 'USD', opening: 5000 }, { id: 'c', type: 'account', name: 'Три', currency: 'USD', opening: 0 },
       { id: 'm', type: 'term', kind: 'transfer', accountId: 'b', value: 2, unit: 'pct', min: 5, currency: 'USD', text: 'Исходящий', confirmed: true },

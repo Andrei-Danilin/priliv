@@ -1,10 +1,11 @@
 // Сверка счёта с выпиской: остаток в банке и у меня, черновики, закрытие периода.
 import * as D from './domain.js';
-import { absorb, before, byCategory, closeDoc, draftOf, dropDoc, feedTotal, isClear, lastClosed, openDocs, pairOf, reconcile, restOf, swapOf, transferOf } from './reconcile.js';
+import { absorb, before, byCategory, closeDoc, draftOf, dropDoc, feedTotal, isClear, isFresh, lastClosed, openDocs, pairOf, putSwaps, reconcile, restOf, swapOf, transferOf } from './reconcile.js';
 import { esc, day, dayYear, money, plural } from './format.js';
 import { sheet, over, uid } from './sheet.js';
 import { tabs, rows } from './lists.js';
 import { tick } from './notices.js';
+import { SWAP } from './bybit.js';
 import { bybitAccounts, bybitBlock, bybitForm, coinsForm, loadBybit } from './exchange.js';
 
 const signed = (v, cur) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${money(Math.abs(v), cur)}`;
@@ -19,8 +20,10 @@ const zero = (v) => Math.abs(v) < 0.005;
 const draftRow = (app, doc, cur) => (r) => {
   const pair = pairOf(app.state, doc, r, app.today);
   const swap = !pair && swapOf(app.state, doc, r);
-  const guess = swap ? `Похоже на обмен: ${D.get(app.state, swap.toAccountId).name}. Впиши, сколько получил` : pair ? `Похоже на перевод: ${D.get(app.state, pair.doc.accountId).name}` : r.due ? `По плану: ${r.due.rule.name}` : r.category ? `Похоже на «${r.category}»` : '';
-  const quick = pair || isClear(r);
+  // Обмен монет двигает два счёта сразу: одной половиной или второй раз его не записываем
+  const counted = r.text === SWAP && doc.open && !(pair && isFresh(app.state, doc, r, pair, app.today));
+  const guess = counted ? 'Записывать не нужно: он уже учтён в остатке или сверен на счёте другой монеты' : swap ? `Похоже на обмен: ${D.get(app.state, swap.toAccountId).name}. Впиши, сколько получил` : pair ? `Похоже на перевод: ${D.get(app.state, pair.doc.accountId).name}` : r.due ? `По плану: ${r.due.rule.name}` : r.category ? `Похоже на «${r.category}»` : '';
+  const quick = !counted && (pair || isClear(r));
   return `<li ${quick ? 'class="due"' : ''}><button type="button" class="row" data-line="${r.i}"><span class="main">${name(r)}<small>${day(r.date)}${guess ? `. ${esc(guess)}` : ''}</small></span><span class="amt ${r.amount > 0 ? 'income' : ''}">${signed(r.amount, cur)}</span></button>
     ${quick ? tick(`type="button" data-quick="${r.i}"`, { name: r.text || 'строка', date: r.date }) : ''}</li>`;
 };
@@ -34,8 +37,8 @@ const parts = (doc, cur) => Object.entries(PLACES).filter(([k]) => doc.places?.[
 const together = (app, doc) => {
   const ids = bybitAccounts(app);
   if (!ids.includes(doc.accountId) || ids.length < 2) return [];
-  const { coins, usd } = feedTotal(app.state, ids, app.today);
-  return usd === null ? [] : [fact('Вместе на Bybit', money(usd, 'USD'), coins.map((c) => money(c.sum, c.currency)).join(', '))];
+  const { coins, usd, app: mine } = feedTotal(app.state, ids, app.today);
+  return usd === null ? [] : [fact('Вместе на Bybit', money(usd, 'USD'), `${coins.map((c) => money(c.sum, c.currency)).join(', ')}${Math.abs(usd - mine) < 1 ? '' : `. В «Приливе» ${money(mine, 'USD')}`}`)];
 };
 /** Откуда взялась разница, словами. */
 const why = ({ missing, extra, earlier, diff }, cur) => {
@@ -93,7 +96,9 @@ export const settleSheet = (app, id) => {
 /** Перед закрытием: что останется не расписанным и каким станет остаток. */
 const closeSheet = (app, id, done) => {
   const doc = D.get(app.state, id);
-  const got = reconcile(app.state, doc, app.today);
+  const ready = putSwaps(app.state, doc, app.today);
+  const swaps = D.list(ready, 'tx').filter((t) => !D.get(app.state, t.id));
+  const got = reconcile(ready, doc, app.today);
   const cur = got.account.currency;
   const first = before(app.state, doc);
   if (first) { sheet({ title: 'Сначала прошлая', body: nothing(`По этому счёту ещё не закрыта выписка за ${dayYear(first.from)} – ${dayYear(first.to)}. Начни с неё.`) }); return; }
@@ -101,7 +106,7 @@ const closeSheet = (app, id, done) => {
   const pending = got.extra.reduce((x, r) => x + r.amount, 0);
   sheet({
     title: 'Закрыть сверку', save: 'Закрыть',
-    body: `${left.length ? `<section><h3>Останется не расписанным</h3>${rows(`left-${id}`, left.map((x) => `<li><div class="row"><span class="main">${esc(x.name)}<small>${count(x.n)}</small></span><span class="amt ${x.amount > 0 ? 'income' : ''}">${signed(x.amount, cur)}</span></div></li>`))}</section>` : ''}
+    body: `${swaps.map((t) => nothing(`Обмен запишется переводом: ${money(t.amount, D.get(ready, t.accountId).currency)} → ${money(t.toAmount, D.get(ready, t.toAccountId).currency)}, ${day(t.date)}.`)).join('')}${left.length ? `<section><h3>Останется не расписанным</h3>${rows(`left-${id}`, left.map((x) => `<li><div class="row"><span class="main">${esc(x.name)}<small>${count(x.n)}</small></span><span class="amt ${x.amount > 0 ? 'income' : ''}">${signed(x.amount, cur)}</span></div></li>`))}</section>` : ''}
       ${zero(got.earlier) ? '' : nothing(`Ещё ${signed(got.earlier, cur)} выписка не объясняет: это разница с прошлых периодов или неверный остаток.`)}
       ${zero(got.rest) ? nothing('Расписано всё, остаток не изменится.') : nothing(`Запишется одна операция «Не расписано по выписке» на ${signed(got.rest, cur)}. Строки останутся в выписке, расписать их можно и потом.`)}
       ${got.bank === null ? '' : `${facts([fact(`Остаток на ${day(doc.to)}`, money(got.app + got.rest, cur))])}${nothing(got.extra.length ? `В банке ${money(got.bank, cur)}. Разница ${signed(pending, cur)} — то, чего банк ещё не показал.` : 'Как в банке.')}`}`,
