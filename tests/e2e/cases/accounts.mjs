@@ -1,8 +1,22 @@
 // Счета, банки, наличные, документы счёта.
 import assert from 'node:assert/strict';
-import { plus, NEW_ACC, addPaper, tab, shot, S, shutAll, save, fresh, acc, main, delAcc, pick, savedItems, narrow, openOrg } from '../kit.mjs';
+import { plus, NEW_ACC, addPaper, tab, shot, S, shutAll, save, fresh, acc, main, delAcc, pick, savedItems, restore, narrow, openOrg } from '../kit.mjs';
 
 export default {
+  'порядок счетов: организации и счета внутри перетаскиваются, порядок остаётся': async () => {
+    for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
+      const p = await fresh(o); const acc = (id, name, currency, serviceId) => ({ id, type: 'account', name, currency, opening: 100, ...(serviceId && { serviceId }) });
+      await restore(p, [acc('x', 'Кошелёк', 'USD'), { id: 's', type: 'service', kind: 'bank', name: 'Банк' }, acc('b1', 'Банк USD', 'USD', 's'), acc('b2', 'Банк EUR', 'EUR', 's'), acc('y', 'Запас', 'USD')]); await shutAll(p);
+      const order = (list) => p.locator(`main ${list} > [data-key]`).evaluateAll((xs) => xs.map((x) => x.dataset.key));
+      const drag = async (key, by) => { const m = p.locator(`main [data-key=${key}] .main`).first(); await m.scrollIntoViewIfNeeded(); const b = await m.boundingBox(); await p.mouse.move(b.x + 20, b.y + 10); await p.mouse.down(); await p.mouse.move(b.x + 20, b.y + 10 + by, { steps: 6 }); await p.waitForTimeout(100); await shot(p, `99-order-accounts-${k}`); await p.mouse.up(); };
+      const top = '[data-order=accounts]:not(.inner)'; const inner = '[data-key=s] .inner';
+      assert.deepEqual(await order(top), ['x', 's', 'y']);
+      await openOrg(p, 'Банк'); await drag('b2', -70); assert.deepEqual(await order(inner), ['b2', 'b1']); assert.ok(await S(p).isHidden());
+      await drag('s', -90); assert.deepEqual(await order(top), ['s', 'x', 'y']); assert.ok(await S(p).isHidden());
+      assert.ok(await p.locator('main .bank').getAttribute('open') !== null); // перетаскивание не свернуло организацию
+      await p.waitForTimeout(400); await p.reload(); await p.locator('.now').waitFor(); assert.deepEqual(await order(top), ['s', 'x', 'y']); assert.deepEqual(await order(inner), ['b2', 'b1']);
+    }
+  },
   'сервисы, доступ, тарифы, комиссия и сравнение способов': async () => {
     const p = await fresh(); await acc(p, 'Один', '1000'); await acc(p, 'Два', '1000');
     const list = async (x) => { await p.click('.gear'); await p.click(`#sheet [data-x=${x}]`); };

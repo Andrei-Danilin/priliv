@@ -99,7 +99,9 @@ export const removeService = (state, id, now = Date.now()) => {
 
 // ---------- банк с несколькими валютами ----------
 // Валюта = отдельный счёт. Банк — это сервис, на который такие счета ссылаются.
-/** Счета по банкам: [{ service, accounts }]. Счёт без сервиса — сам по себе, service: null. */
+/** Строка счетов, которую владелец двигает целиком: организация или счёт без неё. */
+export const orgId = ({ service, accounts }) => service?.id ?? accounts[0].id;
+/** Счета по банкам: [{ service, accounts }], в порядке владельца. Счёт без сервиса — сам по себе, service: null. */
 export const accountGroups = (state) => {
   const out = []; const by = {};
   for (const a of list(state, 'account')) {
@@ -107,7 +109,7 @@ export const accountGroups = (state) => {
     if (service && by[service.id]) by[service.id].accounts.push(a);
     else { const g = { service, accounts: [a] }; out.push(g); if (service) by[service.id] = g; }
   }
-  return out;
+  return inOrder(state, 'accounts', out.map((g) => ({ ...g, accounts: inOrder(state, 'accounts', g.accounts) })), orgId);
 };
 /** Наличные — счёт, который лежит в сервисе вида cash. Каждое место хранения («Дома», «С собой») — отдельный сервис. */
 export const isCash = (state, acc) => get(state, acc?.serviceId)?.kind === 'cash';

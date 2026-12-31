@@ -4,7 +4,7 @@ import * as D from '../js/domain.js';
 import { problems } from '../js/schema.js';
 import { forAgent } from '../js/agent.js';
 import { undoChanges } from '../js/changes.js';
-import { plan } from '../js/views.js';
+import { plan, home } from '../js/views.js';
 
 const today = '2026-12-26';
 const build = (...items) => items.reduce((s, i) => D.put(s, i, 1), D.emptyState());
@@ -45,4 +45,13 @@ test('агент порядка не видит, отменить его пра�
 test('под фильтром и по неделям строки не перетаскиваются', () => {
   assert.deepEqual(shown(base(), { find: { q: 'еда' } }), []);
   assert.doesNotMatch(plan({ state: base(), today, by: 'week', months: 2 }), /data-(order|key)=/);
+});
+test('счета: организации и счета внутри них в порядке владельца, на экране и в выборе', () => {
+  const acc = (id, name, serviceId) => ({ id, type: 'account', name, currency: 'USD', opening: 1, ...(serviceId && { serviceId }) });
+  let s = build(acc('x', 'Один'), { id: 's', type: 'service', kind: 'bank', name: 'Банк' }, acc('b1', 'Банк USD', 's'), acc('b2', 'Банк EUR', 's'), acc('y', 'Два'));
+  const all = () => D.accountGroups(s).flatMap((g) => g.accounts).map((a) => a.id);
+  assert.deepEqual(all(), ['x', 'b1', 'b2', 'y']);
+  s = D.saveOrder(D.saveOrder(s, 'accounts', ['s', 'y', 'x']), 'accounts', ['b2', 'b1']);
+  assert.deepEqual(all(), ['b2', 'b1', 'y', 'x']);
+  assert.deepEqual([...home({ state: s, today, months: 2, offers: () => [] }).matchAll(/data-key="([^"]+)"/g)].map((m) => m[1]), ['s', 'b2', 'b1', 'y', 'x']);
 });
