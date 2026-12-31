@@ -9,7 +9,7 @@ export default {
     const a = await mk(); await a.goto(U);
     await shot(a, '01-gate');
     await a.fill('[name=password]', 'short'); await a.fill('[name=again]', 'short'); await a.click('#gate [type=submit]');
-    assert.match(await a.locator('#gate .err').textContent(), /12/);
+    assert.match(await a.locator('#gate .err').textContent(), /короче 15/);
     await a.fill('[name=password]', PW); await a.fill('[name=again]', PW); await a.click('#gate [type=submit]');
     await a.locator('text=Начни со счетов').waitFor();
     const addAcc = async (n, c, b) => { await a.locator(NEW_ACC).click(); await a.fill('#sheet [name=name]', n); await a.selectOption('#sheet [name=currency]', c); await a.fill('#sheet [name=balance]', b); await save(a); };

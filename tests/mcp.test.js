@@ -62,6 +62,11 @@ test('MCP: вход, чтение, предложение, откат', async (t
   assert.equal((await m.call('withdraw', { offer_id: undo.offer_id })).data.status, 'Отозвано'); assert.ok((await m.call('withdraw', { offer_id: id })).bad);
   const box = await load(INBOX); assert.deepEqual(waiting(next, box), []); assert.equal(outcome(next, box.items[undo.offer_id]), 'withdrawn'); assert.ok(!settle(box, id, 'accepted').items[id].file);
 
+  // владелец сменил пароль: доступ закрывается, страница входа открывается снова
+  const fresh = await deriveVault('новый длинный пароль'); const all = read(); all['data.enc.json'].content = toB64(new TextEncoder().encode(JSON.stringify(await seal(fresh, next)))); fs.writeFileSync(db, JSON.stringify(all));
+  const shut = await m.call('read_data'); assert.ok(shut.bad); assert.match(shut.text, /Пароль от данных сменили/); const again = /http:\/\/127\.0\.0\.1:\S+/.exec(shut.text)[0];
+  assert.match((await post(again, { ...form, password: 'новый длинный пароль' })).body, /Доступ открыт/); assert.equal((await m.call('read_data')).data.balances.a, 3);
+
   m.write('мусор\n'); m.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n'); assert.deepEqual((await m.ask('ping')).result, {});
   assert.ok(!m.raw.join('').includes(PW) && !m.raw.join('').includes('t0k'));
 });

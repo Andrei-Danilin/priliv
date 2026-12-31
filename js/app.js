@@ -1,8 +1,9 @@
 import * as D from './domain.js';
 import * as store from './store.js';
 import { deriveVault, seal, open } from './crypto.js';
-import { sync, pull, checkRepo, syncFiles, pullFile } from './sync.js';
+import { sync, pull, checkRepo, syncFiles, pullFile, rekey } from './sync.js';
 import { pack, unpack } from './files.js';
+import { checkNew, randomPassword, MIN } from './password.js';
 import * as drive from './drive.js';
 import * as google from './google.js';
 import { isCurrency } from './schema.js';
@@ -193,7 +194,11 @@ const saveState = (vault = app.vault) => locked(async () => {
     }
     same = own === vault && D.sameState(next, saved);
   }
-  if (!same) await store.write('state', await seal(vault, app.state));
+  // Пароль сменился: всё под ним записывается одной транзакцией, иначе обрыв оставил бы часть под прежним
+  if (app.vault && app.vault !== vault) {
+    const own = async (v) => (v ? seal(vault, v) : undefined);
+    await store.swap({ state: await seal(vault, app.state), cfg: await own(app.cfg), ai: await own(app.ai), inbox: await own(app.inbox), ...(await store.read('key') && { key: vault }) }, STAGED);
+  } else if (!same) await store.write('state', await seal(vault, app.state));
   app.vault = vault;
 });
 const persist = () => {
@@ -267,7 +272,7 @@ const scheduleSync = () => {
   clearTimeout(timer); timer = setTimeout(runSync, 2500);
 };
 const runSync = async () => {
-  if (!app.cfg || app.demo || !app.vault) return;
+  if (!app.cfg || app.demo || !app.vault || changing) return;
   if (running) return running;
   clearTimeout(timer); dirty = false;
   running = (async () => {
@@ -307,12 +312,15 @@ const FILES = 'file:';
 const localFile = (id) => `${FILES}${id}`;
 const localFiles = async () => (await store.keys()).filter((k) => String(k).startsWith(FILES));
 let sent = null; // id файлов на GitHub; null — ещё не спрашивали
-let moving = false; let again = false;
+let moving = null; let again = false; // moving — идущая отправка
 /** Файлы идут отдельно от данных: долгая отправка не должна задерживать операции. */
-const moveFiles = async () => {
-  const { cfg, vault } = app;
+const moveFiles = () => {
+  if (changing) return;
   if (moving) { again = true; return; }
-  moving = true; again = false;
+  moving = sendFiles().finally(() => { moving = null; if (again) { again = false; moveFiles(); } });
+};
+const sendFiles = async () => {
+  const { cfg, vault } = app;
   const gone = (id) => D.fileGone(app.state, app.state.items[id]);
   const note = 'Отправляются файлы документов.';
   try {
@@ -330,27 +338,25 @@ const moveFiles = async () => {
     const text = `Файлы документов не отправлены: ${e.message}`;
     setSync(e.code === 'OFFLINE' ? 'wait' : 'error', text);
     fail(new Error(text), 'files');
-  } finally { moving = false; }
-  if (again) moveFiles();
+  }
 };
 /** Настройки этого устройства с секретами: на GitHub не уходят, лежат под тем же паролем. */
 const saveOwn = async (name, v) => (v ? store.write(name, await seal(app.vault, v)) : store.drop(name));
 const saveCfg = () => saveOwn('cfg', app.cfg);
 /** Предложения агента и решения по ним: без связи решение не должно потеряться после перезапуска. Не вышло — придут с GitHub заново. */
 const saveInbox = () => saveOwn('inbox', app.inbox).catch(() => {});
+const STAGED = 'next:'; // исходники под новым паролем, пока он не вступил в силу
 const adoptVault = async (vault) => {
-  // Сначала файлы: если прервётся посередине, повтор пропустит уже перешифрованные
+  for (const key of await store.keys()) if (String(key).startsWith(STAGED)) await store.drop(key); // остатки прерванной смены
   for (const key of await localFiles()) {
     const env = await store.read(key);
     if (env?.salt !== app.vault.salt) continue;
     const body = await open(app.vault, env).catch(() => null); // повреждённый файл не должен мешать входу
-    if (body) await store.write(key, await seal(vault, body));
+    if (body) await store.write(`${STAGED}${key}`, await seal(vault, body));
   }
   const job = queue.then(() => saveState(vault));
   queue = job.catch(() => {});
   await job;
-  if (await store.read('key')) await store.write('key', vault);
-  await saveCfg(); await saveOwn('ai', app.ai); await saveOwn('inbox', app.inbox);
 };
 const askRemotePassword = (env) => sheet({
   title: 'Пароль от данных', save: 'Открыть',
@@ -361,6 +367,63 @@ const askRemotePassword = (env) => sheet({
     await adoptVault(vault); render(); syncNow();
   },
 });
+
+// ---------- смена пароля ----------
+let changing = false; // пока меняется пароль, синхронизация ждёт: она пишет под прежним
+const newFields = () => `${input('Новый пароль', 'password', '', `type="password" autocomplete="new-password" minlength="${MIN}"`, `От ${MIN} символов, например несколько случайных слов. Запиши его в KeePass.`)}
+  <button type="button" class="btn ghost" data-random>Создать случайный пароль</button><p class="note" role="status" data-made hidden></p>
+  ${input('Ещё раз', 'again', '', 'type="password" autocomplete="new-password"')}`;
+/** Случайный пароль виден в поле и попадает в буфер. Второе поле остаётся пустым: туда вставляют уже сохранённый. */
+const watchRandom = (form) => form.querySelector('[data-random]').addEventListener('click', async () => {
+  const box = form.elements.password; const note = form.querySelector('[data-made]');
+  box.type = 'text'; box.value = randomPassword(); form.elements.again.value = ''; form.querySelector('.err').hidden = true;
+  const copied = await navigator.clipboard?.writeText(box.value).then(() => true, () => false);
+  note.textContent = `${copied ? 'Скопирован.' : 'Скопируй его из поля.'} Сохрани в KeePass и вставь оттуда в поле «Ещё раз».`; note.hidden = false;
+});
+/** Сначала место хранения, потом устройство: оборвётся между ними — приложение спросит новый пароль, данные целы. */
+const changePassword = async (vault, say) => {
+  changing = true; clearTimeout(timer);
+  let left = 0; // исходники, которые остались на GitHub под прежним паролем
+  try {
+    say('Жду, пока закончится синхронизация…');
+    await running; await moving;
+    if (onDrive()) {
+      say('Забираю изменения других устройств…');
+      app.state = D.merge(app.state, await drive.sync(app.cfg, app.vault, app.state, async (fileId) => { app.cfg.fileId = fileId; await saveCfg(); }));
+      // Исходники остались на GitHub, если раньше был он. Файл там не трогаем, поэтому забираем их сюда, пока ключ прежний
+      if (app.cfg.github) for (const f of D.list(app.state, 'file')) if (!(await store.read(localFile(f.id)))) await app.fileBytes(f).catch(() => { left += 1; });
+      app.cfg = { ...app.cfg, past: [...app.cfg.past ?? [], app.vault.salt] };
+    } else if (app.cfg) {
+      const merged = await rekey(app.cfg, app.vault, vault, app.state, (n, all) => say(`Перешифровано на GitHub: ${n} из ${all}. Не закрывай приложение.`));
+      app.state = D.merge(app.state, merged);
+    }
+    say('Перешифровываю на этом устройстве…');
+    await adoptVault(vault);
+  } finally { changing = false; if (dirty) scheduleSync(); }
+  render(); runSync();
+  return left;
+};
+const passwordForm = () => {
+  let vault; let typed; // повтор после обрыва идёт с тем же ключом: GitHub мог его уже принять
+  const s = sheet({
+    title: 'Смена пароля', save: 'Сменить',
+    body: `${newFields()}<p class="note" role="status" data-step hidden></p>
+      <p class="note">${app.cfg ? 'Другие устройства один раз спросят новый пароль. ' : ''}${app.cfg && !onDrive() ? 'В MCP нужно будет войти заново. ' : ''}Копии, сделанные раньше${app.cfg ? `, и старые версии на ${place()}` : ''} открываются прежним паролем.</p>`,
+    onSave: async (v, form) => {
+      checkNew(v.password, v.again);
+      const step = form.querySelector('[data-step]'); const parts = [form.querySelector('header'), ...form.querySelectorAll('.body > :not([data-step])')];
+      const say = (text) => { step.textContent = text; step.hidden = !text; };
+      for (const n of parts) n.inert = true;
+      try {
+        say('Готовлю новый ключ…');
+        if (typed !== v.password) { vault = await deriveVault(v.password); typed = v.password; }
+        const left = await changePassword(vault, say);
+        app.toast(`Пароль изменён${left ? `. Исходников, которые остались на GitHub под прежним: ${left}` : ''}`, left ? 6000 : undefined);
+      } finally { say(''); for (const n of parts) n.inert = false; }
+    },
+  });
+  watchRandom(s.form);
+};
 
 // ---------- вход в Google ----------
 const loginHome = () => new URL('./', location.href).href; // этот адрес записан в Google Cloud
@@ -397,6 +460,7 @@ const applyLogin = async () => {
     if (onDrive() && app.cfg.email === next.email && app.cfg.fileId) next.fileId = app.cfg.fileId;
     const github = onDrive() ? app.cfg.github : app.cfg; // чтобы вернуться на GitHub без нового токена
     if (github) next.github = github;
+    if (app.cfg?.past) next.past = app.cfg.past;
     app.cfg = next; await saveCfg();
   } catch (e) { app.toast(e.message, 6000); }
 };
@@ -501,6 +565,7 @@ const settings = () => {
         <button type="button" class="btn ghost" data-x="modules">Отчёты и выгрузки</button>
         ${app.demo ? '<button type="button" class="btn" data-x="exit">Выйти из примера</button>' : `<button type="button" class="btn ghost" data-x="backup">Сохранить зашифрованную копию</button>
         <button type="button" class="btn ghost" data-x="restore">Восстановить из копии</button>
+        <button type="button" class="btn ghost" data-x="password">Сменить пароль</button>
         <button type="button" class="btn ghost" data-x="lock">Заблокировать</button>
         <button type="button" class="btn danger" data-x="wipe">Стереть с этого устройства</button><p class="note">Исходники документов в копию не входят.</p>`}</div></section>` },
     ]),
@@ -595,6 +660,7 @@ const settings = () => {
     if (x === 'chat') over(() => chatSheet(app));
     if (x === 'modules') over(() => modulesSheet(app));
     if (x === 'backup') download(`priliv-${app.today}.enc.json`, 'application/json', JSON.stringify(await seal(app.vault, app.state)));
+    if (x === 'password') over(passwordForm);
     if (x === 'restore') over(() => restoreForm(s.close));
     if (x === 'exit') location.reload();
     if (x === 'lock') { await queue; await store.drop('key'); location.reload(); }
@@ -669,16 +735,14 @@ const gate = (html, onSubmit) => {
 };
 const REMEMBER = check('Не спрашивать пароль на этом устройстве', 'remember', false, 'Удобно, если телефон закрыт Face ID.');
 const remember = async (v) => { if (v.remember) await store.write('key', app.vault); };
-const newGate = () => gate(`<h1>Прилив</h1><p>Счета в разных странах, ожидаемые доходы и прогноз на полгода. Данные шифруются на этом устройстве твоим паролем.</p>
-  ${input('Придумай пароль', 'password', '', 'type="password" autocomplete="new-password" minlength="12"', 'От 12 символов. Восстановить его нельзя, поэтому запиши в KeePass.')}
-  ${input('Ещё раз', 'again', '', 'type="password" autocomplete="new-password"')}${REMEMBER}
+const newGate = () => { gate(`<h1>Прилив</h1><p>Счета в разных странах, ожидаемые доходы и прогноз на полгода. Данные шифруются на этом устройстве твоим паролем.</p>
+  ${newFields()}<p class="note">Восстановить забытый пароль нельзя.</p>${REMEMBER}
   <button class="btn" type="submit">Создать</button><button class="btn ghost" type="button" data-g="join">Данные уже есть на GitHub</button>${google.available() ? '<button class="btn ghost" type="button" data-g="drive">Данные уже есть на Google Drive</button>' : ''}<button class="btn ghost" type="button" data-g="demo">Посмотреть на примере</button><p class="note"><a href="privacy.html">Что происходит с данными</a></p>`,
 async (v) => {
-  if (v.password.length < 12) throw new Error('Пароль короче 12 символов');
-  if (v.password !== v.again) throw new Error('Пароли не совпадают');
+  checkNew(v.password, v.again);
   await saveState(await deriveVault(v.password));
   await remember(v); enter();
-});
+}); watchRandom($('#gate form')); };
 const joinGate = () => gate(`<h1>Подключить данные</h1>${githubFields()}${input('Пароль от данных', 'password', '', 'type="password" autocomplete="current-password"')}${REMEMBER}
   <button class="btn" type="submit">Открыть</button><button class="btn ghost" type="button" data-g="new">Назад</button>`,
 async (v) => {
