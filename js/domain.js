@@ -168,6 +168,11 @@ export const currencies = (state) => {
   return [...new Set([...(st?.currencies ?? DEFAULT_CURRENCIES), ...(st?.base ? [st.base] : []), ...list(state, 'account').map((a) => a.currency), ...list(state, 'rule').map((r) => r.currency), ...list(state, 'goal').map((g) => g.currency)])];
 };
 export const categories = (state) => get(state, 'settings')?.categories ?? DEFAULT_CATEGORIES;
+/** Новая категория в конец списка владельца. Такая же, но другими буквами, второй раз не заводится. */
+export const addCategory = (state, name, now = Date.now()) => {
+  const all = categories(state);
+  return all.some((c) => c.toLowerCase() === name.toLowerCase()) ? state : put(state, { ...get(state, 'settings'), id: 'settings', type: 'settings', categories: [...all, name] }, now);
+};
 export const routes = (state) => get(state, 'settings')?.routes ?? DEFAULT_ROUTES;
 /** Приравнены к доллару, пока не задан свой курс. */
 const PEGGED = ['USDT', 'USDC'];

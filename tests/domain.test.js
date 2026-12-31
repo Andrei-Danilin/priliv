@@ -554,3 +554,12 @@ test('разовая запись, оплаченная раньше срока,
     { id: 't', type: 'tx', kind: 'expense', date: '2026-12-26', accountId: 'a', amount: 10, category: 'Другое', ruleId: 'paid', ruleDate: '2026-12-31' }].reduce((x, i) => D.put(x, i, 1), D.emptyState());
   assert.deepEqual([...D.activeRules(s, '2026-12-26')].sort(), ['far', 'late', 'open']);
 });
+
+test('новая категория встаёт в конец списка, та же другими буквами не повторяется', () => {
+  const first = D.addCategory(D.emptyState(), 'Кафе', 5);
+  assert.deepEqual(D.categories(first), [...D.DEFAULT_CATEGORIES, 'Кафе']);
+  assert.equal(D.addCategory(first, 'кафе', 6), first);
+  const own = D.addCategory(D.put(D.emptyState(), { id: 'settings', type: 'settings', base: 'EUR', categories: ['Еда'], routes: ['SWIFT'] }, 1), 'Кафе', 5);
+  const { updatedAt, ...st } = D.get(own, 'settings'); assert.equal(updatedAt, 5);
+  assert.deepEqual(st, { id: 'settings', type: 'settings', base: 'EUR', categories: ['Еда', 'Кафе'], routes: ['SWIFT'] });
+});

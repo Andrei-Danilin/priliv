@@ -1,7 +1,7 @@
 // «Для кого»: выбор людей и долей в формах операции, записи плана и группы. Считает entry.js, здесь только поля.
 import * as D from './domain.js';
 import { esc, field, num } from './format.js';
-import { seg, showIf, uid } from './sheet.js';
+import { adder, seg, showIf, uid } from './sheet.js';
 import { shareMode, sharePeople } from './entry.js';
 
 const MODES = [['each', 'Каждому'], ['all', 'На всех'], ['own', 'Разные']];
@@ -17,38 +17,30 @@ export const whoKit = (state, seeds = []) => {
 
   /** Отметки людей и добавление имени. key — приставка полей, ids — кто отмечен, grown(form, i) — в списке новый человек. */
   const picker = ({ key = '', ids = [], grown }) => {
-    const [who, fresh] = [(i) => `who${key}_${i}`, `newwho${key}`];
+    const who = (i) => `who${key}_${i}`;
+    const more = adder('who', `newwho${key}`, { label: 'Добавить человека', placeholder: 'Имя', near: 'именем' });
     const box = (form) => form.querySelector(`[data-who="${key}"]`);
     const chip = (p, i, on) => `<label><input type="checkbox" name="${who(i)}" ${on ? 'checked' : ''}><span>${esc(p.name)}</span></label>`;
     const chosen = (v) => list.map((p, i) => i).filter((i) => v[who(i)]);
-    const add = (form) => {
-      const input = form.elements[fresh]; const name = input.value.trim();
-      if (!name) return;
+    const add = (form, name) => {
       let i = list.findIndex((p) => p.name.toLowerCase() === name.toLowerCase());
       if (i < 0) { i = list.push({ id: uid(), type: 'person', name }) - 1; for (const b of blocks) b.grow(form, i); }
-      input.value = ''; input.closest('[data-new-who]').hidden = true;
       form.elements[who(i)].checked = true;
       form.elements[who(i)].dispatchEvent(new Event('input', { bubbles: true }));
     };
     const it = {
       who, box, chosen,
-      wrap: (more = '') => `<fieldset class="f who" data-who="${key}"><legend>Для кого</legend>
-        <div class="chips">${list.map((p, i) => chip(p, i, ids.includes(p.id))).join('')}<button type="button" data-more-who aria-label="Добавить человека">${list.length ? '+' : 'Добавить человека'}</button></div>
-        <div class="line" data-new-who hidden><input name="${fresh}" maxlength="40" autocomplete="off" placeholder="Имя" aria-label="Имя"><button type="button" class="btn ghost" data-add-who>Добавить</button></div>${more}</fieldset>`,
+      wrap: (rest = '') => `<fieldset class="f who" data-who="${key}"><legend>Для кого</legend>
+        <div class="chips">${list.map((p, i) => chip(p, i, ids.includes(p.id))).join('')}${more.plus(list.length ? '+' : 'Добавить человека')}</div>
+        ${more.line}${rest}</fieldset>`,
       grow: (form, i) => {
         const plus = box(form).querySelector('[data-more-who]');
         plus.insertAdjacentHTML('beforebegin', chip(list[i], i, false)); plus.textContent = '+';
         grown?.(form, i);
       },
-      bind: (form) => {
-        box(form).addEventListener('click', (e) => {
-          if (e.target.closest('[data-more-who]')) { box(form).querySelector('[data-new-who]').hidden = false; form.elements[fresh].focus(); }
-          if (e.target.closest('[data-add-who]')) add(form);
-        });
-        form.elements[fresh].addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); add(form); } });
-      },
+      bind: (form) => more.bind(box(form), (name) => add(form, name)),
       ids: (v) => chosen(v).map((i) => list[i].id),
-      check: (v) => { if (v[fresh]?.trim()) throw new Error('Нажми «Добавить» рядом с именем'); },
+      check: more.check,
     };
     blocks.push(it);
     return it;
