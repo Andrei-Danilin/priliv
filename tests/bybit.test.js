@@ -96,6 +96,25 @@ test('продажа P2P частями — одна строка, торгов�
 
 const today = '2027-01-05';
 const build = (...items) => items.reduce((s, i) => D.put(s, i, 1), D.emptyState());
+test('монета без счёта: её выносят с общего счёта, сумма прежняя, обмен и движения сходятся', () => {
+  // на счёте записаны обе монеты: было 1000, вывели 100, значит 900. На бирже 350 USDT и 551 USDC
+  const near = { id: 'a', type: 'account', name: 'Биржа USDT', currency: 'USDT', opening: 1000 };
+  const s = build(near, { id: 't', type: 'tx', kind: 'expense', date: '2027-01-02', accountId: 'a', amount: 100, category: 'x' });
+  const usdt = { id: 'dt', from: '2027-01-02', today, closing: 350, lines: [{ date: '2027-01-02', amount: -100, text: 'Withdraw' }, { date: '2027-01-03', amount: 199.8, text: SWAP }] };
+  const usdc = { id: 'dc', from: '2027-01-02', today, closing: 551, lines: [{ date: '2027-01-02', amount: 1, text: 'Interest' }, { date: '2027-01-03', amount: -200, text: SWAP }] };
+  assert.equal(R.isMixed(s, near, 350, 551, today), true); assert.equal(R.isMixed(build({ ...near, opening: 360 }), near, 350, 551, today), false);
+  const account = { id: 'c', type: 'account', name: 'Биржа USDC', currency: 'USDC', locked: false };
+  const got = R.addCoin(s, account, near, usdc, 2); let x = D.put(got.state, R.feedDoc(got.state, { ...usdt, accountId: 'a' }), 2);
+  const sum = (st) => Object.values(D.balances(st, today)).reduce((a, b) => a + b, 0);
+  assert.equal(sum(x), 900); assert.deepEqual([D.get(x, 'c').opening, D.get(x, 'a').opening], [750, 250]); assert.deepEqual(problems(D.get(x, 'dc')), []);
+  assert.deepEqual(R.feedTotal(x, ['a', 'c'], today), { coins: [{ currency: 'USDT', sum: 350 }, { currency: 'USDC', sum: 551 }], usd: 901 });
+  const doc = D.get(x, 'dc'); const row = R.reconcile(x, doc, today).missing.find((r) => r.text === SWAP);
+  x = D.put(x, { ...R.transferOf(row, doc, R.pairOf(x, doc, row, today)), id: 'sw' }, 3);
+  const left = (id) => { const r = R.reconcile(x, D.get(x, id), today); return [r.diff, r.missing.map((m) => m.amount), r.earlier]; };
+  assert.deepEqual(left('dc'), [1, [1], 0]); assert.deepEqual(left('dt'), [0.2, [], 0.2]);
+  // повтор помнит начало, хотя первая операция позже; без соседа сумма растёт
+  assert.equal(R.feedFrom(x, 'c', today), '2027-01-02'); assert.equal(sum(R.addCoin(s, account, null, usdc, 2).state), 1650);
+});
 const acc = { id: 'a', type: 'account', name: 'Биржа', currency: 'USDT', opening: 500 };
 const home = [{ id: 'sv', type: 'service', kind: 'cash', name: 'Дом' }, { id: 'p', type: 'account', name: 'Песо', currency: 'ARS', opening: 0, serviceId: 'sv' }];
 const feed = (s, id, lines, closing) => R.feedDoc(s, { id, accountId: 'a', from: R.feedFrom(s, 'a', today), today, lines, closing });
