@@ -58,3 +58,16 @@ test('план: оплаченная раньше срока запись ухо
   for (const n of ['Ждёт', 'Пауза']) assert.ok(list.includes(n) && !past.includes(n), n);
   assert.match(past, /Подарок[\s\S]*оплачено 25 дек[\s\S]*Пропуск[\s\S]*пропущено/); assert.ok(!list.includes('Подарок'));
 });
+
+test('обзор: счета сразу после суммы и уведомлений, организация свёрнута с общей суммой', () => {
+  const acc = (id, name, currency, opening, o = {}) => ({ id, type: 'account', name, currency, opening, ...o });
+  const org = { serviceId: 's' };
+  const s = build({ id: 's', type: 'service', name: 'Биржа <b>', kind: 'exchange' }, { id: 'o', type: 'service', name: 'Кошелёк', kind: 'wallet' }, { id: 'settings', type: 'settings', base: 'USD' },
+    acc('a', 'Биржа <b> USDT', 'USDT', 100, org), acc('b', 'Биржа <b> USDC', 'USDC', -30, { ...org, access: 'blocked' }), acc('c', 'Один', 'USD', 5, { serviceId: 'o' }));
+  const html = V.home({ state: s, today, months: 2, offers: () => [] });
+  assert.ok(html.indexOf('class="now"') < html.indexOf('<h2>Счета') && html.indexOf('<h2>Счета') < html.indexOf('<h2>Ближайшие 30 дней'));
+  const [, head, body] = html.match(/<details class="group bank" data-fold="org-s" ><summary class="row">([\s\S]*?)<\/summary>([\s\S]*?)<\/details>/);
+  assert.match(head, /Биржа &lt;b&gt;<small>USDT, USDC<\/small><em>минус: USDC<\/em><em>заблокирован<\/em>[\s\S]*70/);
+  assert.match(body, /data-id="a"[\s\S]*data-id="b"[\s\S]*data-act="bank" data-id="s"/);
+  assert.equal(html.match(/data-fold="org-/g).length, 1); assert.match(html, /<li><button class="row" data-act="account" data-id="c">/); // у одного счёта лишнего уровня нет
+});
