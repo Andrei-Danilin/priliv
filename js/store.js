@@ -36,3 +36,13 @@ export const write = (k, v) => run('readwrite', (s) => s.put(v, k));
 export const drop = (k) => run('readwrite', (s) => s.delete(k));
 export const keys = () => run('readonly', (s) => s.getAllKeys());
 export const wipe = () => run('readwrite', (s) => s.clear());
+/**
+ * Записать всё из values и переложить заготовки (ключи с приставкой staged) на их настоящие места одной транзакцией:
+ * после обрыва остаётся либо всё прежнее, либо всё новое. undefined в values — удалить ключ.
+ */
+export const swap = (values, staged) => run('readwrite', (s) => {
+  for (const [k, v] of Object.entries(values)) if (v === undefined) s.delete(k); else s.put(v, k);
+  const all = s.getAllKeys(IDBKeyRange.bound(staged, `${staged}\uffff`));
+  all.onsuccess = () => all.result.forEach((k) => { s.get(k).onsuccess = (e) => { s.put(e.target.result, k.slice(staged.length)); s.delete(k); }; });
+  return all;
+});

@@ -43,7 +43,10 @@ const METHODS = {
     if (!TOOLS.some((t) => t.name === p.name)) throw rpcError(-32602, `Нет инструмента ${p.name}`);
     if (!session) return text(await askUnlock(), true);
     touch();
-    try { return text(await callTool(session, p.name, p.arguments ?? {}, String(p._meta?.[`${META}clientInfo`]?.name || client || 'Агент').slice(0, 60))); } catch (e) { return text(e.errors ? { error: e.message, changes: e.errors } : e.message, true); }
+    try { return text(await callTool(session, p.name, p.arguments ?? {}, String(p._meta?.[`${META}clientInfo`]?.name || client || 'Агент').slice(0, 60))); } catch (e) {
+      if (e.code === 'PASSWORD' || e.code === 'SALT') { lock(); return text(`Пароль от данных сменили, нужен новый. ${await askUnlock()}`, true); }
+      return text(e.errors ? { error: e.message, changes: e.errors } : e.message, true);
+    }
   },
 };
 

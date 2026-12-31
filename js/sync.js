@@ -123,3 +123,72 @@ export const syncFiles = async (cfg, state, local) => {
   }
   return new Set(there.keys());
 };
+
+// ---------- смена пароля ----------
+const SEALED = /\.enc\.json$/;
+const MANY = 50; const pause = () => new Promise((ok) => { setTimeout(ok, 800); }); // GitHub ограничивает число записей в минуту
+const post = async (cfg, path, body) => {
+  const res = await call(cfg, path, { method: 'POST', wait: LONG, body: JSON.stringify(body) });
+  if (res.status === 404) throw fail('Токен не может писать в репозиторий: нужно право Contents: Read and write', 'AUTH');
+  if (!res.ok) throw fail(`GitHub ответил ${res.status}`, 'HTTP');
+  return res.json();
+};
+/**
+ * Перешифровывает данные, предложения и исходники с ключа old на next одним коммитом: на GitHub либо всё прежнее, либо всё новое.
+ * Возвращает состояние, слитое с тем, что лежало на GitHub. Повтор с тем же next после обрыва безопасен.
+ */
+export const rekey = async (cfg, old, next, state, onStep = () => {}) => {
+  const { default_branch: branch } = await json(cfg, '');
+  const made = new Map(); // sha прежнего файла → sha нового; null — файл не наш или повреждён, остаётся как был
+  let current = state; let unsure = false;
+  const convert = async ({ path, sha }) => {
+    const { content } = await json(cfg, `/git/blobs/${sha}`, LONG);
+    const main = path === FILE;
+    let body = null;
+    try {
+      const env = JSON.parse(new TextDecoder().decode(fromB64(content)));
+      if (main && env.salt === next.salt) { current = merge(current, await open(next, env)); return true; } // коммит дошёл, потерялся только ответ
+      if (main && env.salt !== old.salt) throw Object.assign(fail('Файл на GitHub зашифрован другим паролем', 'SALT'), { env });
+      if (env.salt === old.salt) body = await open(old, env);
+    } catch (e) { if (main) throw e; }
+    if (main) body = current = merge(current, body);
+    made.set(sha, body && (await post(cfg, '/git/blobs', { content: JSON.stringify(await seal(next, body)), encoding: 'utf-8' })).sha);
+    return false;
+  };
+  const once = async () => {
+    const ref = await call(cfg, `/git/ref/heads/${encodeURI(branch)}`);
+    if (ref.status === 404 || ref.status === 409) return true; // репозиторий пуст, данные отправит обычная синхронизация
+    if (!ref.ok) throw fail(`GitHub ответил ${ref.status}`, 'HTTP');
+    const parent = (await ref.json()).object.sha;
+    const root = await json(cfg, `/git/trees/${(await json(cfg, `/git/commits/${parent}`)).tree.sha}`);
+    const dir = root.tree.find((f) => f.path === DIR && f.type === 'tree');
+    const inner = dir ? await json(cfg, `/git/trees/${dir.sha}`, LONG) : { tree: [] };
+    if (root.truncated || inner.truncated) throw fail('В репозитории слишком много файлов, GitHub не отдаёт их список целиком', 'HTTP');
+    const files = [...root.tree, ...inner.tree.map((f) => ({ ...f, path: `${DIR}/${f.path}` }))].filter((f) => f.type === 'blob' && SEALED.test(f.path))
+      .sort((a, b) => (b.path === FILE) - (a.path === FILE)); // данные первыми: чужой пароль виден до долгой работы
+    for (const [i, f] of files.entries()) {
+      onStep(i, files.length);
+      if (made.has(f.sha)) continue;
+      if (await convert(f)) return true;
+      if (files.length > MANY) await pause();
+    }
+    onStep(files.length, files.length);
+    const changed = files.filter((f) => made.get(f.sha)).map((f) => ({ path: f.path, mode: '100644', type: 'blob', sha: made.get(f.sha) }));
+    if (!changed.length) return true;
+    const tree = await post(cfg, '/git/trees', { base_tree: root.sha, tree: changed });
+    const commit = await post(cfg, '/git/commits', { message: 'sync', tree: tree.sha, parents: [parent] });
+    let res;
+    try { res = await call(cfg, `/git/refs/heads/${encodeURI(branch)}`, { method: 'PATCH', body: JSON.stringify({ sha: commit.sha, force: false }) }); } catch (e) {
+      if (e.code !== 'OFFLINE') throw e;
+    }
+    if (res?.ok) return true;
+    if (!res || res.status >= 500) unsure = true; // запись могла пройти: следующий круг это увидит
+    else if (res.status !== 409 && res.status !== 422) throw fail(`GitHub ответил ${res.status}`, 'HTTP');
+    return false;
+  };
+  try {
+    for (let i = 0; i < 4; i++) if (await once()) return current;
+  } catch (e) { if (!unsure) throw e; }
+  throw unsure ? fail('Связь с GitHub оборвалась на последнем шаге. Нажми «Сменить» ещё раз. Если приложение спросит пароль от данных, введи новый', 'OFFLINE')
+    : fail('Не удалось записать: файлы всё время меняются. Повтори позже', 'CONFLICT');
+};
