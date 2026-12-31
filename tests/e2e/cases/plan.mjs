@@ -36,6 +36,13 @@ export default {
       // порядок пережил перезапуск, записи не изменились
       await p.waitForTimeout(400); await p.reload(); await p.click('nav [data-go=plan]'); await tab(p, 'expense'); assert.equal((await order()).at(-1), 'g2'); assert.deepEqual(await order(inner), ['r3', 'r2']);
       const items = await savedItems(p); assert.equal(items.r3.updatedAt, 1); assert.equal(items['order-expense'].ids.at(-1), 'g2');
+      // «Группы» в настройках стоят так же; новое название порядок не меняет, новая встаёт в конец, удаление остальные не сдвигает
+      const listed = async () => (await p.locator('#sheet [data-id] .main').allInnerTexts()).map((t) => t.split('\n')[0]); const list = (names) => p.waitForFunction((n) => [...document.querySelectorAll('#sheet [data-id] .main')].map((x) => x.firstChild.data).join() === n, names.join());
+      await p.click('.gear'); await tab(p, 'lists'); await p.click('#sheet [data-x=groups]'); assert.deepEqual(await listed(), ['Аренда', 'Лошади', 'Жизнь']);
+      await p.click('#sheet [data-id=g2]'); await p.fill('#sheet [name=name]', 'Быт'); await p.click('#sheet [type=submit]'); await list(['Аренда', 'Лошади', 'Быт']);
+      await p.click('#sheet [data-new]'); await p.fill('#sheet [name=name]', 'Авто'); await p.click('#sheet [type=submit]'); await list(['Аренда', 'Лошади', 'Быт', 'Авто']);
+      await p.click('#sheet [data-id=g1]'); await p.click('#sheet [data-del]'); await p.click('#sheet [data-del]'); await list(['Лошади', 'Быт', 'Авто']); await shutAll(p);
+      const kept = (await order()).filter((id) => id !== 'r1'); assert.equal(kept[0], 'g3'); assert.ok(kept.indexOf('g2') < kept.length - 1); assert.deepEqual(await order(inner), ['r3', 'r2']);
     }
   },
   'уведомления: срок, сворачивание и новое срочное': async () => {

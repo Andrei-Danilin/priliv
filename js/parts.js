@@ -1,9 +1,10 @@
 // Части, общие для форм операции и записи плана: выбор счёта и группы, напоминания к записи.
 import * as D from './domain.js';
 import { esc, dayYear, about, monthName } from './format.js';
-import { input } from './fields.js';
+import { input, select } from './fields.js';
 import { remindTexts } from './hints.js';
-import { chips, showIf, uid } from './sheet.js';
+import { rows } from './lists.js';
+import { adder, chips, over, sheet, showIf, uid } from './sheet.js';
 
 export const accOpts = (state) => D.accountGroups(state).flatMap((g) => g.accounts).map((a) => [a.id, a.name]);
 /**
@@ -39,6 +40,43 @@ export const groupInput = (state, value = '', { name = 'group', label = 'Гру�
 export const readGroup = (state, text = '', was) => (text && text === D.groupName(state, was) ? { id: was, add: [] } : D.groupFor(state, text, [uid(), uid()]));
 /** Бюджет или лимит группы, который уменьшит трата с введённой группой. was — прежняя группа. Новой группы ещё нет, поэтому у неё нет и лимита. */
 export const budgetOf = (state, tx, text, was) => D.budgetFor(state, { ...tx, groupId: text && text === D.groupName(state, was) ? was : text?.trim() ? D.findGroup(state, text)?.id : undefined });
+
+/**
+ * Категория с кнопкой «+»: новая появляется в выборе сразу, а в список владельца попадает вместе с записью.
+ * cats — что показать, value — выбранная, list — выпадающим списком, а не кнопками, seeds — добавленные в форме, из которой открыли эту.
+ */
+export const categoryField = (cats, value, { list = false, seeds = [] } = {}) => {
+  const all = [...new Set([...cats, ...seeds])];
+  const added = [...seeds];
+  const more = adder('cat', 'newcat', { label: 'Добавить категорию', placeholder: 'Новая категория', near: 'категорией' });
+  const opts = all.map((c) => [c, c]);
+  return {
+    html: `<div class="f adds">${list ? `<div class="line">${select('Категория', 'category', opts, value)}${more.plus('+', 'btn ghost')}</div>` : chips('Категория', 'category', opts, value, '', more.plus())}${more.line}</div>`,
+    bind: (form) => {
+      const box = form.querySelector('.adds');
+      more.bind(box, (name) => {
+        let c = all.find((x) => x.toLowerCase() === name.toLowerCase());
+        if (!c) {
+          c = name; all.push(c); added.push(c);
+          if (list) form.elements.category.add(new Option(c, c));
+          else box.querySelector('[data-more-cat]').insertAdjacentHTML('beforebegin', `<label><input type="radio" name="category" value="${esc(c)}"><span>${esc(c)}</span></label>`);
+        }
+        const el = list ? form.elements.category : [...box.querySelectorAll('[name=category]')].find((x) => x.value === c);
+        if (list) el.value = c; else el.checked = true;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    },
+    check: more.check,
+    fresh: () => added,
+    save: (state, category) => (added.includes(category) ? D.addCategory(state, category) : state),
+  };
+};
+
+/** Список записей: запись открывается поверх него, после неё список собирается заново (again). */
+export const listSheet = (again, title, items, row, hint, add, open) => {
+  const s = sheet({ title, back: again, add, body: `${items.length ? rows(title, items.map((i) => `<li><button type="button" class="row" data-id="${esc(i.id)}">${row(i)}</button></li>`)) : `<p class="note">${hint}</p>`}` });
+  s.form.addEventListener('click', (e) => { const b = e.target.closest('[data-id],[data-new]'); if (b) over(() => open(b.dataset.id)); });
+};
 
 const MONTHS = 6;
 /** Итоги группы или человека по D.groupStats() и D.personStats(). */

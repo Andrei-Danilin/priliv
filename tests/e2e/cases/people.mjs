@@ -1,6 +1,6 @@
 // Люди и доли: одна сумма на нескольких, оплата не за всех, вид «Люди», разложить и разделить уже внесённое.
 import assert from 'node:assert/strict';
-import { S, acc, fresh, narrow, plus, save, savedItems, shot, shutAll, tab } from '../kit.mjs';
+import { S, acc, fresh, narrow, pick, plus, save, savedItems, shot, shutAll, tab } from '../kit.mjs';
 
 const live = async (p) => Object.values(await savedItems(p)).filter((i) => !i.deleted);
 const chip = (p, name, n = '') => p.locator(`#sheet [data-who="${n}"] .chips label`, { hasText: name }).click();
@@ -49,6 +49,41 @@ export default {
       const after = await live(p); assert.equal(after.filter((i) => i.type === 'tx').length, 2); assert.equal(after.find((i) => i.name === 'Занятия').amount, 112);
       // в напоминаниях вида «Люди» нет
       await p.click('.bell'); assert.equal(await p.locator('main [data-act=by][data-k=people]').count(), 0); assert.equal(await p.locator('main [data-act=by][aria-pressed=true]').getAttribute('data-k'), '');
+    }
+  },
+  'категория из формы, группы и люди в настройках': async () => {
+    for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
+      const p = await fresh(o); await acc(p, 'Счёт', '5000'); await acc(p, 'Карта', '100');
+      const chosen = () => p.locator('#sheet [name=category]:checked').getAttribute('value');
+      const typed = async (name) => { await p.click('#sheet [data-more-cat]'); await p.fill('#sheet [name=newcat]', name); };
+      const cats = async () => (await live(p)).find((i) => i.type === 'settings')?.categories;
+      const open = async (x) => { await p.click('.gear'); await tab(p, 'lists'); if (x) await p.click(`#sheet [data-x=${x}]`); };
+      const submit = async (title) => { await p.click('#sheet [type=submit]'); await p.locator('#sheet h2', { hasText: title }).waitFor(); };
+      // операция: вписали и не добавили — ошибка; отменили — в списке ничего нового; записали — категория в списке
+      await p.click('[data-act=add]'); await p.fill('#sheet [name=amount]', '10'); await typed('Кафе <b>'); await p.click('#sheet [type=submit]'); await p.locator('#sheet .err', { hasText: 'рядом с категорией' }).waitFor();
+      await narrow(p, `140-category-new-${k}`); await p.click('#sheet [data-add-cat]'); assert.equal(await chosen(), 'Кафе <b>'); await shutAll(p); assert.ok(!(await cats())?.includes('Кафе <b>'));
+      await p.click('[data-act=add]'); await p.fill('#sheet [name=amount]', '10'); await typed('еда'); await p.press('#sheet [name=newcat]', 'Enter'); assert.equal(await chosen(), 'Еда');
+      await typed('Кафе <b>'); await p.press('#sheet [name=newcat]', 'Enter'); assert.equal(await chosen(), 'Кафе <b>'); await save(p);
+      assert.equal((await live(p)).find((i) => i.type === 'tx').category, 'Кафе <b>'); assert.equal((await cats()).at(-1), 'Кафе <b>'); assert.equal((await cats()).length, 11);
+      // план: выпадающий список; новая переходит в операцию через «Уже случилось»
+      await p.click('nav [data-go=plan]'); await plus(p, 'expense'); await p.fill('#sheet [name=name]', 'Корм'); await p.fill('#sheet [name=amount]', '20'); await typed('Питомцы'); await narrow(p, `141-category-plan-${k}`); await p.click('#sheet [data-add-cat]');
+      assert.equal(await p.inputValue('#sheet [name=category]'), 'Питомцы'); await p.locator('#sheet [name=when][value=fact] + span').click(); await p.locator('#sheet h2', { hasText: 'Новая операция' }).waitFor(); assert.equal(await chosen(), 'Питомцы'); await save(p);
+      assert.equal((await cats()).at(-1), 'Питомцы');
+      await p.click('nav [data-go=plan]'); await plus(p, 'expense'); await p.fill('#sheet [name=name]', 'Врач'); await p.fill('#sheet [name=amount]', '20'); await pick(p, 'accountId', 'Карта'); await typed('Ветеринар'); await p.click('#sheet [data-add-cat]'); await pick(p, 'accountId', 'Счёт'); assert.equal(await p.inputValue('#sheet [name=category]'), 'Ветеринар'); await p.fill('#sheet [name=group]', 'Дом / Кот'); await person(p, 'Аня'); await save(p);
+      assert.equal((await cats()).at(-1), 'Ветеринар'); const vet = (await live(p)).find((i) => i.name === 'Врач'); assert.equal(vet.category, 'Ветеринар'); assert.equal(vet.accountIds.length, 2);
+      // группы: завести, тёзка, переименовать, удалить — записи остаются
+      await open(); await narrow(p, `142-lists-${k}`); await p.click('#sheet [data-x=groups]'); assert.match(await S(p).innerText(), /Дом[\s\S]*1 группа внутри[\s\S]*Дом \/ Кот[\s\S]*1 запись/);
+      await p.click('#sheet [data-new]'); await p.fill('#sheet [name=name]', 'дом'); await p.click('#sheet [type=submit]'); await p.locator('#sheet .err', { hasText: 'уже есть' }).waitFor();
+      await narrow(p, `143-group-new-${k}`); await p.fill('#sheet [name=name]', 'Машина'); await submit('Группы'); await narrow(p, `144-groups-${k}`); assert.match(await S(p).innerText(), /Машина\s*пусто/);
+      await p.locator('#sheet [data-id]', { hasText: 'Дом / Кот' }).click(); await p.fill('#sheet [name=name]', 'Кошка'); await submit('Группы'); assert.match(await S(p).innerText(), /Дом \/ Кошка/);
+      await p.locator('#sheet [data-id]', { hasText: 'Дом / Кошка' }).click(); await p.click('#sheet [data-del]'); await p.click('#sheet [data-del]'); await p.locator('#sheet h2', { hasText: 'Группы' }).waitFor(); assert.match(await S(p).innerText(), /Дом\s*1 запись/);
+      await p.click('#sheet [data-close]'); assert.equal(await p.locator('#sheet [data-x=groups]').innerText(), 'Группы: 2');
+      // люди: то же самое
+      await p.click('#sheet [data-x=people]'); assert.match(await S(p).innerText(), /Аня\s*1 запись/); await p.click('#sheet [data-new]'); await p.fill('#sheet [name=name]', 'аня'); await p.click('#sheet [type=submit]'); await p.locator('#sheet .err', { hasText: 'уже есть' }).waitFor();
+      await p.fill('#sheet [name=name]', 'Боря'); await submit('Люди'); await narrow(p, `145-people-list-${k}`); await p.locator('#sheet [data-id]', { hasText: 'Аня' }).click(); await p.fill('#sheet [name=name]', 'Анна'); await submit('Люди'); assert.match(await S(p).innerText(), /Анна\s*1 запись[\s\S]*Боря\s*записей пока нет/);
+      await p.locator('#sheet [data-id]', { hasText: 'Анна' }).click(); await p.click('#sheet [data-del]'); await p.click('#sheet [data-del]'); await p.locator('#sheet h2', { hasText: 'Люди' }).waitFor(); await shutAll(p);
+      const after = (await live(p)).find((i) => i.name === 'Врач'); assert.equal(after.people, undefined); assert.equal(after.amount, 20); assert.ok(after.groupId);
+      await p.context().close();
     }
   },
   'лимит на группу: ставится из группы, уменьшают траты любой категории': async () => {

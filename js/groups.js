@@ -1,11 +1,11 @@
 // Листы групп: новый составной расход или доход одним действием, сама группа с частями и итогами, выбор записей из плана.
 import * as D from './domain.js';
 import { TYPES, carry, fresh, filled } from './schema.js';
-import { esc, about, freqText, loadRow, loadText } from './format.js';
+import { esc, plural, about, freqText, loadRow, loadText } from './format.js';
 import { rows, tabs } from './lists.js';
 import { guessCategory } from './hints.js';
 import { sheet, over, input, select, check, uid, showIf } from './sheet.js';
-import { accOpts, payInput, statRows } from './parts.js';
+import { accOpts, listSheet, payInput, statRows } from './parts.js';
 import { whoKit } from './who.js';
 import { readRepeat, FREQ } from './repeat.js';
 
@@ -125,6 +125,37 @@ const takeSheet = (app, group) => {
   });
 };
 
+// ---------- все группы ----------
+/** Тёзка на том же месте: вписанное в форме название попало бы не в ту группу. */
+const single = (state, next) => {
+  if (D.list(state, 'group').some((g) => g.id !== next.id && g.name.toLowerCase() === next.name.toLowerCase() && (D.parentGroup(state, g)?.id ?? '') === (next.parentId ?? ''))) throw new Error('Такая группа уже есть');
+};
+const parentSelect = (roots, value = '') => (roots.length ? select('Входит в', 'parentId', [['', 'Никуда, сама по себе'], ...roots.map((g) => [g.id, g.name])], value) : '');
+/** Завести, переименовать, переложить или удалить группу, даже пустую. */
+export const groupsSheet = (app) => {
+  const { state } = app;
+  const of = D.grouper(state); const own = {};
+  for (const i of [...D.list(state, 'rule'), ...D.list(state, 'tx')]) { const id = of(i); if (id) own[id] = (own[id] ?? 0) + 1; }
+  // Тот же порядок, что в «Плане»: главный — у расходов
+  const placed = (groups) => ['income', 'expense'].reduce((xs, key) => D.inOrder(state, key, xs), groups.sort((a, b) => a.name.localeCompare(b.name)));
+  const all = placed(D.list(state, 'group').filter((g) => !D.parentGroup(state, g))).flatMap((g) => [g, ...placed(D.innerGroups(state, g.id))]);
+  return listSheet(() => groupsSheet(app), 'Группы', all.map(({ id }) => ({ id, name: D.groupName(state, id) })), ({ id, name }) => {
+    const [n, inner] = [own[id] ?? 0, D.innerGroups(state, id).length];
+    const small = [n && `${n} ${plural(n, 'запись', 'записи', 'записей')}`, inner && `${inner} ${plural(inner, 'группа', 'группы', 'групп')} внутри`].filter(Boolean).join(', ');
+    return `<span class="main">${esc(name)}<small>${small || 'пусто'}</small></span>`;
+  }, 'Группа собирает расходы и доходы на одно дело: «Ребёнок», «Машина», «Работа».', 'Добавить группу', (id) => (id ? groupSheet(app, id) : groupForm(app)));
+};
+/** Пустая группа без частей: записи в неё добавят потом. */
+const groupForm = (app) => sheet({
+  title: 'Новая группа', focus: '[name=name]',
+  body: `${nameInput('Название', 'name', '', WORDS.expense.name)}${parentSelect(D.list(app.state, 'group').filter((g) => !D.parentGroup(app.state, g)))}`,
+  onSave: (v) => {
+    const next = fresh({ id: uid(), type: 'group', ...filled({ name: v.name.trim(), parentId: v.parentId }) });
+    single(app.state, next);
+    app.commit((x) => D.put(x, next), 'Группа добавлена');
+  },
+});
+
 // ---------- группа ----------
 /** Есть ли у группы лимит, который ещё не закончился. */
 const limits = (state, today, id) => D.list(state, 'rule').some((r) => r.byGroup && r.groupId === id && !(r.end && r.end < today));
@@ -156,13 +187,15 @@ export const groupSheet = (app, id) => {
     title: 'Группа',
     back: () => { if (D.get(app.state, id)) draw(s.form); else s.close(); },
     body: `${nameInput('Название', 'name', first.name, WORDS.expense.name)}
-      ${!inner().length && roots.length ? select('Входит в', 'parentId', [['', 'Никуда, сама по себе'], ...roots.map((g) => [g.id, g.name])], D.parentGroup(app.state, first)?.id ?? '') : ''}
+      ${inner().length ? '' : parentSelect(roots, D.parentGroup(app.state, first)?.id)}
       ${tabs('group', 'Раздел группы', [{ id: 'parts', name: 'Состав', body: '<div data-parts></div>' }, { id: 'sums', name: 'Итоги', body: '<div data-sums></div>' }])}`,
     onSave: (v) => {
       const now = D.get(app.state, id);
       const kept = v.parentId === undefined ? now.parentId : v.parentId;
       const next = fresh({ ...carry(now, ['name', 'parentId']), id, type: 'group', ...filled({ name: v.name.trim(), parentId: kept }) });
-      if (next.name !== now.name || (next.parentId ?? '') !== (now.parentId ?? '')) app.commit((x) => D.put(x, next), 'Сохранено');
+      if (next.name === now.name && (next.parentId ?? '') === (now.parentId ?? '')) return;
+      single(app.state, next);
+      app.commit((x) => D.put(x, next), 'Сохранено');
     },
     onDelete: () => app.commit((x) => D.removeGroup(x, id), 'Группа удалена'),
     sure: 'Точно удалить? Записи плана и операции останутся',

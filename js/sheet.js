@@ -130,11 +130,28 @@ export const busy = async (form, what, run, note = 'Длинный докуме�
 // ---------- элементы ----------
 /** Поле выбора файла. Подсказка о вставке видна только там, где есть мышь. */
 export const fileInput = (label, name, attrs, hint = '') => input(label, name, '', `type="file" ${attrs}`, `${hint}<span class="desk">Можно перетащить файл в окно или вставить из буфера.</span>`);
-/** value массивом — можно отметить несколько. */
-export const chips = (label, name, opts, value, cls = '') => `<fieldset class="f"><legend>${label}</legend><div class="chips ${cls}">${opts.map(([v, t]) => `<label><input type="${Array.isArray(value) ? 'checkbox' : 'radio'}" name="${name}" value="${esc(v)}" ${[value].flat().includes(v) ? 'checked' : ''}><span>${esc(t)}</span></label>`).join('')}</div></fieldset>`;
+/** value массивом — можно отметить несколько. more — кнопка после вариантов, см. adder(). */
+export const chips = (label, name, opts, value, cls = '', more = '') => `<fieldset class="f"><legend>${label}</legend><div class="chips ${cls}">${opts.map(([v, t]) => `<label><input type="${Array.isArray(value) ? 'checkbox' : 'radio'}" name="${name}" value="${esc(v)}" ${[value].flat().includes(v) ? 'checked' : ''}><span>${esc(t)}</span></label>`).join('')}${more}</div></fieldset>`;
 export const area = (label, name, value = '', attrs = '') => `<label class="f"><span>${label}</span><textarea name="${name}" ${attrs}>${esc(value)}</textarea></label>`;
 export const check = (label, name, on, hint = '') => `<label class="check"><input type="checkbox" name="${name}" ${on ? 'checked' : ''}><span>${label}${hint ? `<small>${hint}</small>` : ''}</span></label>`;
 export const seg = (name, opts, value) => `<div class="seg" role="radiogroup">${opts.map(([v, t]) => `<label><input type="radio" name="${name}" value="${v}" ${v === value ? 'checked' : ''}><span>${t}</span></label>`).join('')}</div>`;
 export const NUM = 'inputmode="decimal" autocomplete="off" data-num';
 export const amountBox = (name, value, cur, label) => `<label class="big"><span>${label}</span><span class="line"><input name="${name}" value="${esc(value)}" ${NUM} placeholder="0"><b data-cur>${esc(cur)}</b></span></label>`;
+/** «+» у выбора: открывает строку, где вписывают новый вариант. key — приставка пометок, field — имя поля, near — «рядом с …» в ошибке. */
+export const adder = (key, field, { label, placeholder, near }) => ({
+  plus: (text = '+', cls = '') => `<button type="button" class="${cls}" data-more-${key} aria-label="${label}">${text}</button>`,
+  line: `<div class="line" data-new-${key} hidden><input name="${field}" maxlength="40" autocomplete="off" placeholder="${placeholder}" aria-label="${placeholder}"><button type="button" class="btn ghost" data-add-${key}>Добавить</button></div>`,
+  /** add(название) — когда вписали и нажали «Добавить» или Enter. */
+  bind: (box, add) => {
+    const line = box.querySelector(`[data-new-${key}]`); const input = line.querySelector('input');
+    const done = () => { const name = input.value.trim(); if (!name) return; input.value = ''; line.hidden = true; add(name); };
+    box.addEventListener('click', (e) => {
+      if (e.target.closest(`[data-more-${key}]`)) { line.hidden = false; input.focus(); }
+      if (e.target.closest(`[data-add-${key}]`)) done();
+    });
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); done(); } });
+  },
+  /** Вписали, но не добавили: молча терять это нельзя. */
+  check: (v) => { if (v[field]?.trim()) throw new Error(`Нажми «Добавить» рядом с ${near}`); },
+});
 export const showIf = (form, sel, on) => form.querySelectorAll(sel).forEach((n) => { n.hidden = !on; });
