@@ -117,7 +117,7 @@ export default {
   'Bybit: ключ только на чтение, загрузка в сверку, вывод как обмен': async () => {
     for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
       const p = await fresh(o); const text = () => S(p).innerText(); const title = (t) => p.locator('#sheet h2', { hasText: t }).waitFor();
-      const move = (id, day, dir, amt, type) => ({ memberId: '777', currency: 'USDT', ioDirection: dir, txnAmt: amt, createTime: String(Date.parse(`${day}T12:00:00Z`) / 1000), showBusiTypeEn: type, descriptionEn: type, currcCursor: id });
+      const move = (id, day, dir, amt, type) => ({ memberId: 'MEMBER1', currency: 'USDT', ioDirection: dir, txnAmt: amt, createTime: String(Date.parse(`${day}T12:00:00Z`) / 1000), showBusiTypeEn: type, descriptionEn: type, currcCursor: id });
       Object.assign(bybit, { site: k === 'dark' ? 'eu' : 'com', readOnly: 0, balance: '40', earn: '400', usdc: '25', list: [move('0', '2026-12-23', 'I', '60', 'Earn: Flexible Redemption'), move('2', '2026-12-24', 'O', '100', 'Withdraw <b>'), move('1', '2026-12-22', 'I', '40', 'Deposit')] });
       await restore(p, [{ id: 'sv', type: 'service', kind: 'cash', name: 'Дом' }, { id: 'a', type: 'account', name: 'Биржа', currency: 'USDT', opening: 500 }, { id: 'n', type: 'account', name: 'Песо', currency: 'ARS', opening: 0, serviceId: 'sv' },
         { id: 't1', type: 'tx', kind: 'income', date: '2026-12-22', accountId: 'a', amount: 40, category: 'Прочее' }]);
@@ -131,7 +131,7 @@ export default {
       await p.click('#sheet [data-line]'); assert.equal(await p.inputValue('#sheet [name=amount]'), '100'); assert.equal(await p.locator('#sheet [name=toAccountId]:checked + span').innerText(), 'Песо'); await shot(p, `38-bybit-swap-${k}`);
       await p.fill('#sheet [name=toAmount]', '150000'); await p.click('#sheet [type=submit]'); await p.locator('#sheet', { hasText: 'Всё сошлось' }).waitFor();
       // ключ переживает перезапуск, на диске и в общих данных его нет открыто; повтор не создаёт вторую сверку
-      await shutAll(p); const kept = JSON.stringify(await savedItems(p)); assert.doesNotMatch(kept, /SECRET1|KEY1|777/); assert.match(await main(p), /Ключ Bybit действует до 2 января/);
+      await shutAll(p); const kept = JSON.stringify(await savedItems(p)); assert.doesNotMatch(kept, /SECRET1|KEY1|MEMBER1/); assert.match(await main(p), /Ключ Bybit действует до 2 января/);
       const disk = await p.evaluate(async () => { const db = await new Promise((ok) => { indexedDB.databases().then(([d]) => { const q = indexedDB.open(d.name); q.onsuccess = () => ok(q.result); }); }); const all = []; for (const n of db.objectStoreNames) all.push(await new Promise((ok) => { const q = db.transaction(n).objectStore(n).getAll(); q.onsuccess = () => ok(q.result); })); return JSON.stringify(all); });
       assert.doesNotMatch(disk, /SECRET1/);
       bybit.list.push(move('3', '2026-12-25', 'O', '7', 'P2P')); bybit.balance = '33';

@@ -101,3 +101,9 @@ test('несколько дат и сумм: день проведения и с
   assert.deepEqual([table.names[table.cols.date], table.names[table.cols.amount]], ['FECHA DE APROBACIÓN', 'MONTO NETO']);
   assert.deepEqual(parts[0].lines.slice(-2), [{ date: '2026-12-28', amount: 100, text: 'Pago aprobado, Código QR' }, { date: '2026-12-29', amount: 99, text: 'Pago aprobado' }]);
 });
+test('номера в столбце Reference — не описание, одинаковая валюта к описанию не добавляется', async () => {
+  const row = (i, kind, unit) => `2026-12-${10 + i}T10:00:00.000-03:00,${1000 + i},${kind},-${100 + i}.00,${unit},48d7fcf1-24fd-4b6b-b612-${100000 + i},ARS`;
+  const text = `APPROVAL DATE,SOURCE ID,TRANSACTION TYPE,SETTLEMENT NET AMOUNT,SUB UNIT,EXTERNAL REFERENCE,SETTLEMENT CURRENCY,TRANSACTION CURRENCY\n${Array.from({ length: 20 }, (_, i) => `${row(i, i === 3 ? 'PAYOUTS' : 'Approved payment', i === 3 ? '' : 'QR Code')},ARS`).join('\n')}`;
+  const { parts } = await read(text);
+  assert.deepEqual([parts[0].currency, parts[0].lines.length], ['ARS', 20]); assert.deepEqual([...new Set(parts[0].lines.map((l) => l.text))].sort(), ['Approved payment, QR Code', 'PAYOUTS']);
+});

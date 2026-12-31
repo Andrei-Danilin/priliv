@@ -3,7 +3,7 @@ import * as D from '../js/domain.js'; import * as R from '../js/reconcile.js'; i
 
 const own = { key: 'k1', secret: 's1' };
 const at = (date, h = 12) => String(new Date(`${date}T${String(h).padStart(2, '0')}:00:00`).getTime() / 1000);
-const move = (id, date, dir, amt, type, o = {}) => ({ memberId: '777', currency: 'USDT', ioDirection: dir, txnAmt: amt, createTime: at(date), showBusiTypeEn: type, descriptionEn: type, currcCursor: id, ...o });
+const move = (id, date, dir, amt, type, o = {}) => ({ memberId: 'MEMBER1', currency: 'USDT', ioDirection: dir, txnAmt: amt, createTime: at(date), showBusiTypeEn: type, descriptionEn: type, currcCursor: id, ...o });
 /** Подменяет сеть. answers(url) → тело или undefined. */
 const net = async (answers, run) => {
   const [real, asked] = [globalThis.fetch, []];
@@ -55,7 +55,7 @@ test('движения: недели, страницы, без повторов,
   }, () => readBybit(own, { USDT: day(-10) }));
   assert.equal(expires, '2027-03-20'); assert.equal(coins.USDT.closing, 150.5);
   assert.deepEqual(coins.USDT.lines, [{ date: day(-9), amount: 250.5, text: 'Deposit' }, { date: day(-1), amount: -100, text: 'Withdraw' }]);
-  assert.equal(coins.USDT.raw.moves.length, 3); assert.doesNotMatch(JSON.stringify(coins), /777|memberId/); assert.ok(asked.some((x) => x.url.searchParams.get('cursor') === 'next'));
+  assert.equal(coins.USDT.raw.moves.length, 3); assert.doesNotMatch(JSON.stringify(coins), /MEMBER1|memberId/); assert.ok(asked.some((x) => x.url.searchParams.get('cursor') === 'next'));
 });
 test('непонятное движение или нет остатка — не загружаем ничего', async () => {
   assert.equal(lineOf(move('1', '2026-12-01', '?', '5', 'x')), null); assert.equal(lineOf(move('1', '2026-12-01', 'I', 'много', 'x')), null);
