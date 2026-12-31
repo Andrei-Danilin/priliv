@@ -123,14 +123,15 @@ const alarms = (accounts, free) => {
 };
 /** Организация с несколькими счетами — строка с общей суммой, счета внутри скрыты, пока её не нажмут. Единственный счёт — сразу строкой. */
 const orgRow = (state, { service, accounts }, bal, kept, base) => {
-  if (accounts.length < 2) return accounts.map((a) => `<li>${accountRow(a, bal, kept, a.name, cashNote(service, a.name))}</li>`).join('');
+  const id = D.orgId({ service, accounts });
+  if (accounts.length < 2) return movable(id, `<li>${accountRow(accounts[0], bal, kept, accounts[0].name, cashNote(service, accounts[0].name))}</li>`);
   const rates = D.ratesOf(state);
   const free = (a) => bal[a.id] - (kept[a.id] ?? 0);
   const sums = accounts.map((a) => D.convert(free(a), a.currency, base, rates));
   const total = sums.includes(null) ? '<small>нет курса</small>' : about(sums.reduce((x, y) => x + y, 0), base);
-  const inner = [...accounts.map((a) => accountRow(a, bal, kept, inBank(service, a))), `<button class="row" data-act="bank" data-id="${esc(service.id)}" aria-label="Изменить остатки и валюты: ${esc(service.name)}"><span class="main link">Изменить остатки и валюты</span></button>`];
-  return `<li>${fold(`org-${service.id}`, `<span class="main">${esc(service.name)}${cashNote(service, service.name)}<small>${[...new Set(accounts.map((a) => esc(a.currency)))].join(', ')}</small>${alarms(accounts, free)}</span><span class="amt">${total}</span>`,
-    `<ul class="rows inner">${inner.map((x) => `<li>${x}</li>`).join('')}</ul>`, false, 'bank')}</li>`;
+  const inner = [...accounts.map((a) => movable(a.id, `<li>${accountRow(a, bal, kept, inBank(service, a))}</li>`)), `<li><button class="row" data-act="bank" data-id="${esc(service.id)}" aria-label="Изменить остатки и валюты: ${esc(service.name)}"><span class="main link">Изменить остатки и валюты</span></button></li>`];
+  return movable(id, `<li>${fold(`org-${service.id}`, `<span class="main">${esc(service.name)}${cashNote(service, service.name)}<small>${[...new Set(accounts.map((a) => esc(a.currency)))].join(', ')}</small>${alarms(accounts, free)}</span><span class="amt">${total}</span>`,
+    rows(`org-${id}`, inner, { cls: 'rows inner', must: inner.map(() => true), drag: 'accounts' }), false, 'bank')}</li>`);
 };
 export const home = (app) => {
   const { state, today, months, ai } = app;
@@ -152,7 +153,7 @@ export const home = (app) => {
     ${noticeBlock(app, f)}
     <section>
       <div class="titled"><h2>Счета</h2><button class="link strong" data-act="account" aria-label="Добавить счёт">Добавить</button></div>
-      ${rows('accounts', D.accountGroups(state).map((g) => orgRow(state, g, bal, kept, f.base)))}
+      ${rows('accounts', D.accountGroups(state).map((g) => orgRow(state, g, bal, kept, f.base)), { drag: 'accounts' })}
       ${app.demo ? '' : '<button class="btn ghost" data-act="statements">Сверить с банком</button>'}
       <button class="btn ghost" data-act="watch">Обмен данными и риски</button>
     </section>
