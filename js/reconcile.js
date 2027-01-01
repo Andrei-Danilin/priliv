@@ -1,13 +1,12 @@
 // Сверка счёта с выпиской: что сошлось, чего нет в приложении, чего нет в банке и почему отличается остаток. Без DOM и сети.
 // Выписка — запись doc. Пока сверка открыта (open), в lines лежат все её строки, после закрытия — только не расписанные.
 import * as D from './domain.js';
-import { compare } from './statement.js';
+import { compare, round } from './statement.js';
 import { SWAP } from './bybit.js';
 import { guessCategory } from './hints.js';
 
-const round = (v) => Math.round(v * 1e8) / 1e8 || 0;
 const total = (list) => round(list.reduce((s, x) => s + x.amount, 0));
-export const restId = (doc) => `rest-${doc.id}`;
+const restId = (doc) => `rest-${doc.id}`;
 const statementsOf = (state, accountId) => D.list(state, 'doc').filter((d) => d.kind === 'statement' && d.accountId === accountId && d.lines);
 /** Последняя закрытая сверка счёта, except — без этой выписки. */
 export const lastClosed = (state, accountId, except) => statementsOf(state, accountId).filter((d) => !d.open && d.id !== except).sort((a, b) => b.to.localeCompare(a.to))[0] ?? null;
@@ -17,7 +16,7 @@ export const openDocs = (state) => D.list(state, 'doc').filter((d) => d.kind ===
  * С какого дня считать строки: после прошлой сверки, а в первый раз — с первой операции счёта.
  * Раньше приложение счёт не вело, и те траты уже учтены в начальном остатке.
  */
-export const startOf = (state, doc) => {
+const startOf = (state, doc) => {
   if (doc.since) return doc.since;
   const last = lastClosed(state, doc.accountId, doc.id);
   if (last) return last.to;

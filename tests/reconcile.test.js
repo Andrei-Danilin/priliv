@@ -78,3 +78,17 @@ test('напоминание: только счета, которые уже с�
   assert.deepEqual(R.staleAccounts(s, '2027-02-01').map((x) => x.account.id), []); assert.deepEqual(R.staleAccounts(s, '2027-02-10').map((x) => [x.account.id, x.to]), [['a', '2026-12-31']]);
   assert.deepEqual(R.byCategory([{ amount: -5, category: 'Еда' }, { amount: -9 }, { amount: 2 }, { amount: -7, category: 'Еда' }]), [{ name: 'Еда', amount: -12, n: 2 }, { name: 'Непонятно что', amount: -9, n: 1 }, { name: 'Поступления', amount: 2, n: 1 }]);
 });
+test('комиссия перевода — отдельная строка банка: сходится, а пока банк её не показал, закрытие ничего не добавляет', () => {
+  const other = { id: 'b', type: 'account', name: 'Другой', currency: 'ARS', opening: 0 };
+  const move = { id: 'm', type: 'tx', kind: 'transfer', date: '2026-12-10', accountId: 'a', toAccountId: 'b', amount: 100, toAmount: 100, fee: 5 };
+  const shown = build(acc, other, move, doc([line('2026-12-10', -100, 'Перевод'), line('2026-12-10', -5, 'Комиссия')], { closing: 895 }));
+  const r = R.reconcile(shown, D.get(shown, 'd'), today);
+  assert.deepEqual([r.same.length, r.missing.length, r.extra.length, r.rest], [2, 0, 0, 0]);
+  assert.deepEqual(D.get(close(shown), 'd').lines, []);
+  // банк ещё не провёл ни перевод, ни комиссию
+  const late = close(build(acc, other, move, doc([], { closing: 1000 })));
+  assert.deepEqual([D.get(late, 'rest-d'), bal(late, today)], [null, 895]);
+  // комиссию списали с другого счёта: к этому она не относится
+  const far = build(acc, other, { ...move, feeAccountId: 'b' }, doc([line('2026-12-10', -100, 'Перевод')], { closing: 900 }));
+  assert.deepEqual([R.reconcile(far, D.get(far, 'd'), today).extra.length, R.reconcile(far, D.get(far, 'd'), today).rest], [0, 0]);
+});

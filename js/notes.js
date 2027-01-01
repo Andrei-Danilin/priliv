@@ -43,7 +43,7 @@ const linked = (state, i, fields) => fields.map((f) => D.get(state, i[f])).filte
 const uniq = (names) => [...new Set(names)];
 
 /** К чему относится запись: запись плана, операция, счёт или банк (сервис). Чек к операции из плана лежит вместе с этой записью плана. Своей ссылки нет — та, что у документа. */
-export const aboutOf = (state, item) => {
+const aboutOf = (state, item) => {
   if (item.type === 'service') return item;
   // Счёт назван так же, как его банк: одна группа, а не две с одинаковым заголовком
   const account = (a) => { const bank = D.get(state, a?.serviceId); return bank && bank.name === a.name ? bank : a; };

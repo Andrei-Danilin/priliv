@@ -25,7 +25,7 @@ const spare = (app, id, kind) => {
   const active = D.activeRules(app.state, app.today); const of = D.grouper(app.state);
   return D.list(app.state, 'rule').filter((r) => (kind ? r.kind === kind && !of(r) : r.kind !== 'transfer' && of(r) !== id) && active.has(r.id)).sort((a, b) => a.name.localeCompare(b.name));
 };
-const pickRules = ({ state, today }, list) => rows('group-take', list.map((r, i) => `<li><label class="row pick"><input type="checkbox" name="take${i}"><span class="main">${esc(r.name)}<small>${[D.groupName(state, r.groupId), ruleNote(state, r)].filter(Boolean).join(', ')}</small></span><span class="amt ${r.kind}">${amount(r, today)}</span></label></li>`));
+const pickRules = ({ state, today }, list) => rows('group-take', list.map((r, i) => `<li><label class="row pick"><input type="checkbox" name="take${i}"><span class="main">${esc(r.name)}<small>${[esc(D.groupName(state, r.groupId)), ruleNote(state, r)].filter(Boolean).join(', ')}</small></span><span class="amt ${r.kind}">${amount(r, today)}</span></label></li>`));
 const taken = (v, list) => list.filter((r, i) => v[`take${i}`]).map((r) => r.id);
 
 // ---------- новая группа ----------

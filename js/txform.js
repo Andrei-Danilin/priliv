@@ -88,7 +88,7 @@ const exchangeBlock = (state, { linked, sample, cur, nameOf }) => {
     if (v.exFrom === v.accountId) throw new Error('Обмен: выбери два разных счёта');
     const { sent, got } = x;
     if (!(sent > 0 && got > 0)) throw new Error('Обмен: укажи курс или сколько отдал и получил');
-    const cut = (n) => Math.round(n * 1e8) / 1e8;
+    const cut = D.round8;
     const [amount, toAmount] = [cut(sent), cut(got)];
     if (!(amount > 0 && toAmount > 0)) throw new Error('Обмен: сумма слишком маленькая');
     return D.exchangeTx(state, linked, { id: uid(), date: v.date, accountId: v.exFrom, toAccountId: accountId, toCurrency: cur(v.accountId), amount, toAmount, route: v.exRoute });

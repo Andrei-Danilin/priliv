@@ -1,6 +1,9 @@
 // Разбор выписки CSV: кодировка, разделитель, столбцы, даты и суммы. Чистые функции без DOM и сети.
-import { addDays, canPay, diffDays, list, pending } from './domain.js';
-import { isLike } from './link.js';
+import { addDays, canPay, diffDays, feeDebit, list, pending, round8 } from './domain.js';
+import { isLike, near } from './link.js';
+
+/** Сумма до восьми знаков, нечисло — ноль. */
+export const round = (v) => round8(v) || 0;
 
 /** Банки отдают UTF-8, UTF-16, а старые выгрузки — кириллицу или латиницу Windows. */
 export const decode = (bytes) => {
@@ -140,6 +143,8 @@ const extra = (data, cols) => {
   const used = new Set(Object.values(cols));
   return Array.from({ length: Math.max(...data.map((r) => r.length)) }, (_, i) => i).filter((i) => !used.has(i) && at(i).some(Boolean) && !at(i).some((s) => isDate(s) || isMoney(s)) && !most(at(i), isCode) && new Set(at(i)).size > 1);
 };
+/** Строка «Остаток на начало»: остаток есть, а суммы нет. Это не операция и не ошибка чтения. */
+export const isRest = (r, { amount, debit, credit, balance }) => isMoney(r[balance] ?? '') && ![amount, debit, credit].some((i) => i >= 0 && r[i]);
 /** Строки выписки со знаком: плюс — пришло, минус — списано. bad — строки, которые прочитать не удалось. balance — остаток после строки. */
 export const lines = ({ data }, { cols, order, flip }) => {
   const cell = (r, i) => (i >= 0 ? r[i] ?? '' : '');
@@ -149,11 +154,11 @@ export const lines = ({ data }, { cols, order, flip }) => {
   const say = (r) => tidy([cell(r, cols.text), ...more.map((i) => cell(r, i)).filter((s) => s && !s.includes('_'))].join(', ').replace(/\s+/g, ' ')).slice(0, 120);
   const out = []; let bad = 0;
   for (const r of data) {
-    if (VOID.test(cell(r, cols.state ?? -1).trim())) continue;
+    if (VOID.test(cell(r, cols.state ?? -1).trim()) || isRest(r, cols)) continue;
     const date = parseDate(cell(r, cols.date), order);
     let amount = cols.amount >= 0 ? parseMoney(cell(r, cols.amount), a) * (flip ? -1 : 1)
       : Math.abs(parseMoney(cell(r, cols.credit), c) || 0) - Math.abs(parseMoney(cell(r, cols.debit), d) || 0);
-    amount = Math.round((amount - Math.abs(parseMoney(cell(r, cols.fee ?? -1), f) || 0)) * 1e8) / 1e8;
+    amount = round8(amount - Math.abs(parseMoney(cell(r, cols.fee ?? -1), f) || 0));
     const balance = parseMoney(cell(r, cols.balance ?? -1), b);
     if (!date || !amount) { bad++; continue; }
     out.push({ date, amount, text: say(r), currency: cell(r, cols.currency).trim().toUpperCase(), ...(Number.isFinite(balance) && { balance }) });
@@ -161,7 +166,6 @@ export const lines = ({ data }, { cols, order, flip }) => {
   return { out, bad };
 };
 
-const near = (a, b, days) => Math.abs(diffDays(a, b)) <= days;
 /**
  * Сопоставляет строки с тем, что уже есть: twin — такая операция внесена (та же сумма, до 3 дней разницы),
  * due — ожидаемое событие плана (сумма в пределах 5 %, до 10 дней). Каждая запись подходит только одной строке.
@@ -174,9 +178,11 @@ export const compare = (state, account, rows, today) => {
     const key = `${t.splitId ?? t.id}|${t.date}`; const amount = t.kind === 'income' ? t.amount : -t.amount;
     whole.set(key, { t: whole.get(key)?.t ?? t, amount: (whole.get(key)?.amount ?? 0) + amount });
   }
+  // Отдельную комиссию перевода банк показывает своей строкой
   const moves = [...whole.values(), ...list(state, 'tx').filter((t) => t.kind === 'transfer').flatMap((t) => [
     ...(t.accountId === account.id ? [{ t, amount: -t.amount }] : []),
     ...(t.toAccountId === account.id ? [{ t, amount: t.toAmount }] : []),
+    ...(feeDebit(state, t)?.[0] === account.id ? [{ t, amount: -t.fee }] : []),
   ])];
   const last = rows.reduce((m, r) => (r.date > m ? r.date : m), today);
   const due = pending(state, today, addDays(last, 10)).filter((p) => !p.approx && canPay(state, p.rule, account.id) && p.rule.kind !== 'transfer' && p.rule.currency === account.currency);

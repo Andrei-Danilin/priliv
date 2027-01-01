@@ -1,10 +1,10 @@
 // Таблица банка → операции и остатки по валютам. Форматы не зашиты в код: столбцы находит приложение или агент,
 // а их названия запоминаются в записи format. Поэтому новый или переставленный столбец чтению не мешает. Без DOM и сети.
-import { decimalOf, detect, isDate, isMoney, lines, parseDate, parseMoney } from './statement.js';
+import { decimalOf, detect, isDate, isMoney, isRest, lines, parseDate, parseMoney, round } from './statement.js';
 import { plain } from './conflicts.js';
 
 /** Столбцы, которые запоминает формат. Без даты и суммы таблицу не прочитать. */
-export const ROLES = ['date', 'text', 'amount', 'debit', 'credit', 'currency', 'balance', 'fee', 'state'];
+const ROLES = ['date', 'text', 'amount', 'debit', 'credit', 'currency', 'balance', 'fee', 'state'];
 const whole = (c) => c.date >= 0 && (c.amount >= 0 || c.debit >= 0 || c.credit >= 0);
 
 /** Похожи ли названия столбцов: одно начинается с другого («Importe» и «Importe ARS») или отличается парой букв. */
@@ -39,7 +39,6 @@ const known = (rows, format) => {
   }
   return null;
 };
-const round = (v) => Math.round(v * 1e8) / 1e8 || 0;
 const CENT = 0.011;
 /** Остатки по столбцу «Остаток»: строки могут идти и от старых к новым, и наоборот. broken — остатки не сходятся со строками. */
 const chain = (rows) => {
@@ -107,7 +106,7 @@ const posted = (list) => {
 };
 /** Остаток, подписанный над таблицей или под ней: число справа от подписи или под ней. */
 const labelled = (rows, table, key) => {
-  const skip = new Set([...table.data, table.head >= 0 ? rows[table.head] : null]);
+  const skip = new Set([...table.data.filter((r) => !isRest(r, table.cols)), table.head >= 0 ? rows[table.head] : null]);
   for (const [i, r] of rows.entries()) {
     const at = skip.has(r) ? -1 : r.findIndex((c) => EDGE[key].test(c));
     if (at < 0) continue;
@@ -148,12 +147,18 @@ export const statements = (rows, table) => {
 /** Можно ли записывать без вопросов: всё прочитано, и строки сошлись с остатками. */
 export const sure = (table, { parts, bad }) => whole(table.cols) && !bad && parts.length > 0 && parts.every((p) => p.off === 0);
 
+/** За период операций не было: в файле только строки остатков. */
+export const isEmpty = ({ data, cols }, { parts, bad }) => !parts.length && !bad && data.every((r) => isRest(r, cols) && r.some((c) => EDGE.opening.test(c) || EDGE.closing.test(c)));
+
 /** Ответ агента о PDF или снимке → то же, что из таблицы. */
 export const fromPaper = (got) => {
   const list = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object') : []);
   const rows = list(got?.rows);
+  const balances = list(got?.balances);
+  // Остаток за период не изменился, значит операций и правда не было
+  if (!rows.length && balances.length && balances.every((b) => Number.isFinite(b.opening) && b.opening === b.closing)) return { bad: 0, parts: [] };
   if (!rows.length) throw new Error('Операций в выписке не нашлось');
-  const balances = list(got.balances); const code = (x) => String(x.currency ?? '').trim().toUpperCase();
+  const code = (x) => String(x.currency ?? '').trim().toUpperCase();
   const only = new Set([...rows, ...balances].map(code).filter(Boolean)).size === 1 ? [...rows, ...balances].map(code).find(Boolean) : '';
   const by = {}; let bad = 0;
   for (const r of rows) {

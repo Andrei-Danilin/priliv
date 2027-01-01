@@ -64,7 +64,7 @@ export const whoKit = (state, seeds = []) => {
     let full = amount; // сумма события целиком
     const read = (v) => sharePeople({ ids: picked.ids(v), mode: v[split] ?? mode, amount: D.parseNum(v[sumName]), own: chosen(v).map((i) => D.parseNum(v[own(i)])) });
     const text = (v) => { const { total } = read(v); return total === D.parseNum(v[sumName]) || Number.isNaN(total) ? v[sumName] : String(total).replace('.', ','); };
-    const write = (form, v, name, x) => { v[name] = form.elements[name].value = field(x > 0 ? Math.round(x * 1e8) / 1e8 : NaN); };
+    const write = (form, v, name, x) => { v[name] = form.elements[name].value = field(x > 0 ? D.round8(x) : NaN); };
     const turn = (form, v, m) => { v[split] = m; for (const r of form.querySelectorAll(`[name=${split}]`)) r.checked = r.value === m; };
     return {
       shown: mode === 'each' && people.length > 1 && amount > 0 ? amount / people.length : amount,
