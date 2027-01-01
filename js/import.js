@@ -3,7 +3,7 @@ import * as D from './domain.js';
 import { askAi, serviceOf } from './ai.js';
 import { LAYOUT, STATEMENT } from './tasks.js';
 import { paperType, readTables } from './table.js';
-import { doubts, fromLayout, fromPaper, learn, readTable, sample, statements, sure } from './formats.js';
+import { doubts, fromLayout, fromPaper, isEmpty, learn, readTable, sample, statements, sure } from './formats.js';
 import { lastClosed } from './reconcile.js';
 import { FILE_LIMIT, readSource, sha } from './files.js';
 import { filled, isCurrency, problems } from './schema.js';
@@ -24,13 +24,16 @@ const readFile = async (app, file, ask) => {
   if (mime) {
     if (!ask) throw new Error(`«${file.name}»: PDF и фото читает агент. Подключи его в настройках, вкладка «Данные», или выгрузи из банка Excel или CSV`);
     const got = await ask(STATEMENT, { bytes: source.bytes, mime });
-    return got && { source: { ...source, mime }, hash, byAgent: true, ...fromPaper(got) };
+    if (!got) return null;
+    const paper = fromPaper(got);
+    return paper.parts.length || paper.bad ? { source: { ...source, mime }, hash, byAgent: true, ...paper } : { empty: true };
   }
   const known = D.list(app.state, 'format');
   const full = (rows, table) => ({ rows, table, ...statements(rows, table) });
   const sheets = await readTables(source.bytes);
   const reads = sheets.flatMap((rows) => { const table = readTable(rows, known); return table ? [full(rows, table)] : []; }).sort((a, b) => b.table.data.length - a.table.data.length);
   let best = reads[0];
+  if (best && reads.every((r) => isEmpty(r.table, r))) return { empty: true };
   let byAgent = false; let trouble = '';
   if (ask && (!best || doubts(best))) {
     const rows = best?.rows ?? [...sheets].sort((a, b) => b.length - a.length)[0] ?? [];
@@ -112,6 +115,7 @@ export const importSheet = (app, accountId, done) => {
 const next = async (app, [read, ...rest], given, ids, form, done) => {
   if (!read) { done(ids); return; }
   if (read.again) { app.toast('Этот файл уже загружен', 4000); await next(app, rest, given, [...ids, ...read.again.map((d) => d.id)], form, done); return; }
+  if (read.empty) { app.toast(`«${read.name}»: операций за период не было, сверять нечего`, 5000); await next(app, rest, given, ids, form, done); return; }
   const go = (more, f) => next(app, rest, given, [...ids, ...more], f, done);
   const chosen = read.parts.map((part) => ({ part, accountId: accountFor(app.state, part, given, read.table?.format) }));
   if (read.table?.format && sure(read.table, read) && chosen.every((x) => x.accountId && !late(app.state, x.accountId, x.part))) {

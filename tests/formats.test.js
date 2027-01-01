@@ -101,6 +101,17 @@ test('несколько дат и сумм: день проведения и с
   assert.deepEqual([table.names[table.cols.date], table.names[table.cols.amount]], ['FECHA DE APROBACIÓN', 'MONTO NETO']);
   assert.deepEqual(parts[0].lines.slice(-2), [{ date: '2026-12-28', amount: 100, text: 'Pago aprobado, Código QR' }, { date: '2026-12-29', amount: 99, text: 'Pago aprobado' }]);
 });
+test('строка начального остатка — не операция, выписка без операций узнаётся', async () => {
+  const head = 'Date,Type,Description,Memo,Amount,Balance\n2026-11-01,,Opening balance,,,$50.00\n';
+  const { parts, bad, table } = await read(`${head}15/11/26,ACH,ACME LLC,Invoice 7,"$1,000.00","$1,050.00"\n18/11/26,Blockchain,TAaa...BBbb on tron,,-$600.00,$450.00\n`);
+  assert.deepEqual([bad, parts.map(brief)], [0, [['', 50, 450, 0, [1000, -600]]]]);
+  assert.ok(F.sure(table, { parts, bad })); assert.ok(!F.isEmpty(table, { parts, bad }));
+  // Строка пропала: остаток из первой строки это покажет
+  assert.equal((await read(`${head}18/11/26,Blockchain,TAaa...BBbb on tron,,-$600.00,$450.00\n`)).parts[0].off, -1000);
+  const none = await read(head); assert.ok(F.isEmpty(none.table, none));
+  assert.deepEqual(F.fromPaper({ rows: [], balances: [{ currency: 'USD', opening: 0, closing: 0 }] }), { bad: 0, parts: [] });
+  assert.throws(() => F.fromPaper({ rows: [], balances: [{ currency: 'USD', opening: 5, closing: 0 }] }), /не нашлось/);
+});
 test('номера в столбце Reference — не описание, одинаковая валюта к описанию не добавляется', async () => {
   const row = (i, kind, unit) => `2026-12-${10 + i}T10:00:00.000-03:00,${1000 + i},${kind},-${100 + i}.00,${unit},48d7fcf1-24fd-4b6b-b612-${100000 + i},ARS`;
   const text = `APPROVAL DATE,SOURCE ID,TRANSACTION TYPE,SETTLEMENT NET AMOUNT,SUB UNIT,EXTERNAL REFERENCE,SETTLEMENT CURRENCY,TRANSACTION CURRENCY\n${Array.from({ length: 20 }, (_, i) => `${row(i, i === 3 ? 'PAYOUTS' : 'Approved payment', i === 3 ? '' : 'QR Code')},ARS`).join('\n')}`;
