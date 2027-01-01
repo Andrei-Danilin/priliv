@@ -115,7 +115,7 @@ export default {
       await p.click('#sheet [data-x=ops]'); await S(p).waitFor({ state: 'hidden' }); assert.match(await text(), /Найдено: 2/); await p.click('main [data-act=findClear]');
       // запись из плана переходит в группу, лист обновляется
       await go('plan'); await plus(p, 'expense'); await p.fill('#sheet [name=name]', 'Школа'); await p.fill('#sheet [name=amount]', '200'); await save(p);
-      await openGroup('Ребёнок'); await tab(p, 'parts'); await p.click('#sheet [data-x=take]'); await p.locator('#sheet .pick', { hasText: 'Школа' }).click(); await p.click('#sheet [type=submit]'); await p.locator('#sheet [data-parts]', { hasText: 'Школа' }).waitFor(); await narrow(p, `94-group-parts-${k}`);
+      await openGroup('Ребёнок'); await tab(p, 'parts'); await p.click('#sheet [data-x=take]'); assert.match(await S(p).innerText(), /Скалодром <b>/); assert.equal(await p.locator('#sheet .pick b').count(), 0); await p.locator('#sheet .pick', { hasText: 'Школа' }).click(); await p.click('#sheet [type=submit]'); await p.locator('#sheet [data-parts]', { hasText: 'Школа' }).waitFor(); await narrow(p, `94-group-parts-${k}`);
       // внутренняя группа удалена: записи и операции остались уровнем выше
       await p.click('#sheet [data-g]'); assert.equal(await p.inputValue('#sheet [name=name]'), 'Скалодром <b>'); await p.click('#sheet [data-del]'); await p.click('#sheet [data-del]'); await p.locator('#sheet [data-parts]', { hasText: 'Занятия' }).waitFor(); await shutAll(p);
       const items = Object.values(await savedItems(p)).filter((i) => !i.deleted); const [g, ...rest] = items.filter((i) => i.type === 'group'); assert.deepEqual([g.name, rest.length], ['Ребёнок', 0]);

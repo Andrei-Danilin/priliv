@@ -16,7 +16,7 @@ const fromMs = (t) => new Date(t).toISOString().slice(0, 10);
 export const localToday = (now = new Date()) => `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 export const addDays = (s, n) => fromMs(ms(s) + n * DAY);
 export const diffDays = (a, b) => Math.round((ms(b) - ms(a)) / DAY);
-export const daysInMonth = (y, m) => new Date(Date.UTC(y, m, 0)).getUTCDate();
+const daysInMonth = (y, m) => new Date(Date.UTC(y, m, 0)).getUTCDate();
 export const monthOf = (s) => s.slice(0, 7);
 
 /** Прибавляет месяцы, сохраняя исходное число: 31 янв + 1 = 28 фев, + 2 = 31 мар. */
@@ -276,7 +276,7 @@ export const moveBalance = (state, accountId, by, { today, opening = false }, no
   const base = `adjust-${accountId}-${today}`;
   let id = base; let prev = get(state, id);
   for (let n = 2; prev && !(prev.accountId === accountId && prev.date === today && isBare(state, prev)); n++) { id = `${base}-${n}`; prev = get(state, id); }
-  const sum = Math.round(((prev ? signed(prev) : 0) + by) * 1e8) / 1e8;
+  const sum = round8((prev ? signed(prev) : 0) + by);
   if (!sum) return prev ? remove(state, id, now) : state;
   return put(state, { id, type: 'tx', kind: sum > 0 ? 'income' : 'expense', date: today, accountId, amount: Math.abs(sum), adjust: true, ...(sum < 0 && { category: ADJUST }) }, now);
 };
@@ -426,14 +426,15 @@ export const putAll = (state, items, now = Date.now()) => items.reduce((s, i) =>
 // ---------- люди: для кого ----------
 // Группа отвечает «на что», people — «для кого»: [{ id, amount }] — у каждого своя доля, [{ id }] — сумма общая на всех.
 // Запись при этом одна: один платёж, одна строка плана. Доли считаются от суммы записи, поэтому индексация растит и их.
-const cents = (v) => Math.round(v * 1e8) / 1e8;
+/** До восьми знаков: точнее суммы не бывают даже у криптовалют. + 0 убирает минус у нуля, NaN остаётся NaN. */
+export const round8 = (v) => Math.round(v * 1e8) / 1e8 + 0;
 /** Одна и та же сумма: разница только от округления. */
 export const near = (a, b) => Math.abs(a - b) <= Math.max(Math.abs(a), Math.abs(b)) * 1e-6;
 /** «Аня, Боря и Вера». */
 export const listNames = (names) => (names.length > 1 ? `${names.slice(0, -1).join(', ')} и ${names.at(-1)}` : names.join(''));
 export const persons = (state) => list(state, 'person').sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 /** Доли в новой сумме: 50 и 50 из 100 → 60 и 60 из 120. */
-export const fitPeople = (people, from, to) => (people?.some((p) => p.amount) && to > 0 && from > 0 && from !== to ? people.map((p) => ({ id: p.id, amount: cents((p.amount * to) / from) })) : people);
+export const fitPeople = (people, from, to) => (people?.some((p) => p.amount) && to > 0 && from > 0 && from !== to ? people.map((p) => ({ id: p.id, amount: round8((p.amount * to) / from) })) : people);
 /** Люди записи. Операция без своей отметки берёт их из записи плана, с долями от своей суммы. */
 export const peopleOf = (state, item) => {
   if (!item || item.kind === 'transfer') return undefined;
@@ -442,7 +443,7 @@ export const peopleOf = (state, item) => {
   return rule ? fitPeople(rule.people, rule.amount, item.amount) : undefined;
 };
 /** Сумма по тем, кому она досталась: [{ who: [id], amount }]. Пустой who — общее. Двое в who — потрачено на них вместе, на доли не делится. */
-export const shareOut = (state, item, amount = item.amount) => {
+const shareOut = (state, item, amount = item.amount) => {
   const people = peopleOf(state, item) ?? [];
   if (!people.some((p) => p.amount)) return [{ who: people.map((p) => p.id).sort(), amount }];
   const given = people.reduce((s, p) => s + p.amount, 0);
@@ -477,10 +478,10 @@ export const forWhom = (state, item, lost) => {
   return people.some((p) => p.amount) ? people.map((p) => `${personName(state, p.id, lost ?? 'удалённый человек')} ${p.amount}`).join('; ') : whoTitle(state, people.map((p) => p.id), lost);
 };
 /** Сумма поровну. Остаток от округления достаётся последнему. */
-export const evenly = (ids, amount) => {
+const evenly = (ids, amount) => {
   const step = amount >= ids.length ? 100 : 1e8;
   const part = Math.floor((amount / ids.length) * step + 1e-6) / step;
-  return ids.map((id, i) => ({ id, amount: i < ids.length - 1 ? part : cents(amount - part * (ids.length - 1)) }));
+  return ids.map((id, i) => ({ id, amount: i < ids.length - 1 ? part : round8(amount - part * (ids.length - 1)) }));
 };
 /** Итоги человека: только его доли. Общее с другими считается отдельно. */
 export const personStats = (state, id, today) => statsOf(state, today, (item, amount) => shareOut(state, item, amount).filter((x) => x.who.length === 1 && x.who[0] === id).reduce((s, x) => s + x.amount, 0));
@@ -540,7 +541,7 @@ export const removeGroup = (state, id, now = Date.now()) => {
 
 // ---------- доходы и декларации ----------
 /** За сколько дней до срока напоминать о декларации: раз в год и чаще. */
-export const FILING_DAYS = 30;
+const FILING_DAYS = 30;
 const PERIOD_DAYS = 10;
 const STEP = { month: 1, quarter: 3 };
 /** Сроки одной декларации: [{ year, month, date }]. month — первый месяц периода, у годовой его нет. Повторяющиеся — до to и ещё ближайший после today. */
@@ -600,7 +601,7 @@ export const declarations = (state, today, to = addDays(today, FILING_DAYS)) => 
 export const incomeGaps = (tx) => [!tx.origin && 'origin', !tx.proof && 'proof', !tx.declarationIds?.length && 'declarations'].filter(Boolean);
 
 /** Документы о начальном остатке, которые не удалены. */
-export const openingDocs = (state, account) => (account.proofIds ?? []).map((id) => get(state, id)).filter((d) => d?.type === 'doc');
+const openingDocs = (state, account) => (account.proofIds ?? []).map((id) => get(state, id)).filter((d) => d?.type === 'doc');
 /** 'proved' — есть документ, 'legal' — только отметка владельца, 'none' — ничего. */
 export const openingState = (state, account) => (account.proof || openingDocs(state, account).length ? 'proved' : account.openingLegal ? 'legal' : 'none');
 
@@ -744,7 +745,7 @@ const unpaid = (rule, date, paid = new Set()) => {
   const gone = (people ?? []).filter((p) => paid.has(p.id));
   if (!gone.length) return { amount: full, people };
   const rest = people.filter((p) => !paid.has(p.id));
-  const amount = cents(full - gone.reduce((s, p) => s + (p.amount ?? 0), 0));
+  const amount = round8(full - gone.reduce((s, p) => s + (p.amount ?? 0), 0));
   return { amount: rest.length || amount > full * 1e-6 ? amount : 0, people: rest.length ? rest : undefined };
 };
 /** Сумма и люди события плана: у оплаченного не за всех — только оставшиеся. */
@@ -958,7 +959,7 @@ export const budgetMonth = (state, rule, month, today) => {
 };
 
 /** Средняя нагрузка правила в месяц, в валюте правила. */
-export const monthlyAmount = (rule) => {
+const monthlyAmount = (rule) => {
   if (rule.freq === 'once') return 0;
   if (rule.freq === 'week') return (rule.amount * 52) / 12 / (rule.interval || 1);
   return rule.amount / (rule.interval || 1);
@@ -1291,7 +1292,7 @@ export const routeStats = (state) => {
 
 // ---------- тарифы переводов ----------
 /** Тарифы для пары счетов. Привязанные к сервису точнее общих, поэтому идут первыми. */
-export const routesFor = (state, fromId, toId) => {
+const routesFor = (state, fromId, toId) => {
   const a = get(state, fromId); const b = get(state, toId);
   if (!a || !b) return [];
   const exact = (r) => !!r.fromServiceId + !!r.toServiceId;
@@ -1355,7 +1356,7 @@ export const dealRate = (sent, from, got, to, rates) => {
 // ---------- будущее уходит в план ----------
 // Операция — то, что уже случилось. Операция с будущей датой становится разовой записью плана.
 /** Чего нет среди полей плана: ждёт оплаты в rule.draft и подставляется в операцию. */
-export const DRAFT = ['origin', 'proof', 'declarationIds', 'withheld', 'taxRates', 'route', 'fee', 'feeCurrency', 'feeAccountId'];
+const DRAFT = ['origin', 'proof', 'declarationIds', 'withheld', 'taxRates', 'route', 'fee', 'feeCurrency', 'feeAccountId'];
 export const draftOf = (tx, keys = DRAFT) => {
   const kept = Object.fromEntries(keys.filter((k) => tx[k] !== undefined).map((k) => [k, tx[k]]));
   return Object.keys(kept).length ? { draft: kept } : {};

@@ -105,7 +105,7 @@ export const splitSheet = (app, tx, done) => {
       });
       const others = totals.slice(1).reduce((a, b) => a + b, 0);
       if (rest && target && tx.amount > others) {
-        who[0].set(form, Math.round((tx.amount - others) * 1e8) / 1e8);
+        who[0].set(form, D.round8(tx.amount - others));
         who[0].sync(Object.fromEntries(new FormData(form)), form, null, { cur });
         totals[0] = tx.amount - others;
       }

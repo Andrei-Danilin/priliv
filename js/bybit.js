@@ -2,7 +2,7 @@
 import * as D from './domain.js';
 
 /** У европейских счетов Bybit отдельный сайт со своими ключами. */
-export const SITES = { com: 'https://api.bybit.com', eu: 'https://api.bybit.eu' };
+const SITES = { com: 'https://api.bybit.com', eu: 'https://api.bybit.eu' };
 const UNKNOWN = 10003; // такого ключа на этом сайте нет
 const WINDOW = 10000; // мс: насколько запрос может опоздать
 const TIMEOUT = 30000;
@@ -96,7 +96,7 @@ const history = async (ask, from, now) => (await pagesOf(ask, '/v5/asset/funding
 const tradeLog = async (ask, from, now) => {
   try { return (await pagesOf(ask, '/v5/account/transaction-log', (a, b) => ({ accountType: 'UNIFIED', startTime: a * 1000, endTime: b * 1000, limit: 50 }), 'id', from, now)).sort((a, b) => a.transactionTime - b.transactionTime); } catch (e) { if (e.code !== DENIED) throw e; return null; }
 };
-const round = (v) => Math.round(v * 1e8) / 1e8 + 0; // + 0 убирает минус у нуля, NaN остаётся NaN
+const round = D.round8;
 /** Движение биржи → строка выписки. null — прочитать нельзя. */
 export const lineOf = (r) => {
   const amount = round(Math.abs(Number(r.txnAmt)) * ({ I: 1, O: -1 }[r.ioDirection] ?? NaN));
@@ -106,7 +106,7 @@ export const lineOf = (r) => {
 };
 const rowText = (r) => [...new Set([r.showBusiTypeEn, r.descriptionEn].filter(Boolean))].join(': ').replace(/\s+/g, ' ');
 /** Перекладывание между своими счетами на бирже: в остатке учтены все три, поэтому это не приход и не расход. */
-export const isInner = (r) => {
+const isInner = (r) => {
   const text = rowText(r);
   return (/\bearn\b/i.test(text) && !/interest|yield|bonus|reward|distribution/i.test(text)) || (/transfer/i.test(text) && /unified|trading|derivatives|spot/i.test(text));
 };
@@ -156,7 +156,7 @@ const SAVING = /^(FLEXIBLE_STAKING|FIXED_STAKING|FIXED_SAVING|ONCHAINEARN)_/;
  * Журнал торгового счёта → строки одной монеты. Earn и переводы с Funding уже учтены и пропускаются.
  * Перевод, которого в Funding нет, пришёл снаружи: например, пополнение сразу на торговый счёт. Исполнения одной заявки складываются.
  */
-export const tradeLines = (log, moves) => {
+const tradeLines = (log, moves) => {
   const inner = moves.filter(isInner).map((r) => ({ at: r.createTime * 1000, amount: -lineOf(r).amount }));
   const orders = new Map();
   for (const r of log) {

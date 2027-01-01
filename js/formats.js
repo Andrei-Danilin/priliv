@@ -1,10 +1,10 @@
 // Таблица банка → операции и остатки по валютам. Форматы не зашиты в код: столбцы находит приложение или агент,
 // а их названия запоминаются в записи format. Поэтому новый или переставленный столбец чтению не мешает. Без DOM и сети.
-import { decimalOf, detect, isDate, isMoney, isRest, lines, parseDate, parseMoney } from './statement.js';
+import { decimalOf, detect, isDate, isMoney, isRest, lines, parseDate, parseMoney, round } from './statement.js';
 import { plain } from './conflicts.js';
 
 /** Столбцы, которые запоминает формат. Без даты и суммы таблицу не прочитать. */
-export const ROLES = ['date', 'text', 'amount', 'debit', 'credit', 'currency', 'balance', 'fee', 'state'];
+const ROLES = ['date', 'text', 'amount', 'debit', 'credit', 'currency', 'balance', 'fee', 'state'];
 const whole = (c) => c.date >= 0 && (c.amount >= 0 || c.debit >= 0 || c.credit >= 0);
 
 /** Похожи ли названия столбцов: одно начинается с другого («Importe» и «Importe ARS») или отличается парой букв. */
@@ -39,7 +39,6 @@ const known = (rows, format) => {
   }
   return null;
 };
-const round = (v) => Math.round(v * 1e8) / 1e8 || 0;
 const CENT = 0.011;
 /** Остатки по столбцу «Остаток»: строки могут идти и от старых к новым, и наоборот. broken — остатки не сходятся со строками. */
 const chain = (rows) => {
