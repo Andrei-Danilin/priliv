@@ -1,6 +1,9 @@
 // Разбор выписки CSV: кодировка, разделитель, столбцы, даты и суммы. Чистые функции без DOM и сети.
-import { addDays, canPay, diffDays, feeDebit, list, pending } from './domain.js';
-import { isLike } from './link.js';
+import { addDays, canPay, diffDays, feeDebit, list, pending, round8 } from './domain.js';
+import { isLike, near } from './link.js';
+
+/** Сумма до восьми знаков, нечисло — ноль. */
+export const round = (v) => round8(v) || 0;
 
 /** Банки отдают UTF-8, UTF-16, а старые выгрузки — кириллицу или латиницу Windows. */
 export const decode = (bytes) => {
@@ -155,7 +158,7 @@ export const lines = ({ data }, { cols, order, flip }) => {
     const date = parseDate(cell(r, cols.date), order);
     let amount = cols.amount >= 0 ? parseMoney(cell(r, cols.amount), a) * (flip ? -1 : 1)
       : Math.abs(parseMoney(cell(r, cols.credit), c) || 0) - Math.abs(parseMoney(cell(r, cols.debit), d) || 0);
-    amount = Math.round((amount - Math.abs(parseMoney(cell(r, cols.fee ?? -1), f) || 0)) * 1e8) / 1e8;
+    amount = round8(amount - Math.abs(parseMoney(cell(r, cols.fee ?? -1), f) || 0));
     const balance = parseMoney(cell(r, cols.balance ?? -1), b);
     if (!date || !amount) { bad++; continue; }
     out.push({ date, amount, text: say(r), currency: cell(r, cols.currency).trim().toUpperCase(), ...(Number.isFinite(balance) && { balance }) });
@@ -163,7 +166,6 @@ export const lines = ({ data }, { cols, order, flip }) => {
   return { out, bad };
 };
 
-const near = (a, b, days) => Math.abs(diffDays(a, b)) <= days;
 /**
  * Сопоставляет строки с тем, что уже есть: twin — такая операция внесена (та же сумма, до 3 дней разницы),
  * due — ожидаемое событие плана (сумма в пределах 5 %, до 10 дней). Каждая запись подходит только одной строке.

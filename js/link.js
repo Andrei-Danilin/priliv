@@ -6,7 +6,7 @@ const DAYS = 10; // насколько день оплаты расходитс�
 const PART = 0.05; // и насколько сумма
 const NAME_DAYS = 31; // с тем же названием сумма может быть любой, а день — дальше
 const YEAR = 12;
-const near = (a, b, days) => Math.abs(D.diffDays(a, b)) <= days;
+export const near = (a, b, days) => Math.abs(D.diffDays(a, b)) <= days;
 const plain = (s) => (s ?? '').trim().toLowerCase().replaceAll('ё', 'е');
 
 /** Похожа ли оплата на событие плана p: тот же вид, близкие сумма (в валюте записи) и день. */

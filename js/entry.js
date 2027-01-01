@@ -21,7 +21,7 @@ export const sharePeople = ({ ids, mode, amount, own = [] }) => {
   if (!ids.length) return { total: amount };
   if (mode === 'own') return { total: amount, people: ids.map((id, i) => ({ id, amount: own[i] })) };
   if (ids.length < 2 || mode === 'all') return { total: amount, people: ids.map((id) => ({ id })) };
-  return { total: Math.round(amount * ids.length * 1e8) / 1e8, people: ids.map((id) => ({ id, ...(amount > 0 && { amount }) })) };
+  return { total: D.round8(amount * ids.length), people: ids.map((id) => ({ id, ...(amount > 0 && { amount }) })) };
 };
 /** Платят не за всех, кого ждёт план: доли остальных остаются в нём. due — люди события плана. */
 export const leftOut = (due, people) => (people?.length && due?.some((p) => p.amount) ? due.filter((p) => !people.some((x) => x.id === p.id)).map((p) => p.id) : []);
@@ -125,7 +125,7 @@ export const readTx = ({ state, tx, t, v, id, accountId, today, currencyOf }) =>
     if (!(got > 0)) throw new Error('Введи, сколько пришло');
     next.toAccountId = v.toAccountId;
     // Введённое записывается как есть, посчитанное по курсу округляется
-    next.toAmount = v.toAmount.trim() ? Math.round(got * 1e8) / 1e8 : tidy(got);
+    next.toAmount = v.toAmount.trim() ? D.round8(got) : tidy(got);
     if (v.route) next.route = v.route;
     const { inSent, fields, bad } = readFee(state, t, v, currencyOf);
     if (bad) throw new Error('Комиссия: введи число больше нуля');

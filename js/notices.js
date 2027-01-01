@@ -6,7 +6,7 @@ import { boxHead, rows } from './lists.js';
 import { openDocs, staleAccounts } from './reconcile.js';
 
 /** Столько идёт самый долгий перевод с запасом: о нехватке денег предупреждаем за две недели. */
-export const MONEY_DAYS = 14;
+const MONEY_DAYS = 14;
 const SPANS = [['week', 'Неделя'], ['month', 'Месяц'], ['two', '2 месяца']];
 const ends = (today) => ({ week: D.addDays(today, 7), month: D.addMonths(today, 1), two: D.addMonths(today, 2) });
 
