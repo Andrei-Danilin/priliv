@@ -140,6 +140,8 @@ const extra = (data, cols) => {
   const used = new Set(Object.values(cols));
   return Array.from({ length: Math.max(...data.map((r) => r.length)) }, (_, i) => i).filter((i) => !used.has(i) && at(i).some(Boolean) && !at(i).some((s) => isDate(s) || isMoney(s)) && !most(at(i), isCode) && new Set(at(i)).size > 1);
 };
+/** Строка «Остаток на начало»: остаток есть, а суммы нет. Это не операция и не ошибка чтения. */
+export const isRest = (r, { amount, debit, credit, balance }) => isMoney(r[balance] ?? '') && ![amount, debit, credit].some((i) => i >= 0 && r[i]);
 /** Строки выписки со знаком: плюс — пришло, минус — списано. bad — строки, которые прочитать не удалось. balance — остаток после строки. */
 export const lines = ({ data }, { cols, order, flip }) => {
   const cell = (r, i) => (i >= 0 ? r[i] ?? '' : '');
@@ -149,7 +151,7 @@ export const lines = ({ data }, { cols, order, flip }) => {
   const say = (r) => tidy([cell(r, cols.text), ...more.map((i) => cell(r, i)).filter((s) => s && !s.includes('_'))].join(', ').replace(/\s+/g, ' ')).slice(0, 120);
   const out = []; let bad = 0;
   for (const r of data) {
-    if (VOID.test(cell(r, cols.state ?? -1).trim())) continue;
+    if (VOID.test(cell(r, cols.state ?? -1).trim()) || isRest(r, cols)) continue;
     const date = parseDate(cell(r, cols.date), order);
     let amount = cols.amount >= 0 ? parseMoney(cell(r, cols.amount), a) * (flip ? -1 : 1)
       : Math.abs(parseMoney(cell(r, cols.credit), c) || 0) - Math.abs(parseMoney(cell(r, cols.debit), d) || 0);
