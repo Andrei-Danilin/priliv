@@ -5,7 +5,7 @@ import { esc, about, dayYear, field, freqText, money, plural } from './format.js
 import { low, words } from './notes.js';
 import { rows, tabs } from './lists.js';
 import { sheet, input, select, seg, showIf, uid, NUM } from './sheet.js';
-import { groupInput, readGroup } from './parts.js';
+import { groupField } from './parts.js';
 import { whoKit } from './who.js';
 
 const sign = { income: '+', expense: '−' };
@@ -17,6 +17,7 @@ export const arrangeSheet = (app, keep = {}) => {
   const all = [...free.tx, ...free.rule];
   const kit = whoKit(state);
   const who = kit.picker({});
+  const groups = groupField(state, keep.group);
   const marked = new Set();
   const nameOf = (i) => (i.type === 'rule' ? i.name : D.itemName(i));
   const about1 = (i) => (i.type === 'rule' ? [freqText(i), i.category] : [dayYear(i.date), i.category !== nameOf(i) && i.category, D.get(state, i.accountId)?.name]).filter(Boolean).join(', ');
@@ -30,8 +31,8 @@ export const arrangeSheet = (app, keep = {}) => {
   const panel = (type) => `<div data-list="${type}">${body(type, keep.q ?? '')}</div>`;
   const s = sheet({
     title: 'Группы и люди', save: 'Разложить',
-    body: !all.length ? '<p class="note">Все записи уже в группах.</p>' : `<p class="note">Отметь записи, впиши группу или людей. Суммы и остатки не изменятся.</p>
-      ${groupInput(state, keep.group)}
+    body: !all.length ? '<p class="note">Все записи уже в группах.</p>' : `<p class="note">Отметь записи, выбери группу или людей. Суммы и остатки не изменятся.</p>
+      ${groups.html}
       ${who.wrap(`<div data-even>${seg('even', [['1', 'Каждому поровну'], ['', 'На всех вместе']], '1')}</div>`)}
       <p class="lead" data-count role="status"></p>
       ${input('Найти', 'q', keep.q, 'type="search" autocomplete="off" autocapitalize="off" enterkeyhint="search" placeholder="Название, категория, счёт"')}
@@ -49,8 +50,8 @@ export const arrangeSheet = (app, keep = {}) => {
       if (!marked.size) throw new Error('Отметь хотя бы одну запись');
       who.check(v);
       const ids = who.ids(v);
-      const group = readGroup(state, v.group);
-      if (!group.id && !ids.length) throw new Error('Впиши группу или отметь людей');
+      const group = groups.read(v);
+      if (!group.id && !ids.length) throw new Error('Выбери группу или отметь людей');
       app.commit((x) => D.arrange(D.putAll(x, [...group.add, ...kit.added(ids)]), [...marked], { groupId: group.id, who: ids, even: !!v.even }), `Разложено: ${marked.size}`);
       arrangeSheet(app, { group: v.group, q: v.q });
       return false;
@@ -59,6 +60,7 @@ export const arrangeSheet = (app, keep = {}) => {
   if (keep.group !== undefined || !all.length) s.form.querySelector('[data-close]').textContent = 'Закрыть';
   if (!all.length) { s.form.querySelector('[type=submit]').hidden = true; return s; }
   who.bind(s.form);
+  groups.bind(s.form);
   s.form.elements.q.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } }); // поиск, а не сохранение
   s.form.addEventListener('click', (e) => {
     const type = e.target.closest('[data-all]')?.dataset.all;
@@ -81,12 +83,13 @@ export const splitSheet = (app, tx, done) => {
   const ids = [tx.id, ...Array.from({ length: PARTS - 1 }, uid)];
   const kit = whoKit(state);
   const who = ids.map((_, n) => kit.block({ key: String(n), field: `amount${n}`, together: n > 0, ...(!n && { people: tx.people, amount: tx.amount }) }));
+  const groups = ids.map((_, n) => groupField(state, D.groupName(state, tx.groupId), `group${n}`));
   let open = 2;
   let rest = true; // первая часть — всё, что не ушло в остальные, пока её сумму не вписали руками
   const part = (n) => `<fieldset class="part" data-part="${n}"><legend>Часть ${n + 1}</legend>
     ${input('Что', `note${n}`, n ? '' : tx.note, `maxlength="120" autocomplete="off" placeholder="${n ? 'Такси' : 'Занятия'}"`)}
     <div class="two even">${input('<i data-sumname>Сумма</i>', `amount${n}`, n ? '' : field(who[0].shown), `${NUM} placeholder="0"`)}${tx.kind === 'expense' ? select('Категория', `category${n}`, cats.map((c) => [c, c]), tx.category ?? 'Другое') : ''}</div>
-    ${groupInput(state, D.groupName(state, tx.groupId), { name: `group${n}`, list: !n })}${who[n].html}</fieldset>`;
+    ${groups[n].html}${who[n].html}</fieldset>`;
   const sum = (v, n) => D.parseNum(who[n].read(v).amount);
   const s = sheet({
     title: 'На части', save: 'Разделить',
@@ -118,7 +121,7 @@ export const splitSheet = (app, tx, done) => {
         if (n && !v[`amount${n}`].trim() && !v[`note${n}`].trim()) return [];
         const amount = sum(v, n);
         if (!(amount > 0)) throw new Error(`Часть ${n + 1}: введи сумму больше нуля`);
-        const group = readGroup(known, v[`group${n}`], tx.groupId); // одинаковая новая группа в двух частях — одна группа
+        const group = groups[n].read(v, tx.groupId, known); // одинаковая новая группа в двух частях — одна группа
         known = D.putAll(known, group.add); add.push(...group.add);
         return [{ id, amount, ...filled({ note: v[`note${n}`].trim(), category: v[`category${n}`], groupId: group.id }), ...(who[n].read(v).people && { people: who[n].read(v).people }) }];
       });
@@ -128,7 +131,7 @@ export const splitSheet = (app, tx, done) => {
       done();
     },
   });
-  for (const w of who) w.bind(s.form);
+  for (const x of [...who, ...groups]) x.bind(s.form);
   s.form.querySelector('[data-morepart]').onclick = () => { open += 1; s.form.dispatchEvent(new Event('input')); s.form.elements[`note${open - 1}`].focus(); };
   return s;
 };

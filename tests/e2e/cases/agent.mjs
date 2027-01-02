@@ -3,14 +3,14 @@ import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import { deriveVault, seal, open } from '../../../js/crypto.js';
 import { emptyState, put } from '../../../js/domain.js';
-import { plus, NEW_ACC, addPaper, giveKey, mk, shot, S, shutAll, save, PW, fresh, acc, main, pick, savedItems, narrow, gh, gemini, claude, U, reset } from '../kit.mjs';
+import { choose, plus, NEW_ACC, addPaper, giveKey, mk, shot, S, shutAll, save, PW, fresh, acc, main, pick, savedItems, narrow, gh, gemini, claude, U, reset } from '../kit.mjs';
 
 export default {
   'база знаний: запись, поиск, переход в другие разделы': async () => {
     const p = await fresh(); const found = () => p.locator('#sheet [data-found]').innerText();
     await acc(p, 'Счёт А', '100'); await p.click('.book'); assert.match(await found(), /Запиши сюда/);
     await p.click('#sheet [data-new]'); await p.click('#sheet [type=submit]'); await p.locator('#sheet .err', { hasText: 'Заголовок' }).waitFor();
-    await p.fill('#sheet [name=name]', '<b>Комиссии</b> биржи'); assert.equal(await p.getAttribute('#sheet [name=text]', 'maxlength'), '4000'); await p.fill('#sheet [name=text]', 'Вывод стоит дороже ввода'); await p.fill('#sheet [name=topic]', 'Моя тема');
+    await p.fill('#sheet [name=name]', '<b>Комиссии</b> биржи'); assert.equal(await p.getAttribute('#sheet [name=text]', 'maxlength'), '4000'); await p.fill('#sheet [name=text]', 'Вывод стоит дороже ввода'); await choose(p, 'Моя тема', 'topic');
     await p.selectOption('#sheet [name=target]', { label: 'Счёт: Счёт А' }); await p.fill('#sheet [name=to]', '2026-12-01'); await p.fill('#sheet [name=source]', 'https://example.com/x');
     await p.click('#sheet summary'); await p.fill('#sheet [name=page]', '7'); await p.fill('#sheet [name=quote]', 'Комиссия за вывод'); await p.click('#sheet [type=submit]');
     await p.locator('#sheet h2', { hasText: 'База знаний' }).waitFor(); assert.match(await found(), /Счёт А[^]*<b>Комиссии<\/b> биржи[^]*было верно до/);
@@ -119,7 +119,7 @@ export default {
       await papers(); await p.click('#sheet [data-new=csv]'); await p.setInputFiles('#sheet [name=files]', { name: 'b.csv', mimeType: 'text/csv', buffer: Buffer.from('Nro;Alta;Que;Sale;Entra;Queda\n1;14/12/2026;Kiosco;10,00;;990,00\n2;15/12/2026;Cobro;;30,00;1.020,00\n') }); await go(); await title('Проверь выписку');
       assert.match(await p.locator('[data-verdict]').innerText(), /сошлись[\s\S]*Прочитал агент/); assert.match(await p.locator('#sheet [data-parts]').innerText(), /−10 USD[\s\S]*\+30 USD/); assert.match(JSON.stringify(gemini.asked.at(-1)), /Entra/); await shutAll(p);
       // тариф по ссылке: заполняет форму, сохраняет владелец
-      await p.click('.gear'); await p.click('#sheet [data-x=tariffs]'); await p.click('#sheet [data-new]'); await p.fill('#sheet [name=name]', 'Обмен'); assert.match(await p.locator('#sheet [data-hint]').innerText(), /^Gemini откроет страницу/); await p.fill('#sheet [name=source]', 'сайт банка'); await p.click('#sheet [data-fill]'); await err(/Вставь в «Источник» ссылку/);
+      await p.click('.gear'); await p.click('#sheet [data-x=tariffs]'); await p.click('#sheet [data-new]'); await choose(p, 'Обмен', 'name'); assert.match(await p.locator('#sheet [data-hint]').innerText(), /^Gemini откроет страницу/); await p.fill('#sheet [name=source]', 'сайт банка'); await p.click('#sheet [data-fill]'); await err(/Вставь в «Источник» ссылку/);
       gemini.answer = { found: true, feePct: 0.125, feeFixed: 2, feeCurrency: 'USD', markupPct: null, min: 10, max: null, daysMin: null, daysMax: null, quote: 'Fee <i>0.125% + 2 USD</i>' };
       await p.fill('#sheet [name=source]', 'https://example.com/fees'); await p.click('#sheet [data-fill]'); await p.locator('#sheet [data-hint]', { hasText: 'Заполнено' }).waitFor(); assert.match(await p.locator('#sheet [data-hint]').innerText(), /<i>0\.125% \+ 2 USD<\/i>/);
       assert.deepEqual([await p.inputValue('#sheet [name=feePct]'), await p.inputValue('#sheet [name=feeFixed]'), await p.inputValue('#sheet [name=min]'), await p.inputValue('#sheet [name=markupPct]')], ['0,125', '2', '10', '']);

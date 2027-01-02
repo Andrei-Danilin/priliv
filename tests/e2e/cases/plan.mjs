@@ -1,7 +1,7 @@
 // План, цели, группы, напоминания.
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
-import { plus, NEW_ACC, tab, mk, shot, S, shutAll, save, fresh, acc, main, pick, restore, savedItems, narrow, U } from '../kit.mjs';
+import { choose, plus, NEW_ACC, tab, mk, shot, S, shutAll, save, fresh, acc, main, pick, restore, savedItems, narrow, U } from '../kit.mjs';
 
 export default {
   'порядок: перетаскивание мышкой и пальцем, прокрутка, сохранение': async () => {
@@ -97,7 +97,7 @@ export default {
       await go('plan'); await tab(p, 'expense'); await p.click(`${E} [data-act=group][data-kind=expense]`);
       await p.click('#sheet [type=submit]'); await p.locator('#sheet .err', { hasText: 'Название' }).waitFor();
       await p.fill('#sheet [name=name]', 'Скалодром <b>'); await p.click('#sheet [type=submit]'); await p.locator('#sheet .err', { hasText: 'хотя бы одну часть' }).waitFor();
-      await p.fill('#sheet [name=parent]', 'Ребёнок'); await p.fill('#sheet [name=name0]', 'Занятия'); await p.fill('#sheet [name=amount0]', '60'); await p.fill('#sheet [name=start0]', '2027-01-05');
+      await choose(p, 'Ребёнок', 'parent'); await p.fill('#sheet [name=name0]', 'Занятия'); await p.fill('#sheet [name=amount0]', '60'); await p.fill('#sheet [name=start0]', '2027-01-05');
       await p.fill('#sheet [name=name1]', 'Такси'); await p.click('#sheet [type=submit]'); await p.locator('#sheet .err', { hasText: 'Такси: введи сумму' }).waitFor();
       await p.fill('#sheet [name=amount1]', '12'); await p.locator('#sheet [data-part="1"] .check').click(); assert.match(await p.locator('#sheet [data-total]').innerText(), /≈ −112 USD в месяц/);
       await p.click('#sheet [data-morepart]'); assert.ok(await p.locator('#sheet [name=name2]').isVisible()); await narrow(p, `90-group-new-${k}`); await save(p);
@@ -108,7 +108,7 @@ export default {
       // оплата попадает в группу сама
       await go('home'); assert.match(await text(), /Такси[\s\S]*Ребёнок \/ Скалодром <b>/); await p.locator('main .due', { hasText: 'Такси' }).first().locator('.tick-btn').click(); assert.match(await p.locator('#sheet [data-group]').innerText(), /Группа: Ребёнок \/ Скалодром/); await p.fill('#sheet [name=amount]', '13'); await save(p);
       // трата не из плана — выбором
-      await p.click('[data-act=add]'); await p.fill('#sheet [name=amount]', '7'); await p.fill('#sheet [name=note]', 'Скальники'); await p.fill('#sheet [name=group]', 'Ребёнок'); await save(p);
+      await p.click('[data-act=add]'); await p.fill('#sheet [name=amount]', '7'); await p.fill('#sheet [name=note]', 'Скальники'); await choose(p, 'Ребёнок'); await save(p);
       await go('ops'); await p.click('main [data-k=month]'); assert.match(await text(), /Ребёнок\s*−20 USD[\s\S]*Скалодром <b>\s*−13 USD[\s\S]*Такси[\s\S]*Скальники/); await fits(`92-group-ops-${k}`); await p.click('main [data-act=by][data-k=""]');
       // итоги и операции группы
       await go('plan'); await openGroup('Ребёнок'); await tab(p, 'sums'); assert.match(await S(p).innerText(), /≈ −112 USD[\s\S]*Декабрь[\s\S]*−20 USD/); await narrow(p, `93-group-sums-${k}`);

@@ -1,6 +1,6 @@
 // Счета, банки, наличные, документы счёта.
 import assert from 'node:assert/strict';
-import { plus, NEW_ACC, addPaper, tab, shot, S, shutAll, save, fresh, acc, main, delAcc, pick, savedItems, restore, narrow, openOrg } from '../kit.mjs';
+import { choose, plus, NEW_ACC, addPaper, tab, shot, S, shutAll, save, fresh, acc, main, delAcc, pick, savedItems, restore, narrow, openOrg } from '../kit.mjs';
 
 export default {
   'порядок счетов: организации и счета внутри перетаскиваются, порядок остаётся': async () => {
@@ -25,11 +25,11 @@ export default {
     await p.selectOption('#sheet [name=country]', 'BR'); await submit(); assert.match(await S(p).innerText(), /Сервис <b>[\s\S]*Бразилия[\s\S]*0 счетов/); await shutAll(p);
     await p.locator('main [data-act=account]', { hasText: 'Один' }).click(); await p.selectOption('#sheet [name=serviceId]', { label: 'Сервис <b>' }); await save(p);
     // лист, открытый из другого листа, возвращает в него: «Отмена» в тарифе ведёт к списку, в списке — к настройкам, и введённое там цело
-    await p.click('.gear'); await p.fill('#sheet [name=categories]', 'Еда\nСвоя'); await p.click('#sheet [data-x=tariffs]'); await p.click('#sheet [data-new]'); await p.fill('#sheet [name=name]', 'Черновик');
+    await p.click('.gear'); await p.fill('#sheet [name=categories]', 'Еда\nСвоя'); await p.click('#sheet [data-x=tariffs]'); await p.click('#sheet [data-new]'); await choose(p, 'Черновик', 'name');
     await p.click('#sheet [data-close]'); assert.equal(await p.locator('#sheet h2').innerText(), 'Тарифы переводов'); assert.equal(await p.locator('#sheet [data-id]').count(), 0);
     await p.click('#sheet [data-close]'); assert.equal(await p.locator('#sheet h2').innerText(), 'Настройки'); assert.equal(await p.inputValue('#sheet [name=categories]'), 'Еда\nСвоя'); assert.equal(await p.locator('#sheet [data-x=services]').innerText(), 'Сервисы: 1');
     await shutAll(p);
-    await list('tariffs'); await p.click('#sheet [data-new]'); await p.fill('#sheet [name=name]', 'SWIFT'); await p.selectOption('#sheet [name=toCurrency]', 'USD'); await p.selectOption('#sheet [name=fromServiceId]', { label: 'Сервис <b>' });
+    await list('tariffs'); await p.click('#sheet [data-new]'); await p.selectOption('#sheet [name=name]', 'SWIFT'); await p.selectOption('#sheet [name=toCurrency]', 'USD'); await p.selectOption('#sheet [name=fromServiceId]', { label: 'Сервис <b>' });
     await p.fill('#sheet [name=feePct]', 'x'); await p.click('#sheet [type=submit]'); assert.match(await p.locator('#sheet .err').innerText(), /Комиссия: введи число/);
     await p.fill('#sheet [name=feePct]', '1'); await p.fill('#sheet [name=feeFixed]', '5'); await p.fill('#sheet [name=markupPct]', '0'); await submit(); assert.match(await S(p).innerText(), /не подтверждено/); await shutAll(p);
     // перевод с отдельной комиссией: списана со счёта отправки и вошла в потери

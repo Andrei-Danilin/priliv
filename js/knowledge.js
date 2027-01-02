@@ -4,6 +4,7 @@ import { TYPES, carry, fresh, filled, webUrl } from './schema.js';
 import { esc, dayYear, countries } from './format.js';
 import { TOPICS, entries, grouped, isNote, search, topics } from './notes.js';
 import { sheet, over, input, select, check, chips, area, uid } from './sheet.js';
+import { pickField } from './parts.js';
 
 const FORM = 'type kind name text topic country source checkedOn checkAgain to docId page quote share'.split(' ');
 const TARGETS = ['ruleId', 'txId', 'accountId', 'serviceId'];
@@ -82,11 +83,12 @@ const noteForm = (app, note, topic) => {
   const docs = D.list(state, 'doc').sort((a, b) => a.name.localeCompare(b.name)).map((d) => [d.id, d.name]);
   if (n.docId && !D.get(state, n.docId)) docs.push([n.docId, 'Удалённый документ']);
   const link = /^https?:/i.test(n.source ?? '') && webUrl(n.source);
-  sheet({
+  const theme = pickField(known, n.topic, { name: 'topic', label: 'Тема', none: 'Не указана', fresh: { label: 'Добавить тему', placeholder: 'Новая тема', near: 'темой' } });
+  const { form } = sheet({
     title: note ? 'Запись' : 'Новая запись', focus: note ? null : '[name=name]',
     body: `${input('Заголовок', 'name', n.name, 'maxlength="100" autocomplete="off" placeholder="О чём запись"')}
       ${area('Текст', 'text', n.text, `rows="8" maxlength="${TYPES.note.fields.text.max}" placeholder="Своими словами или выжимка из документа"`)}
-      ${input('Тема', 'topic', n.topic, 'list="topics" maxlength="40" autocomplete="off" placeholder="Выбери или впиши свою"')}<datalist id="topics">${known.map((t) => `<option value="${esc(t)}"></option>`).join('')}</datalist>
+      ${theme.html}
       <div class="two even">${select('Страна', 'country', [['', 'Не указана'], ...countries()], n.country ?? '')}${select('К чему относится', 'target', targets, start)}</div>
       ${input('Источник', 'source', n.source, 'maxlength="300" autocomplete="off" placeholder="Ссылка или описание"')}
       ${link ? `<a class="btn ghost" href="${esc(link)}" target="_blank" rel="noopener noreferrer">Открыть источник</a>` : ''}
@@ -99,6 +101,7 @@ const noteForm = (app, note, topic) => {
       ${check('Агенту можно читать', 'share', n.share, 'Чат сможет отправить эту запись в выбранный сервис, Claude или Gemini, когда ты о ней спросишь. Увидит её и агент через MCP.')}
       <p class="note">Пароли, номера карт и документов сюда не пиши. В файл из «Выгрузить всё» запись входит и без отметки.</p>`,
     onSave: (v) => {
+      theme.check(v);
       const [key, id] = v.target.split(':');
       const page = v.page.trim() ? Number(v.page) : undefined;
       if (page !== undefined && !(Number.isInteger(page) && page > 0)) throw new Error('Страница: введи целое число');
@@ -110,4 +113,5 @@ const noteForm = (app, note, topic) => {
     },
     onDelete: note && (() => app.commit((s) => D.remove(s, note.id), 'Запись удалена')),
   });
+  theme.bind(form);
 };
