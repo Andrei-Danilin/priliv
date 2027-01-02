@@ -9,7 +9,7 @@ import { frequent, lastLike, lastWay, transferHints, remindDate } from './hints.
 import { REPEAT, schedule, nextRepeat } from './repeat.js';
 import { exact, feeSource, isAhead, leftOut, lossText, readTx, saveTx, taxCurrencies, taxLaws, transferSums, withRepeat } from './entry.js';
 import { choices, eventKey, eventOf, openEvents, relink, suggest } from './link.js';
-import { accOpts, budgetOf, categoryField, groupInput, readGroup, remindBlock, KEPT } from './parts.js';
+import { accOpts, budgetOf, categoryField, groupField, NO_GROUP, remindBlock, KEPT } from './parts.js';
 import { whoKit } from './who.js';
 
 /** Удалённый счёт остаётся в выборе только у операции, которая на нём записана. */
@@ -197,6 +197,7 @@ export const txForm = (app, { tx, kind = 'expense', preset, due, sample, done, f
   const ofRule = t.ruleId && D.get(state, t.ruleId);
   const groupOf = D.grouper(state);
   const ruled = !D.get(state, t.groupId) && D.groupName(state, ofRule?.groupId); // группа приходит из записи плана
+  const groups = ruled ? null : groupField(state, D.groupName(state, t.groupId) || t.group);
   const kit = whoKit(state, folk);
   const people = t.people ?? D.peopleOf(state, tx);
   const approx = D.isApprox(ofRule); // сумму примерной траты впишет владелец, а как она делится, известно
@@ -271,7 +272,7 @@ export const txForm = (app, { tx, kind = 'expense', preset, due, sample, done, f
       ${tx?.adjust ? `<div data-adjust>${check('Это выравнивание', 'adjust', true, 'Разница после правки остатка. Сними отметку, если это обычная операция. Остаток счёта от этого не изменится.')}</div>` : ''}
       ${exchange.html}
       <div data-e>${cat.html}</div>
-      <div data-group>${ruled ? `<p class="note">Группа: ${esc(ruled)}. Меняется в записи плана.</p>` : groupInput(state, D.groupName(state, t.groupId) || t.group || '')}</div>
+      <div data-group>${ruled ? `<p class="note">Группа: ${esc(ruled)}. Меняется в записи плана.</p>` : groups.html}</div>
       <div data-w>${who.html}<p class="note" data-left role="status"></p></div>
       ${tx && D.canSplit(state, tx) ? '<button type="button" class="btn ghost" data-cut>Разделить на части</button>' : ''}
       ${input('Дата', 'date', t.date, 'type="date" required')}<p class="note" data-ahead></p>
@@ -292,9 +293,9 @@ export const txForm = (app, { tx, kind = 'expense', preset, due, sample, done, f
       }
       if (!tx && target?.name === 'note' && v.kind === 'expense' && !chosen.category) { const like = lastLike(state, 'expense', v.note); setChip(form, 'category', like?.category); v.category = like?.category; if (form.elements.group && !chosen.group) form.elements.group.value = D.groupName(state, like?.groupId); }
       showIf(form, '[data-group]', v.kind !== 'transfer');
-      // Без выбора трата войдёт в группу бюджета своей категории: пишем об этом прямо в поле
+      // Без выбора трата войдёт в группу бюджета своей категории: пишем об этом в пустом выборе
       const auto = form.elements.group && D.groupName(state, groupOf({ type: 'tx', kind: v.kind, date: v.date, category: v.category || 'Другое', ruleId: t.ruleId, inBudget: t.inBudget }));
-      if (form.elements.group) form.elements.group.placeholder = auto ? `По бюджету: ${auto}` : 'Скалолазание или Дети / Школа';
+      if (form.elements.group) form.elements.group.options[0].text = auto ? `По бюджету: ${auto}` : NO_GROUP;
       if (!tx && !chosen.route && ['accountId', 'toAccountId'].includes(target?.name)) {
         const way = lastWay(state, v.accountId, v.toAccountId);
         if (way) { setChip(form, 'route', way); v.route = way; }
@@ -344,7 +345,7 @@ export const txForm = (app, { tx, kind = 'expense', preset, due, sample, done, f
       const later = isAhead(v, tx, app.today);
       const added = v.accountId === NEW;
       const accountId = added ? newCash.id : v.accountId;
-      const group = v.kind === 'transfer' || ruled ? { add: [] } : readGroup(state, v.group, t.groupId);
+      const group = v.kind === 'transfer' || !groups ? { add: [] } : groups.read(v, t.groupId);
       if (v.kind !== 'transfer') { v.partial = left(v).length > 0; Object.assign(v, who.read(v)); }
       v.groupId = ruled ? t.groupId : group.id;
       const event = later ? undefined : planned.read(v);
@@ -372,6 +373,7 @@ export const txForm = (app, { tx, kind = 'expense', preset, due, sample, done, f
   remind.start(s.form);
   who.bind(s.form);
   cat.bind(s.form);
+  groups?.bind(s.form);
   helper.bind(s.form);
   s.form.addEventListener('click', (e) => {
     const b = e.target.closest('[data-like],[data-like-plan],[data-got],[data-fee]');

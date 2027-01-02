@@ -1,7 +1,7 @@
 // Части, общие для форм операции и записи плана: выбор счёта и группы, напоминания к записи.
 import * as D from './domain.js';
 import { esc, dayYear, about, monthName } from './format.js';
-import { input, select } from './fields.js';
+import { select } from './fields.js';
 import { remindTexts } from './hints.js';
 import { rows } from './lists.js';
 import { adder, chips, over, sheet, showIf, uid } from './sheet.js';
@@ -33,42 +33,60 @@ export const payInput = (state, ids, preset) => {
     },
   };
 };
-/** Группа вписывается или выбирается из списка. Новую заводит readGroup() вместе с записью. */
-export const groupInput = (state, value = '', { name = 'group', label = 'Группа', list = true } = {}) => `${input(label, name, value, 'maxlength="123" autocomplete="off" list="groups" placeholder="Скалолазание или Дети / Школа"')}
-  ${list ? `<datalist id="groups">${D.groupOptions(state).map(([, name]) => `<option value="${esc(name)}"></option>`).join('')}</datalist>` : ''}`;
-/** { id, add }: id группы и записи, которых ещё нет. was — прежняя группа: название не меняли, значит, и она та же, даже если есть тёзка. */
-export const readGroup = (state, text = '', was) => (text && text === D.groupName(state, was) ? { id: was, add: [] } : D.groupFor(state, text, [uid(), uid()]));
 /** Бюджет или лимит группы, который уменьшит трата с введённой группой. was — прежняя группа. Новой группы ещё нет, поэтому у неё нет и лимита. */
 export const budgetOf = (state, tx, text, was) => D.budgetFor(state, { ...tx, groupId: text && text === D.groupName(state, was) ? was : text?.trim() ? D.findGroup(state, text)?.id : undefined });
 
 /**
- * Категория с кнопкой «+»: новая появляется в выборе сразу, а в список владельца попадает вместе с записью.
- * cats — что показать, value — выбранная, list — выпадающим списком, а не кнопками, seeds — добавленные в форме, из которой открыли эту.
+ * Выбор из известного с кнопкой «+» для нового. Подсказки к текстовому полю (datalist) iPhone не показывает, поэтому список всегда настоящий.
+ * opts — названия, value — выбранное, chip — кнопками вместо выпадающего списка, none — подпись пустого выбора, fresh — { label, placeholder, near, max } для adder(),
+ * match(текст) — уже известное название, записанное иначе. Добавленное появляется во всех полях листа с тем же kind.
  */
-export const categoryField = (cats, value, { list = false, seeds = [] } = {}) => {
-  const all = [...new Set([...cats, ...seeds])];
-  const added = [...seeds];
-  const more = adder('cat', 'newcat', { label: 'Добавить категорию', placeholder: 'Новая категория', near: 'категорией' });
-  const opts = all.map((c) => [c, c]);
+export const pickField = (opts, value = '', { name, label, kind = name, chip = false, none, fresh, match }) => {
+  const added = [];
+  const more = adder(name, `new${name}`, fresh);
+  const all = [...new Set([...opts, value].filter(Boolean))].map((c) => [c, c]);
   return {
-    html: `<div class="f adds">${list ? `<div class="line">${select('Категория', 'category', opts, value)}${more.plus('+', 'btn ghost')}</div>` : chips('Категория', 'category', opts, value, '', more.plus())}${more.line}</div>`,
+    html: `<div class="f adds" data-pick="${kind}">${chip ? chips(label, name, all, value, '', more.plus()) : `<div class="line">${select(label, name, [...(none ? [['', none]] : []), ...all], value)}${more.plus('+', 'btn ghost')}</div>`}${more.line}</div>`,
     bind: (form) => {
-      const box = form.querySelector('.adds');
-      more.bind(box, (name) => {
-        let c = all.find((x) => x.toLowerCase() === name.toLowerCase());
+      const box = form.querySelector(`[data-more-${name}]`).closest('[data-pick]');
+      const radios = () => [...box.querySelectorAll(`[name=${name}]`)];
+      more.bind(box, (text) => {
+        const known = (chip ? radios() : [...form.elements[name].options]).map((x) => x.value);
+        let c = known.find((x) => x.toLowerCase() === text.toLowerCase()) ?? known.find((x) => x && x === match?.(text));
         if (!c) {
-          c = name; all.push(c); added.push(c);
-          if (list) form.elements.category.add(new Option(c, c));
-          else box.querySelector('[data-more-cat]').insertAdjacentHTML('beforebegin', `<label><input type="radio" name="category" value="${esc(c)}"><span>${esc(c)}</span></label>`);
+          c = text; added.push(c);
+          if (chip) box.querySelector(`[data-more-${name}]`).insertAdjacentHTML('beforebegin', `<label><input type="radio" name="${name}" value="${esc(c)}"><span>${esc(c)}</span></label>`);
+          else for (const el of form.querySelectorAll(`[data-pick="${kind}"] select`)) el.add(new Option(c, c));
         }
-        const el = list ? form.elements.category : [...box.querySelectorAll('[name=category]')].find((x) => x.value === c);
-        if (list) el.value = c; else el.checked = true;
+        const el = chip ? radios().find((x) => x.value === c) : form.elements[name];
+        if (chip) el.checked = true; else el.value = c;
         el.dispatchEvent(new Event('input', { bubbles: true }));
       });
     },
     check: more.check,
-    fresh: () => added,
-    save: (state, category) => (added.includes(category) ? D.addCategory(state, category) : state),
+    added: () => added,
+  };
+};
+/** Категория: новая попадает в список владельца вместе с записью. seeds — добавленные в форме, из которой открыли эту. */
+export const categoryField = (cats, value, { list = false, seeds = [] } = {}) => {
+  const it = pickField([...cats, ...seeds], value, { name: 'category', label: 'Категория', chip: !list, fresh: { label: 'Добавить категорию', placeholder: 'Новая категория', near: 'категорией' } });
+  const fresh = () => [...seeds, ...it.added()];
+  return { ...it, fresh, save: (state, category) => (fresh().includes(category) ? D.addCategory(state, category) : state) };
+};
+export const NO_GROUP = 'Без группы';
+/** Группа по полному названию: «Школа» или «Дети / Школа». Новую заводит read() вместе с записью. */
+export const groupField = (state, value, name = 'group') => {
+  const it = pickField(D.groupOptions(state).map(([, x]) => x), value, {
+    name, label: 'Группа', kind: 'group', none: NO_GROUP, fresh: { label: 'Добавить группу', placeholder: 'Школа или Дети / Школа', near: 'группой', max: 123 },
+    match: (text) => D.groupName(state, D.findGroup(state, text)?.id),
+  });
+  return {
+    ...it,
+    /** { id, add }: id группы и записи, которых ещё нет. was — прежняя группа: название не меняли, значит, и она та же, даже если есть тёзка. known — state вместе с ещё не записанными группами. */
+    read: (v, was, known = state) => {
+      it.check(v);
+      return v[name] && v[name] === D.groupName(known, was) ? { id: was, add: [] } : D.groupFor(known, v[name], [uid(), uid()]);
+    },
   };
 };
 

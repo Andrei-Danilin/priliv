@@ -5,18 +5,19 @@ import { esc, plural, about, freqText, loadRow, loadText } from './format.js';
 import { rows, tabs } from './lists.js';
 import { guessCategory } from './hints.js';
 import { sheet, over, input, select, check, uid, showIf } from './sheet.js';
-import { accOpts, listSheet, payInput, statRows } from './parts.js';
+import { accOpts, listSheet, payInput, pickField, statRows } from './parts.js';
 import { whoKit } from './who.js';
 import { readRepeat, FREQ } from './repeat.js';
 
 const NUM = 'inputmode="decimal" autocomplete="off" data-num placeholder="0"';
 const MAX = TYPES.group.fields.name.max;
 const PARTS = 6; // частей на листе новой группы, остальные добавляются потом
+const NOWHERE = 'Никуда, сама по себе';
 const WORDS = {
   expense: { title: 'Составной расход', name: 'Скалодром, школа, машина', parent: 'Ребёнок, дом', parts: ['Занятия', 'Дорога'], add: 'Добавить расход' },
   income: { title: 'Составной доход', name: 'Работодатель, проект', parent: 'Работа', parts: ['Зарплата', 'Премия'], add: 'Добавить доход' },
 };
-const nameInput = (label, name, value, placeholder, more = '', hint = '') => input(label, name, value, `maxlength="${MAX}" autocomplete="off" placeholder="${placeholder}" ${more}`, hint);
+const nameInput = (label, name, value, placeholder) => input(label, name, value, `maxlength="${MAX}" autocomplete="off" placeholder="${placeholder}"`);
 const ruleNote = (state, r) => [r.byGroup ? 'лимит на всю группу' : freqText(r), !r.byGroup && r.category, r.paused && 'на паузе'].filter(Boolean).map(esc).join(', ');
 const amount = (r, today) => `${D.isApprox(r) ? '≈ ' : ''}${r.kind === 'income' ? '+' : '−'}${about(D.amountAt(r, today), r.currency)}`;
 
@@ -43,6 +44,7 @@ export const newGroup = (app, { kind = 'expense', parent } = {}) => {
   const currency = select('Валюта', 'currency', D.currencies(state).map((c) => [c, c]), own[0].currency);
   const cats = D.categories(state);
   const ids = Array.from({ length: PARTS }, uid);
+  const up = parent ? null : pickField(roots.map((g) => g.name), '', { name: 'parent', label: 'Входит в', none: NOWHERE, fresh: { label: 'Добавить верхнюю группу', placeholder: w.parent, near: '«Входит в»', max: MAX } });
   let open = 2;
   let curTouched = false;
   const kit = whoKit(state);
@@ -71,7 +73,7 @@ export const newGroup = (app, { kind = 'expense', parent } = {}) => {
   const s = sheet({
     title: w.title, focus: '[name=name]',
     body: `${nameInput('Название', 'name', '', w.name)}
-      ${parent ? `<p class="note">Входит в «${esc(parent.name)}».</p>` : `${nameInput('Входит в', 'parent', '', w.parent, 'list="groups"', 'Кому или на что это. Можно оставить пустым.')}<datalist id="groups">${roots.map((g) => `<option value="${esc(g.name)}"></option>`).join('')}</datalist>`}
+      ${parent ? `<p class="note">Входит в «${esc(parent.name)}».</p>` : up.html}
       ${pay ? `${pay.html}${currency}` : `<div class="two even">${select('На счёт', 'accountId', accOpts(state), own[0].id)}${currency}</div>`}
       ${ids.map((_, n) => part(n)).join('')}
       <button type="button" class="btn ghost" data-morepart>Ещё часть</button>
@@ -100,6 +102,7 @@ export const newGroup = (app, { kind = 'expense', parent } = {}) => {
     },
     onSave: (v, form) => {
       if (pay) Object.assign(v, pay.read(form));
+      up?.check(v);
       const group = fresh({ id, type: 'group', ...filled({ name: v.name.trim(), parentId: parent?.id }) });
       const rules = read(v); const take = taken(v, list);
       if (!rules.length && !take.length) throw new Error('Добавь хотя бы одну часть');
@@ -107,6 +110,7 @@ export const newGroup = (app, { kind = 'expense', parent } = {}) => {
     },
   });
   for (const w of who) w.bind(s.form);
+  up?.bind(s.form);
   s.form.querySelector('[data-morepart]').onclick = () => { open += 1; s.form.dispatchEvent(new Event('input')); s.form.elements[`name${open - 1}`].focus(); };
   return s;
 };
@@ -130,7 +134,7 @@ const takeSheet = (app, group) => {
 const single = (state, next) => {
   if (D.list(state, 'group').some((g) => g.id !== next.id && g.name.toLowerCase() === next.name.toLowerCase() && (D.parentGroup(state, g)?.id ?? '') === (next.parentId ?? ''))) throw new Error('Такая группа уже есть');
 };
-const parentSelect = (roots, value = '') => (roots.length ? select('Входит в', 'parentId', [['', 'Никуда, сама по себе'], ...roots.map((g) => [g.id, g.name])], value) : '');
+const parentSelect = (roots, value = '') => (roots.length ? select('Входит в', 'parentId', [['', NOWHERE], ...roots.map((g) => [g.id, g.name])], value) : '');
 /** Завести, переименовать, переложить или удалить группу, даже пустую. */
 export const groupsSheet = (app) => {
   const { state } = app;

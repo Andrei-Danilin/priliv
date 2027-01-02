@@ -171,7 +171,7 @@ export const readRule = ({ state, rule, kind, v, id, today }) => {
   if (kind === 'expense') next.category = v.category;
   if (v.groupId) next.groupId = v.groupId;
   if (v.byGroup && kind === 'expense' && next.freq === 'budget') {
-    if (!v.groupId) throw new Error('Впиши группу: лимит будет на все её траты');
+    if (!v.groupId) throw new Error('Выбери группу: лимит будет на все её траты');
     next.byGroup = true;
   }
   if (v.people && kind !== 'transfer') next.people = v.people;

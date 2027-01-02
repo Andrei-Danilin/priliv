@@ -9,7 +9,7 @@ import { guessCategory, remindDate } from './hints.js';
 import { repeatFields, repeatInputs, readRepeat } from './repeat.js';
 import { duePreset, factPreset, lastPayment, readRule } from './entry.js';
 import { saveRule } from './link.js';
-import { accOpts, budgetOf, categoryField, groupInput, payInput, readGroup, remindBlock, KEPT } from './parts.js';
+import { accOpts, budgetOf, categoryField, groupField, payInput, remindBlock, KEPT } from './parts.js';
 import { whoKit } from './who.js';
 import { txForm } from './txform.js';
 
@@ -107,6 +107,7 @@ export const ruleForm = (app, { rule, kind = 'expense', preset, fact, kinds, fol
   const rough = D.isApprox(r);
   const cats = [...new Set([...D.categories(state), ...(r.category ? [r.category] : [])])];
   const cat = r.kind === 'expense' ? categoryField(cats, r.category ?? (cats.includes('Другое') ? 'Другое' : cats[0]), { list: true }) : null;
+  const groups = r.kind === 'transfer' ? null : groupField(state, D.groupName(state, r.groupId) || r.group);
   let more = false; // после сохранения открыть следующую часть
   let sumWas = ''; // сумма до заполнения из документа
   let curTouched = !!r.currency;
@@ -139,7 +140,7 @@ export const ruleForm = (app, { rule, kind = 'expense', preset, fact, kinds, fol
       ${pay ? pay.html : chips(r.kind === 'income' ? 'На счёт' : 'Со счёта', 'accountId', accOpts(state), accountId)}
       ${r.kind === 'transfer' ? chips('На счёт', 'toAccountId', accOpts(state), toId) : ''}
       ${cat ? `<div data-cat>${cat.html}</div>` : ''}
-      ${r.kind === 'transfer' ? '' : `${groupInput(state, D.groupName(state, r.groupId) || r.group || '')}${who.html}`}
+      ${groups ? `${groups.html}${who.html}` : ''}
       ${!rule && !sub && r.kind !== 'transfer' ? '<button type="button" class="btn ghost" data-more-part>Сохранить и добавить ещё часть</button>' : ''}
       ${repeatInputs(repeatFields(r), (f) => (sub ? f !== 'budget' && f !== 'once' : f !== 'budget' || r.kind === 'expense'))}
       ${r.kind === 'expense' ? `<div data-budget>${check('Лимит на всю группу', 'byGroup', r.byGroup)}<p class="note" data-counts></p></div>` : ''}
@@ -189,10 +190,10 @@ export const ruleForm = (app, { rule, kind = 'expense', preset, fact, kinds, fol
     onSave: (v, form) => {
       if (pay) Object.assign(v, pay.read(form));
       if (!v.byGroup || v.freq !== 'budget') cat?.check(v);
-      const group = r.kind === 'transfer' ? { add: [] } : readGroup(state, v.group, r.groupId);
+      const group = groups?.read(v, r.groupId) ?? { add: [] };
       if (r.kind !== 'transfer') Object.assign(v, who.read(v), { groupId: group.id });
       const again = more; more = false;
-      if (again && !group.id) throw new Error('Впиши группу: она объединит все части');
+      if (again && !group.id) throw new Error('Выбери группу: она объединит все части');
       const next = readRule({ state, rule, kind: r.kind, v, id: rule?.id ?? uid(), today: app.today });
       app.commit((x) => remind.save(saveRule(D.putAll(cat ? cat.save(x, next.category) : x, [...group.add, ...kit.added(next.people)]), rule, next, app.today), { ruleId: next.id }), 'План обновлён');
       // Условия из прочитанного проверяет владелец, когда запись, к которой они относятся, уже есть
@@ -209,6 +210,7 @@ export const ruleForm = (app, { rule, kind = 'expense', preset, fact, kinds, fol
   remind.start(s.form);
   if (r.kind !== 'transfer') who.bind(s.form);
   cat?.bind(s.form);
+  groups?.bind(s.form);
   const part = s.form.querySelector('[data-more-part]');
   if (part) part.onclick = () => { more = true; s.form.requestSubmit(); };
   helper?.bind(s.form);
