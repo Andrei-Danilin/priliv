@@ -3,6 +3,7 @@
 const HOLD = 400; // мс до начала перетаскивания пальцем
 const SLIP = 8; // px: сдвинулся раньше — это прокрутка, а у мышки, наоборот, начало перетаскивания
 const EDGE = 100; // px у края экрана, где страница едет сама. Снизу его часть закрывают кнопки разделов
+const PLAY = 2; // px запаса при обмене: у первой строки нет линии сверху, и без запаса строки менялись бы туда и обратно
 const SPEED = 12; // px за кадр у самого края
 
 /** Соседняя видимая строка, с которой можно поменяться. Строки без data-key, например «Состав и итоги», стоят на месте. */
@@ -33,12 +34,13 @@ export const watchDrag = (page, done) => {
     const { top, height } = li.getBoundingClientRect();
     const want = held.y - held.grab;
     let at = top - held.shift; // где строка стояла бы без сдвига
+    let way = 0; // за один раз — только вверх или только вниз, поэтому цикл всегда кончается
     for (;;) {
       const prev = near(li, 'previousElementSibling'); const next = near(li, 'nextElementSibling');
       const [p, n] = [prev, next].map((x) => x?.getBoundingClientRect());
       // Саму строку не вынимаем: на iPhone касание привязано к ней
-      if (p && want < p.top + p.height / 2) li.after(...between(prev, li));
-      else if (n && want + height > n.top + n.height / 2) li.before(...between(li.nextElementSibling, next), next);
+      if (way <= 0 && p && want < p.top + p.height / 2 - PLAY) { way = -1; li.after(...between(prev, li)); }
+      else if (way >= 0 && n && want + height > n.top + n.height / 2 + PLAY) { way = 1; li.before(...between(li.nextElementSibling, next), next); }
       else break;
       at = li.getBoundingClientRect().top - held.shift;
     }
