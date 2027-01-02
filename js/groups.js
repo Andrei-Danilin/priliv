@@ -141,7 +141,7 @@ export const groupsSheet = (app) => {
   const of = D.grouper(state); const own = {};
   for (const i of [...D.list(state, 'rule'), ...D.list(state, 'tx')]) { const id = of(i); if (id) own[id] = (own[id] ?? 0) + 1; }
   // Тот же порядок, что в «Плане»: главный — у расходов
-  const placed = (groups) => ['income', 'expense'].reduce((xs, key) => D.inOrder(state, key, xs), groups.sort((a, b) => a.name.localeCompare(b.name)));
+  const placed = (groups) => D.inGroupOrder(state, groups.sort((a, b) => a.name.localeCompare(b.name)));
   const all = placed(D.list(state, 'group').filter((g) => !D.parentGroup(state, g))).flatMap((g) => [g, ...placed(D.innerGroups(state, g.id))]);
   return listSheet(() => groupsSheet(app), 'Группы', all.map(({ id }) => ({ id, name: D.groupName(state, id) })), ({ id, name }) => {
     const [n, inner] = [own[id] ?? 0, D.innerGroups(state, id).length];

@@ -104,8 +104,10 @@ test('фильтр, чат, выгрузки и экраны знают о гр�
   assert.equal(answer(s, today, 'plan').events[0].group, 'Ребёнок / Скалодром');
   for (const id of ['analysis', 'ops-csv']) { const m = MODULES.find((x) => x.id === id); assert.match(m.run(snapshot(s, { today, reads: m.reads })).files[0].content, /Ребёнок \/ Скалодром/, id); }
   assert.match(home({ state: s, today, months: 2, offers: () => [] }), /Такси<\/span>[\s\S]*?Ребёнок \/ Скалодром, /); assert.match(operations({ state: s, today }), /Ребёнок \/ Скалодром, /);
-  // по месяцам: внутри месяца та же иерархия с суммами, раскрытая сразу
-  for (const page of [operations, plan]) assert.match(page({ state: s, today, by: 'month', months: 2 }), /<details class="group tree"[^>]* open><summary[^>]*><span class="main">Ребёнок[\s\S]*?<details class="group tree"[^>]* open><summary[^>]*><span class="main">Скалодром[\s\S]*?Такси/);
+  // по месяцам: внутри месяца та же иерархия с суммами. В «Операциях» и под фильтром раскрыта, в «Плане» свёрнута
+  const opened = /<details class="group tree"[^>]* open><summary[^>]*><span class="main">Ребёнок[\s\S]*?<details class="group tree"[^>]* open><summary[^>]*><span class="main">Скалодром[\s\S]*?Такси/;
+  for (const [page, find] of [[operations], [plan, { q: 'такси' }]]) assert.match(page({ state: s, today, by: 'month', months: 2, find }), opened);
+  for (const by of ['', 'week', 'month']) assert.doesNotMatch(plan({ state: s, today, by, months: 2 }), /<details class="group tree"[^>]* open>/);
   const html = plan({ state: s, today });
   assert.match(html, /Ребёнок[\s\S]*155.000[\s\S]*в мес\.[\s\S]*Скалодром[\s\S]*Занятия/);
 });

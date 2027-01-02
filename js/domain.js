@@ -175,10 +175,24 @@ export const inOrder = (state, key, items, idOf = (x) => x.id) => {
   const place = (x) => at.get(idOf(x)) ?? at.size;
   return at.size ? [...items].sort((a, b) => place(a) - place(b)) : items;
 };
-/** Запоминает порядок соседних строк: ids — все строки одной группы или верхнего уровня. Порядок в других группах того же списка остаётся. */
+const GROUPED = ['income', 'expense']; // списки, где есть группы. Расставлены они везде одинаково
+/** Группы в порядке владельца там, где доходы и расходы вместе. */
+export const inGroupOrder = (state, items, idOf) => GROUPED.reduce((xs, key) => inOrder(state, key, xs, idOf), items);
+/**
+ * Запоминает порядок соседних строк ids. Строки меняются местами между собой, остальные стоят где стояли: в периоде видны не все группы.
+ * key — список или 'groups', когда переставлены только группы. Перестановка групп действует и в доходах, и в расходах.
+ */
 export const saveOrder = (state, key, ids, now = Date.now()) => {
-  const rest = (get(state, orderId(key))?.ids ?? []).filter((id) => !ids.includes(id) && !state.items[id]?.deleted);
-  return put(state, { id: orderId(key), type: 'order', ids: [...rest, ...ids] }, now);
+  const groups = inGroupOrder(state, list(state, 'group').sort((a, b) => a.name.localeCompare(b.name))).map((g) => g.id);
+  const write = (s, k, moved) => {
+    const old = (get(s, orderId(k))?.ids ?? []).filter((id) => !s.items[id]?.deleted);
+    const all = [...new Set([...old, ...(GROUPED.includes(k) ? groups : []), ...moved])];
+    const next = moved.values();
+    return put(s, { id: orderId(k), type: 'order', ids: all.map((id) => (moved.includes(id) ? next.next().value : id)) }, now);
+  };
+  const own = key === 'groups' ? state : write(state, key, ids);
+  const moved = ids.filter((id) => groups.includes(id));
+  return moved.length > 1 ? GROUPED.filter((k) => k !== key).reduce((s, k) => write(s, k, moved), own) : own;
 };
 
 // ---------- списки пользователя ----------
