@@ -62,3 +62,15 @@ test('наличные: переложить можно только ту же �
   assert.deepEqual(D.cashTargets(s, s.items.b), []); assert.deepEqual(D.cashTargets(s, s.items.d), []);
   assert.deepEqual(problems(s.items.h), []);
 });
+
+test('банк: основная валюта сохраняется, а без счёта в ней снова видна общая сумма', () => {
+  const s = make(service, acc('a', 'Банк USD', 'USD', { serviceId: 's' }), acc('b', 'Банк ARS', 'ARS', { serviceId: 's' }));
+  const main = (x) => D.mainCurrency(D.accountGroups(x)[0]);
+  assert.equal(main(s), '');
+  const next = D.saveBank(s, { service: { ...service, mainCurrency: 'ARS' } });
+  assert.equal(main(next), 'ARS'); assert.deepEqual(problems(D.get(next, 's')), []);
+  assert.deepEqual(D.balances(next, today), D.balances(s, today));
+  assert.equal(main(D.saveBank(next, { service })), ''); // выбор снят
+  assert.equal(main(D.remove(next, 'b')), ''); // счёта в этой валюте больше нет
+  assert.equal(D.mainCurrency({ service: null, accounts: [acc('c', 'Один', 'USD')] }), '');
+});
