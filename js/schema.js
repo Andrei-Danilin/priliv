@@ -72,6 +72,7 @@ export const TYPES = {
       kind: pick('Вид', { bank: 'Банк', broker: 'Брокер', exchange: 'Биржа', wallet: 'Свой кошелёк', cash: 'Наличные' }, { req: true }),
       country: country('Страна', { req: (i) => i.kind !== 'wallet' && i.kind !== 'cash', hint: 'Где открыт счёт. Не нужна для кошелька и наличных' }),
       residencies: list('country', 'Известные сервису резидентства', { private: true, hint: 'Страны, указанные в анкете' }),
+      mainCurrency: currency('Основная валюта', { owner: true, hint: 'Её остаток стоит первым в строке банка на «Обзоре», общая сумма — под ним' }),
       docsUntil: date('Документы до', { hint: 'Когда истекает ближайший документ, который есть у сервиса' }),
     },
   },

@@ -17,6 +17,29 @@ export default {
       await p.waitForTimeout(400); await p.reload(); await p.locator('.now').waitFor(); assert.deepEqual(await order(top), ['s', 'x', 'y']); assert.deepEqual(await order(inner), ['b2', 'b1']);
     }
   },
+  'основная валюта банка: её остаток крупно, общая сумма мелко под ним': async () => {
+    for (const [k, o] of [['light', { viewport: { width: 320, height: 700 } }], ['dark', { colorScheme: 'dark' }]]) {
+      const p = await fresh(o); const acc = (id, currency, opening) => ({ id, type: 'account', name: `Банк ${currency}`, currency, opening, serviceId: 's' });
+      await restore(p, [{ id: 's', type: 'service', kind: 'bank', name: 'Банк', country: 'AR' }, acc('b1', 'USD', 1200), acc('b2', 'ARS', 300000)]); await shutAll(p);
+      const head = p.locator('main .bank > summary'); const choose1 = async (x) => { await p.click('main [data-act=bank]'); await p.selectOption('#sheet [name=main]', x); await shot(p, `98-main-currency-form-${k}`); await save(p); };
+      assert.doesNotMatch(await head.innerText(), /всего/);
+      await openOrg(p, 'Банк'); await choose1('ARS');
+      assert.match(await head.innerText(), /300\s000\sARS\s+всего 1\s\d{3}\sUSD/); await shot(p, `98-main-currency-${k}`);
+      assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await choose1(''); assert.doesNotMatch(await head.innerText(), /всего/);
+    }
+  },
+  'перетаскивание не виснет, на каком бы месте строку ни держали': async () => {
+    const p = await fresh(); const acc = (id, currency) => ({ id, type: 'account', name: `Банк ${currency}`, currency, opening: 100, serviceId: 's' });
+    await restore(p, [{ id: 's', type: 'service', kind: 'bank', name: 'Банк' }, acc('b1', 'USD'), acc('b2', 'ARS')]); await shutAll(p); await openOrg(p, 'Банк');
+    const order = () => p.locator('main .bank .inner > [data-key]').evaluateAll((xs) => xs.map((x) => x.dataset.key).join());
+    const b = await p.locator('main [data-key=b2] .main').first().boundingBox(); const [x, y] = [b.x + 20, b.y + 10];
+    await p.mouse.move(x, y); await p.mouse.down();
+    // по 0,2 пикселя: строки отличаются на толщину линии, и в этом зазоре обе стороны считали обмен своим
+    const seen = []; for (let by = 20; by <= 45; by += 0.2) { await p.mouse.move(x, y - by); await p.evaluate(() => new Promise(requestAnimationFrame)); seen.push(await order()); }
+    assert.equal(seen.filter((o, i) => i && o !== seen[i - 1]).length, 1); // поменялись один раз и не прыгают туда и обратно
+    await p.mouse.up(); assert.equal(await order(), 'b2,b1');
+  },
   'сервисы, доступ, тарифы, комиссия и сравнение способов': async () => {
     const p = await fresh(); await acc(p, 'Один', '1000'); await acc(p, 'Два', '1000');
     const list = async (x) => { await p.click('.gear'); await p.click(`#sheet [data-x=${x}]`); };

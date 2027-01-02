@@ -111,6 +111,8 @@ export const accountGroups = (state) => {
   }
   return inOrder(state, 'accounts', out.map((g) => ({ ...g, accounts: inOrder(state, 'accounts', g.accounts) })), orgId);
 };
+/** Валюта, остаток которой стоит в строке организации главным. Пусто — общая сумма: валюту не выбрали или счёта в ней больше нет. */
+export const mainCurrency = ({ service, accounts }) => (accounts.some((a) => a.currency === service?.mainCurrency) ? service.mainCurrency : '');
 /** Наличные — счёт, который лежит в сервисе вида cash. Каждое место хранения («Дома», «С собой») — отдельный сервис. */
 export const isCash = (state, acc) => get(state, acc?.serviceId)?.kind === 'cash';
 /** Куда можно переложить наличные без обмена: та же валюта в другом месте. */
@@ -118,11 +120,12 @@ export const cashTargets = (state, acc) => (isCash(state, acc) ? list(state, 'ac
 export const bankAccountName = (name, currency) => `${name} ${currency}`;
 /**
  * Записывает банк, присоединяет уже внесённые счета (join) и добавляет новые (add: { id, currency, opening, locked }).
+ * Сам банк переписывается, только если изменились название или основная валюта.
  * Название счёта вида «Банк» или «Банк USD» следует за названием банка, своё название остаётся.
  */
 export const saveBank = (state, { service, name = service.name, join = [], add = [] }, now = Date.now()) => {
   const old = get(state, service.id);
-  let next = old && old.name === service.name ? state : put(state, service, now);
+  let next = old && old.name === service.name && old.mainCurrency === service.mainCurrency ? state : put(state, service, now);
   const mine = () => list(next, 'account').filter((a) => a.serviceId === service.id);
   const taken = (n) => mine().some((a) => a.name === n);
   for (const a of [...mine(), ...join.map((id) => get(state, id)).filter(Boolean)]) {
