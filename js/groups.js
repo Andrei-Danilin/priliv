@@ -1,7 +1,7 @@
 // Листы групп: новый составной расход или доход одним действием, сама группа с частями и итогами, выбор записей из плана.
 import * as D from './domain.js';
 import { TYPES, carry, fresh, filled } from './schema.js';
-import { esc, plural, about, freqText, loadHead, loadRow, loadText } from './format.js';
+import { esc, plural, about, freqText, monthFacts, paidMark, loadHead, loadRow, loadText } from './format.js';
 import { fold, movable, rows, tabs } from './lists.js';
 import { guessCategory } from './hints.js';
 import { sheet, over, input, select, check, uid, showIf } from './sheet.js';
@@ -135,8 +135,8 @@ const single = (state, next) => {
   if (D.list(state, 'group').some((g) => g.id !== next.id && g.name.toLowerCase() === next.name.toLowerCase() && (D.parentGroup(state, g)?.id ?? '') === (next.parentId ?? ''))) throw new Error('Такая группа уже есть');
 };
 const parentSelect = (roots, value = '') => (roots.length ? select('Входит в', 'parentId', [['', NOWHERE], ...roots.map((g) => [g.id, g.name])], value) : '');
-/** Строка записи плана, нажатие открывает её форму. */
-const ruleRow = ({ state, today }, r, on) => `<li><button type="button" class="row ${on ? '' : 'off'}" data-rule="${esc(r.id)}"><span class="main">${esc(r.name)}<small>${ruleNote(state, r)}</small></span><span class="amt ${r.kind}">${amount(r, today)}</span></button></li>`;
+/** Строка записи плана, нажатие открывает её форму. done — её оплата за этот месяц из D.paidEvents(). */
+const ruleRow = ({ state, today }, r, on, done) => `<li><button type="button" class="row ${on ? '' : 'off'}" data-rule="${esc(r.id)}"><span class="main">${esc(r.name)}<small>${ruleNote(state, r)}</small>${done ? paidMark(done, true) : ''}</span><span class="amt ${r.kind}">${amount(r, today)}</span></button></li>`;
 /** Все группы со своими записями плана: завести, открыть состав, перенести запись в другую группу. Законченных записей тут нет. */
 const board = (app, kind) => {
   const { state, today } = app;
@@ -194,12 +194,16 @@ export const groupSheet = (app, id) => {
   const parts = () => {
     const { state, today } = app;
     const of = D.grouper(state); const active = D.activeRules(state, today);
+    const done = Object.fromEntries(D.paidEvents(state, today, `${D.monthOf(today)}-01`, '9999').filter((e) => !e.spread).map((e) => [e.ruleId, e]));
+    const { paid, left } = D.groupStats(state, id, today);
+    const rough = D.list(state, 'rule').some((r) => D.isApprox(r) && D.inGroup(state, id)(r));
+    const facts = monthFacts(D.monthOf(today), [paid.expense, paid.n ? paid.currency : left.currency], [left.expense, left.n ? left.currency : paid.currency], rough && left.expense);
     const list = [...inner().map((g) => {
       const has = D.inGroup(state, g.id); const load = D.groupLoad(state, D.list(state, 'rule').filter((r) => active.has(r.id) && has(r)), today);
       return { id: g.id, html: `<li><button type="button" class="row" data-g="${esc(g.id)}"><span class="main">${esc(g.name)}</span><span class="amt">${['expense', 'income'].map((k) => loadRow(load, k)).join('')}</span></button></li>` };
     }), ...D.list(state, 'rule').filter((r) => of(r) === id).sort((a, b) => active.has(b.id) - active.has(a.id) || a.name.localeCompare(b.name))
-      .map((r) => ({ id: r.id, html: ruleRow(app, r, active.has(r.id)) }))];
-    return `${list.length ? rows('group-parts', D.inOrder(state, kindOf(), list).map((x) => x.html)) : '<p class="note">Частей пока нет.</p>'}
+      .map((r) => ({ id: r.id, html: ruleRow(app, r, active.has(r.id), done[r.id]) }))];
+    return `${facts ? `<dl class="facts">${facts}</dl>` : ''}${list.length ? rows('group-parts', D.inOrder(state, kindOf(), list).map((x) => x.html)) : '<p class="note">Частей пока нет.</p>'}
       <button type="button" class="btn ghost" data-x="part">${WORDS[kindOf()].add}</button><button type="button" class="btn ghost" data-x="take">Взять из плана</button>
       ${kindOf() === 'expense' && !limits(state, today, id) ? '<button type="button" class="btn ghost" data-x="limit">Лимит на месяц для группы</button>' : ''}
       ${D.parentGroup(state, D.get(state, id)) ? '' : '<button type="button" class="btn ghost" data-x="inner">Составной расход или доход внутри</button>'}`;

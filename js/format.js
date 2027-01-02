@@ -72,6 +72,14 @@ export const freqText = (r) => {
   return `${d} числа${n === 1 ? '' : `, раз в ${n} ${plural(n, 'месяц', 'месяца', 'месяцев')}`}`;
 };
 
+export const DONE = { income: 'пришло', expense: 'оплачено', transfer: 'переведено' };
+/** Отметка оплаченного. Событие D.paidEvents() — с днём оплаты или без него, если день уже стоит рядом. */
+export const paidMark = (e, dated) => `<small class="done">✓ ${e.spread ? 'потрачено' : e.partial ? `${DONE[e.kind]} частично` : DONE[e.kind]}${dated ? ` ${day(e.paidOn)}` : ''}</small>`;
+/** Суммы оплаченного из D.totals(), по видам. Нет ничего — пустая строка. */
+export const paidSum = (t, cur) => { const s = ['expense', 'income', 'transfer'].filter((k) => t?.[k]).map((k) => `${DONE[k]} ${about(t[k], cur)}`).join(', '); return s && `<small class="done">✓ ${s}</small>`; };
+/** «Оплачено» и «осталось» за месяц строками таблицы .facts. Пока ничего не оплачено и платить нечего — пусто. */
+export const monthFacts = (month, [paid, paidCur], [left, leftCur], rough) => (paid || left ? `<div><dt>${monthName(month)}: оплачено</dt><dd>${about(paid, paidCur)}</dd></div><div><dt>${monthName(month)}: осталось</dt><dd>${rough ? '≈ ' : ''}${about(left, leftCur)}</dd></div>` : '');
+
 /** Нагрузка группы из D.groupLoad(): [сумма, «в месяц» или «разово»]. Нет таких сумм — пустой список. */
 const loadParts = ({ monthly, once, approx }, kind) => [[monthly, 'в месяц'], [once, 'разово']].filter(([t]) => t[kind])
   .map(([t, word]) => [`${kind === 'income' ? '+' : approx ? '≈ −' : '−'}${about(t[kind], t.currency)}`, word]);
