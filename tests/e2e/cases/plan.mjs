@@ -121,18 +121,30 @@ export default {
       assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= 320)); assert.ok(await p.locator('.due .main').first().evaluate((x) => x.clientWidth) >= 84); await shot(p, `72-notices-320-${k}`, true);
     }
   },
+  'составной платёж: в группе и в месяце видно, сколько оплачено и сколько осталось': async () => {
+    for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
+      const p = await fresh(o); const rule = (id, name, amount, start) => ({ id, type: 'rule', kind: 'expense', name, amount, currency: 'ARS', accountId: 'a', freq: 'month', interval: 12, start, category: 'Другое', groupId: 'g' });
+      await restore(p, [{ id: 'a', type: 'account', name: 'Банк', currency: 'ARS', opening: 9000000 }, { id: 'g', type: 'group', name: 'Плавание' }, { id: 'rates', type: 'rates', date: '2026-12-26', values: { ARS: { v: 1000 } } }, rule('r1', 'Абонемент', 5330000, '2026-12-30'), rule('r2', 'Предоплата', 2000000, '2026-12-26')]);
+      await shutAll(p); await p.click('nav [data-go=home]'); await p.locator('.due', { hasText: 'Предоплата' }).locator('.tick-btn').click(); if (await p.locator('#sheet[open]').count()) await save(p);
+      await p.click('nav [data-go=plan]'); await p.click('[data-act=by][data-k=month]'); await p.click('[data-tab=expense]');
+      const head = p.locator('[data-panel=expense] .tree > summary').first(); await head.waitFor(); assert.match((await head.innerText()).replace(/\s+/g, ' '), /✓ оплачено 2 000 000 ARS −5 330 000 ARS осталось/);
+      await head.click(); assert.match(await p.locator('[data-panel=expense] .inner .inner').first().innerText(), /Предоплата\s+✓ оплачено/); await shot(p, `130-paid-month-${k}`, true);
+      await p.locator('[data-panel=expense] [data-act=group]').first().click(); assert.match((await p.locator('#sheet .facts').innerText()).replace(/\s+/g, ' '), /оплачено 2 000 000 ARS .*осталось 5 330 000 ARS/); await narrow(p, `131-paid-group-${k}`);
+      const [cancel, title] = [await p.locator('#sheet [data-close]').boundingBox(), await p.locator('#sheet header h2').boundingBox()]; assert.ok(cancel.x + cancel.width <= title.x);
+    }
+  },
   'оплата раньше срока: подсказка о записи плана, связь видна, снимается и ставится': async () => {
     for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
       const p = await fresh(o); await acc(p, 'Счёт А', '1000'); const go = (to) => p.click(`nav [data-go=${to}]`); const E = '[data-panel=expense]';
       const txs = async () => Object.values(await savedItems(p)).filter((i) => i.type === 'tx' && !i.deleted);
-      const paid = async () => { await go('plan'); await tab(p, 'expense'); return p.locator(`${E} details.more summary`).count(); };
+      const paid = async () => { await go('plan'); await tab(p, 'expense'); return p.locator(`${E} .done`).count(); };
       await go('plan'); await plus(p, 'expense'); await p.fill('#sheet [name=name]', 'Подарок <b>'); await p.fill('#sheet [name=amount]', '100'); await p.selectOption('#sheet [name=freq]', 'once'); await p.fill('#sheet [name=start]', '2026-12-31'); await pick(p, 'accountId', 'Счёт А'); await save(p);
       // через «плюс», на пять дней раньше срока
       await go('home'); await p.click('[data-act=add]'); const offer = p.locator('#sheet [data-like-plan]'); assert.ok(await offer.isHidden());
       await p.fill('#sheet [name=amount]', '98'); await offer.waitFor(); assert.match(await offer.innerText(), /Это из плана: Подарок <b>, 31 дек/); await narrow(p, `96-link-offer-${k}`);
       await offer.click(); assert.ok(await offer.isHidden()); assert.match(await p.locator('#sheet [data-planned]').innerText(), /По плану: Подарок <b>, 31 дек\. Там 100 USD, запись закроется целиком/); assert.ok(await p.locator('#sheet [data-r]').isHidden()); await narrow(p, `97-link-on-${k}`); await save(p);
       const [t] = await txs(); assert.deepEqual([t.date, t.ruleDate, t.amount, t.note], ['2026-12-26', '2026-12-31', 98, 'Подарок <b>']);
-      assert.equal(await paid(), 1); await p.click(`${E} details.more summary`); assert.match(await p.locator(`${E} details.more`).innerText(), /оплачено 26 дек/); await shot(p, `98-link-paid-${k}`, true);
+      assert.equal(await paid(), 1); assert.match(await p.locator(`${E} .done`).innerText(), /✓ оплачено 26 дек/); assert.equal(await p.locator(`${E} details.more`).count(), 0); await shot(p, `98-link-paid-${k}`, true);
       // сняли связь — запись снова ждёт, поставили — закрыта
       const open = async () => { await go('ops'); await p.locator('main [data-act=tx]', { hasText: 'Подарок' }).click(); };
       await open(); await p.selectOption('#sheet [name=due]', ''); await save(p); assert.equal((await txs())[0].ruleId, undefined); assert.equal(await paid(), 0);
@@ -141,7 +153,7 @@ export default {
       await open(); await p.fill('#sheet [name=note]', 'Подарок, цветы'); await save(p); assert.equal((await txs())[0].ruleDate, '2026-12-31');
       await go('plan'); await plus(p, 'expense'); await p.fill('#sheet [name=name]', 'Врач'); await p.fill('#sheet [name=amount]', '50'); await p.selectOption('#sheet [name=freq]', 'once'); await p.fill('#sheet [name=start]', '2027-01-05'); await save(p);
       await go('home'); await p.locator('main .due', { hasText: 'Врач' }).first().locator('.tick-btn').click(); assert.match(await p.locator('#sheet [data-planned]').innerText(), /По плану: Врач, 5 янв/); await save(p);
-      await paid(); assert.match(await p.locator(`${E} details.more summary`).innerText(), /: 2/);
+      assert.equal(await paid(), 2);
     }
   },
   'составной расход: группы, оплата, иерархия по месяцам, итоги, удаление': async () => {

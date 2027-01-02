@@ -1,7 +1,7 @@
 import * as D from './domain.js';
 import { closedAs } from './link.js';
 import { webUrl } from './schema.js';
-import { esc, money, about, num, fine, round, pct, day, dayHuman, dayYear, spanName, monthName, periodName, plural, inBank, freqText, loadHead, loadRow, rateLine } from './format.js';
+import { esc, money, about, num, fine, round, pct, day, dayHuman, dayYear, spanName, monthName, periodName, plural, inBank, freqText, loadHead, loadRow, rateLine, DONE, monthFacts, paidMark, paidSum } from './format.js';
 import { aheadNote, allNames, filingData, fromReserve, lackNote, topupData, missingNote, noticeBlock, partOf, tick, tips } from './notices.js';
 import { tabs, rows, fold, boxHead, movable } from './lists.js';
 import { finder, findBar, isFinding } from './filter.js';
@@ -45,6 +45,7 @@ const flow = (t, cur, approx) => (t.income || t.expense ? [t.income && `<span cl
  * entries — [{ item, html — готовая строка, must }], sum(entries) — сумма в заголовке, more(группа) — строка перед её записями.
  * order — список, порядок которого задал владелец, без него по его порядку стоят только группы; drag — список, который здесь можно перетаскивать.
  * dated — записи стоят по датам, переставить можно только группы.
+ * paid у строки — уже оплачено: в сумму заголовка не входит, стоит под ним отдельно.
  * Возвращает [{ html, must }] для rows(): сначала группы, потом записи без группы, а расставленное владельцем — по его порядку.
  */
 const tree = (state, key, entries, { sum, more, empty: bare, open = false, drag = '', order = '', dated = false }) => {
@@ -57,7 +58,8 @@ const tree = (state, key, entries, { sum, more, empty: bare, open = false, drag 
     const all = [...parts, ...inner.flatMap((x) => x.parts)];
     const kids = [...(more ? [{ html: more(g), must: true }] : []), ...placed(inner.map(box), parts.map(row))];
     const wait = all.filter((e) => e.must).length;
-    return { id: g.id, must: !open || wait > 0, html: `<li>${fold(`${open ? 'open-' : ''}${key}-${g.id}`, `<span class="main">${esc(g.name)}<small>${all.length ? `${all.length} ${plural(all.length, 'запись', 'записи', 'записей')}` : 'пока пусто'}</small>${wait ? `<em>не отмечено или без счёта: ${wait}</em>` : ''}</span><span class="amt">${sum(all)}</span>`,
+    const paid = D.totals(state, all.filter((e) => e.paid));
+    return { id: g.id, must: !open || wait > 0, html: `<li>${fold(`${open ? 'open-' : ''}${key}-${g.id}`, `<span class="main">${esc(g.name)}<small>${all.length ? `${all.length} ${plural(all.length, 'запись', 'записи', 'записей')}` : 'пока пусто'}</small>${paidSum(paid, paid.currency)}${wait ? `<em>не отмечено или без счёта: ${wait}</em>` : ''}</span><span class="amt">${sum(all)}</span>`,
       rows(`${key}-${g.id}`, kids.map((x) => x.html), { cls: 'rows inner', must: kids.map((x) => x.must), drag }), open, 'tree')}</li>` };
   };
   return placed(groups.map(box), loose.map(row));
@@ -66,11 +68,13 @@ const tree = (state, key, entries, { sum, more, empty: bare, open = false, drag 
 const byPeriod = (key, { state, today, by }, entries, { open = true, drag = '', more } = {}) => {
   const { base, missing, groups } = D.periods(state, entries, by);
   const rough = (es) => es.some((e) => e.approx);
-  const sum = (es) => { const t = D.totals(state, es); return flow(t, t.currency, rough(es)); };
+  /** Рядом с оплаченным сумма заголовка — это остаток, так и подписана. */
+  const rest = (es, t, cur) => { const s = flow(t, cur, rough(es.filter((e) => !e.paid))); return es.some((e) => e.paid) ? `${s || about(0, cur)}<small>осталось</small>` : s; };
+  const sum = (es) => { const t = D.totals(state, es.filter((e) => !e.paid)); return rest(es, t, t.n ? t.currency : D.totals(state, es).currency); };
   const list = (g) => (g.list[0].item ? tree(state, `${key}-${by}-${g.key}`, g.list, { sum, more, open, drag, dated: true }) : g.list);
   const lines = (id, xs) => rows(id, xs.map((x) => x.html), { cls: 'rows inner', must: xs.map((x) => x.must), drag });
   const now = by === 'week' ? D.weekOf(today) : `${D.monthOf(today)}-01`;
-  return `${missingNote(missing)}${rows(`${key}-${by}`, groups.map((g, i) => `<li>${fold(`${key}-${by}-${g.key}`, `<span class="main">${spanName(by, g.key, today)}<small>${g.key === now ? `${by === 'week' ? 'эта неделя' : 'этот месяц'}, ` : ''}${g.list.length} ${plural(g.list.length, 'запись', 'записи', 'записей')}</small></span><span class="amt">${flow(g, base, rough(g.list))}</span>`,
+  return `${missingNote(missing)}${rows(`${key}-${by}`, groups.map((g, i) => `<li>${fold(`${key}-${by}-${g.key}`, `<span class="main">${spanName(by, g.key, today)}<small>${g.key === now ? `${by === 'week' ? 'эта неделя' : 'этот месяц'}, ` : ''}${g.list.length} ${plural(g.list.length, 'запись', 'записи', 'записей')}</small>${paidSum(g.paid, base)}</span><span class="amt">${rest(g.list, g, base)}</span>`,
     lines(`${key}-${by}-${g.key}`, list(g)), i === 0)}</li>`))}`;
 };
 
@@ -240,31 +244,37 @@ const subsGroup = (state, today, orphans, fits, none, drag) => {
 };
 /** Вход в состав группы: первой строкой в каждой раскрытой группе «Плана», на всех его видах. */
 const partsRow = (g) => `<li><button class="row" data-act="group" data-id="${esc(g.id)}" aria-label="Состав и итоги: ${esc(g.name)}"><span class="main link">Состав и итоги</span></button></li>`;
-/** План по датам: ещё не отмеченные события прогноза, поэтому суммы по месяцам те же, что в «Прогнозе». */
+/** План по датам: ещё не отмеченные события прогноза, поэтому суммы по месяцам те же, что в «Прогнозе». Оплаченное в текущем периоде и дальше стоит под ними и в эти суммы не входит. */
 const planDates = (app, fits, none) => {
   const { state, today, months = 6, by } = app;
-  const all = D.planEvents(state, today, months, by).map((e) => ({ ...e, item: D.get(state, e.ruleId ?? e.txId) })).filter((e) => fits(e.item, e.amount)).map((e) => ({ ...e, must: e.late,
+  const ahead = D.planEvents(state, today, months, by).map((e) => ({ ...e, item: D.get(state, e.ruleId ?? e.txId) })).filter((e) => fits(e.item, e.amount)).map((e) => ({ ...e, must: e.late,
     html: `<li><button class="row" data-act="${e.item.type}" data-id="${esc(e.item.id)}"><time>${day(e.spread ? e.from : e.date)}</time><span class="main">${esc(e.item.type === 'rule' ? e.item.name : e.name)}${e.spread ? `<small>понемногу до ${day(e.date)}</small>` : ''}${e.people ? `<small>${whoNote(state, e.people, e.currency)}</small>` : ''}${e.late ? '<em>не отмечено</em>' : ''}</span><span class="amt ${e.kind}">${e.approx ? '≈ ' : sign[e.kind]}${about(e.amount, e.currency)}</span></button></li>` }));
-  const part = (id, name) => { const xs = all.filter((e) => !id || e.kind === id); return { id: id || 'all', name, body: xs.length ? sumLine(state, xs, { rate: false }) + byPeriod(`plan${id}`, app, xs, { more: partsRow, open: isFinding(app.find), drag: isFinding(app.find) ? '' : 'groups' }) : `<p class="note">${none || 'Ближайших событий нет.'}</p>` }; };
+  const first = `${D.monthOf(today)}-01`;
+  const start = by === 'week' ? D.weekOf : (d) => `${D.monthOf(d)}-01`;
+  const done = D.paidEvents(state, today, start(today), D.endOfMonth(D.addMonths(first, months)), by).map((e) => ({ ...e, item: D.get(state, e.txId ?? e.ruleId) })).map((e) => ({ ...e, name: D.get(state, e.ruleId).name })).filter((e) => fits(e.txId ? { ...e.item, name: e.name } : e.item, e.amount)).map((e) => ({ ...e,
+    html: `<li><button class="row" data-act="${e.item.type}" data-id="${esc(e.item.id)}"><time>${day(e.paidOn)}</time><span class="main">${esc(e.name)}${paidMark(e)}${e.people ? `<small>${whoNote(state, e.people, e.currency ?? '')}</small>` : ''}</span><span class="amt soft">${sign[e.kind]}${about(e.amount, e.currency ?? '')}</span></button></li>` }));
+  const all = [...ahead, ...done].sort((a, b) => start(a.date).localeCompare(start(b.date))); // внутри периода сначала то, что ещё ждёт
+  const part = (id, name) => { const xs = all.filter((e) => !id || e.kind === id); return { id: id || 'all', name, body: xs.length ? sumLine(state, xs.filter((e) => !e.paid), { rate: false, notes: [xs.some((e) => e.paid) && 'без оплаченного'] }) + byPeriod(`plan${id}`, app, xs, { more: partsRow, open: isFinding(app.find), drag: isFinding(app.find) ? '' : 'groups' }) : `<p class="note">${none || 'Ближайших событий нет.'}</p>` }; };
   return tabs('plan-dates', 'Что показать', [part('', 'Все'), part('expense', 'Расходы'), part('income', 'Доходы'), part('transfer', 'Переводы')]);
 };
 /** Из чего сложены числа «Плана». Здесь только постоянные правила: то, из-за чего суммы неверны, стоит в «Уведомлениях» и рядом с суммой. */
 const planHow = (by, months) => [['Средние за месяц', 'Сумма записи делится на её период. Разовые, закончившиеся и записи на паузе не входят'],
+  ['Расходы этого месяца', 'Только расходы плана за этот месяц, вместе с тратами из бюджетов. Расходы не из плана сюда не входят'],
   ...(by === 'people' ? [['Что в списке', 'У каждого его доля. Общее на нескольких стоит отдельной строкой и не делится'], ['Сумма над списком', 'По сегодняшнему курсу. Повторяющаяся запись считается один раз']]
-    : by ? [['Что в списке', `Ещё не отмеченное на срок прогноза: ${months} ${plural(months, 'месяц', 'месяца', 'месяцев')}`], ['Какие даты', 'Просроченное стоит сегодняшним днём, доход — самой поздней датой'], ['Сумма над списком', 'По сегодняшнему курсу. Переводы в доходы и расходы не входят'], ['Порядок', 'Записи стоят по датам. Группу можно перетащить вверх или вниз, порядок групп один во всём «Плане»']]
+    : by ? [['Что в списке', `Ещё не отмеченное на срок прогноза: ${months} ${plural(months, 'месяц', 'месяца', 'месяцев')}. Оплаченное стоит ниже с галочкой, в том месяце, на который было запланировано`], ['Какие даты', 'Просроченное стоит сегодняшним днём, доход — самой поздней датой'], ['Сумма над списком', 'По сегодняшнему курсу. Переводы в доходы и расходы не входят'], ['Порядок', 'Записи стоят по датам. Группу можно перетащить вверх или вниз, порядок групп один во всём «Плане»']]
     : [['Сумма над списком', 'По сегодняшнему курсу. Повторяющаяся запись считается один раз'], ['Порядок', 'Перетащи запись или группу вверх или вниз: мышкой сразу, пальцем — после короткого удержания. Новое встаёт в конец. В другую группу запись переносят на листе «Группы»']])];
 /** «Сводка плана»: средние за месяц и пояснения. Свёрнутый блок помнит устройство, «Как посчитано» закрыто, пока его не откроют. */
-const planGist = ({ state, today, by = '', months = 6, gist = '1' }, live, { income, expense, base }) => {
+const planGist = ({ state, today, by = '', months = 6, gist = '1' }, live, { income, expense, base, facts }) => {
   const rest = income - expense;
   const subs = live.filter(D.isSubscription);
   const { month } = D.monthlyTotal(state, subs, today);
   const fact = (name, value, more = '') => `<div><dt>${name}</dt><dd>${about(value, base)}${more}</dd></div>`;
   return `<section class="box">${boxHead('gist', !!gist, 'Сводка плана', `${rest < 0 ? 'не хватает' : 'остаётся'} ${about(Math.abs(rest), base)} в месяц`)}${gist ? `
-    <dl class="facts">${fact('Приходит в месяц', income)}${fact('Уходит в месяц', expense)}${subs.length ? fact('из них подписки', month, `<small>${about(month * 12, base)} в год</small>`) : ''}${fact(rest < 0 ? 'Не хватает' : 'Остаётся', Math.abs(rest))}</dl>
+    <dl class="facts">${fact('Приходит в месяц', income)}${fact('Уходит в месяц', expense)}${subs.length ? fact('из них подписки', month, `<small>${about(month * 12, base)} в год</small>`) : ''}${fact(rest < 0 ? 'Не хватает' : 'Остаётся', Math.abs(rest))}${facts}</dl>
     ${fold('plan-how', '<span class="main">Как посчитано</span>', tips(planHow(by, months)), false, 'how')}` : ''}</section>`;
 };
 /** Чем закрыта запись: оплачена, пропущена или вышел срок. */
-const closedNote = (state, r) => { const x = closedAs(state, r); return `<small>${x.state === 'paid' ? `${{ income: 'пришло', expense: 'оплачено', transfer: 'переведено' }[r.kind]} ${dayYear(x.date)}` : x.state === 'skipped' ? 'пропущено' : x.date ? `закончилось ${dayYear(x.date)}` : 'закончилось'}</small>`; };
+const closedNote = (state, r) => { const x = closedAs(state, r); return `<small>${x.state === 'paid' ? `${DONE[r.kind]} ${dayYear(x.date)}` : x.state === 'skipped' ? 'пропущено' : x.date ? `закончилось ${dayYear(x.date)}` : 'закончилось'}</small>`; };
 export const plan = (app) => {
   const { state, today, months = 6, find } = app;
   const by = byOf(app);
@@ -280,6 +290,10 @@ export const plan = (app) => {
   const when = (r) => next[r.id] ?? '9';
   const total = (kind) => D.monthlyTotal(state, rules.filter((r) => r.kind === kind && active(r)), today);
   const partly = Object.fromEntries(due.filter((p) => p.spent).map((p) => [p.rule.id, p]));
+  const first = `${D.monthOf(today)}-01`;
+  const paid = D.paidEvents(state, today, first, '9999');
+  const paidBy = Object.fromEntries(paid.filter((e) => !e.spread).map((e) => [e.ruleId, e])); // последняя оплата этого месяца и вперёд
+  const gone = (r) => closed(r) && !paidBy[r.id]; // оплаченное в этом месяце ещё стоит на своём месте
   const fits = finder(state, find, today);
   const goals = D.list(state, 'goal');
   const found = [...rules, ...goals].filter((x) => fits(x)).length;
@@ -288,7 +302,7 @@ export const plan = (app) => {
     const b = r.freq === 'budget' && active(r) ? D.budgetMonth(state, r, D.monthOf(today), today) : null;
     const link = siteLink(r);
     const rough = D.isApprox(r);
-    return `<li${link ? ' class="linked"' : ''}><button class="row ${active(r) ? '' : 'off'}" data-act="rule" data-id="${esc(r.id)}"><span class="main">${esc(r.name)}<small>${r.byGroup ? 'лимит на всю группу' : freqText(r)}, ${kind === 'transfer' ? `${accName(state, r.accountId)} → ${accName(state, r.toAccountId)}` : payFrom(state, r)}${r.paused ? ', на паузе' : ''}</small>${closed(r) ? closedNote(state, r) : ''}${who ? `<small>${who}</small>` : ''}${orphans.has(r.id) ? '<em>не в прогнозе, выбери счёт</em>' : ''}${b ? `<small>потрачено ${num(b.spent)} из ${num(b.planned)} ${esc(r.currency)}</small><progress max="${b.planned}" value="${Math.min(b.spent, b.planned)}" class="${b.spent > b.planned ? 'over' : ''}">${pct(b.spent / b.planned * 100)}</progress>` : ''}${partly[r.id] ? `<small>потрачено ${num(partly[r.id].spent)} ${esc(r.currency)}, осталось ≈ ${num(partly[r.id].amount)}</small>` : ''}${rough && r.note ? `<small>${esc(r.note)}</small>` : ''}</span><span class="amt ${kind}">${rough ? '≈ ' : sign[kind]}${money(D.amountAt(r, today), r.currency)}</span></button>${link}</li>`;
+    return `<li${link ? ' class="linked"' : ''}><button class="row ${active(r) ? '' : 'off'}" data-act="rule" data-id="${esc(r.id)}"><span class="main">${esc(r.name)}<small>${r.byGroup ? 'лимит на всю группу' : freqText(r)}, ${kind === 'transfer' ? `${accName(state, r.accountId)} → ${accName(state, r.toAccountId)}` : payFrom(state, r)}${r.paused ? ', на паузе' : ''}</small>${paidBy[r.id] && !partly[r.id] ? paidMark(paidBy[r.id], true) : closed(r) ? closedNote(state, r) : ''}${who ? `<small>${who}</small>` : ''}${orphans.has(r.id) ? '<em>не в прогнозе, выбери счёт</em>' : ''}${b ? `<small>потрачено ${num(b.spent)} из ${num(b.planned)} ${esc(r.currency)}</small><progress max="${b.planned}" value="${Math.min(b.spent, b.planned)}" class="${b.spent > b.planned ? 'over' : ''}">${pct(b.spent / b.planned * 100)}</progress>` : ''}${partly[r.id] ? `<small>потрачено ${num(partly[r.id].spent)} ${esc(r.currency)}, осталось ≈ ${num(partly[r.id].amount)}</small>` : ''}${rough && r.note ? `<small>${esc(r.note)}</small>` : ''}</span><span class="amt ${kind}">${rough ? '≈ ' : sign[kind]}${money(D.amountAt(r, today), r.currency)}</span></button>${link}</li>`;
   };
   const must = (r) => orphans.has(r.id) || next[r.id] < today;
   /** Записи вкладки: сначала группы, потом остальное. Пустую группу показываем в расходах, иначе её было бы не найти. */
@@ -309,11 +323,12 @@ export const plan = (app) => {
   // Примерные траты стоят среди обычных расходов, их отличает знак ≈
   const group = (kind, hint) => {
     const all = rules.filter((r) => r.kind === kind && (!D.isSubscription(r) || of(r)) && fits(r)).sort((a, b) => active(b) - active(a) || when(a).localeCompare(when(b)) || a.name.localeCompare(b.name));
-    // Закрытое ждать нечего: оно лежит отдельно, поиск раскрывает его сам
-    const [rs, past] = [all.filter((r) => !closed(r)), all.filter(closed)];
+    // Оплаченное остаётся до конца месяца, остальное закрытое лежит отдельно, поиск раскрывает его сам
+    const [rs, past] = [all.filter((r) => !gone(r)), all.filter(gone)];
     const items = planItems(kind, rs);
-    return { n: rs.length, body: `<section>
-      ${kind === 'transfer' ? '' : `<button class="btn ghost" data-act="group" data-kind="${kind}">Добавить составной ${kind === 'income' ? 'доход' : 'расход'}</button>`}${rulesSum(state, today, rs, active)}${items.length ? rows(`plan-${kind}`, items.map((x) => x.html), { must: items.map((x) => x.must), drag: isFinding(find) ? '' : kind }) : past.length ? '' : `<p class="note">${none || hint}</p>`}
+    const wait = rs.filter((r) => !closed(r));
+    return { n: wait.length, body: `<section>
+      ${kind === 'transfer' ? '' : `<button class="btn ghost" data-act="group" data-kind="${kind}">Добавить составной ${kind === 'income' ? 'доход' : 'расход'}</button>`}${rulesSum(state, today, wait, active)}${items.length ? rows(`plan-${kind}`, items.map((x) => x.html), { must: items.map((x) => x.must), drag: isFinding(find) ? '' : kind }) : past.length ? '' : `<p class="note">${none || hint}</p>`}
       ${past.length ? `<details class="more" ${isFinding(find) ? 'open' : ''}><summary>Оплачено и закончилось: ${past.length}</summary>${rows(`plan-past-${kind}`, past.map((r) => line(kind)(r)))}</details>` : ''}</section>` };
   };
   if (!D.list(state, 'account').length) return `<h1 class="title">План</h1>${empty('Сначала нужны счета', 'Доходы и расходы привязаны к счёту, на который они приходят.', '<button class="btn" data-act="account">Добавить счёт</button>')}`;
@@ -321,9 +336,11 @@ export const plan = (app) => {
   const lost = (id) => rules.filter((r) => orphans.has(r.id) && partOf(r) === id).length;
   const part = (id, name, x) => ({ id, name, ...x, alert: lost(id) ? `без счёта: ${lost(id)}` : '' });
   const { month: i, base, missing: noRate } = total('income'); const { month: e, missing: noRate2 } = total('expense');
+  const now = D.periods(state, paid.filter((e) => e.date <= D.endOfMonth(first)), 'month');
+  const facts = monthFacts(D.monthOf(today), [now.groups[0]?.paid.expense ?? 0, base], [f.months[0].expense, base], f.months[0].approx > 0);
   return `<div class="titled"><h1 class="title">План</h1><button class="link strong" data-act="groups">Группы</button></div>
-    ${planGist({ ...app, by }, rules.filter(active), { income: i, expense: e, base })}
-    ${noticeBlock(app, f, { calc: true })}${missingNote([...new Set([...noRate, ...noRate2])].filter((c) => !f.missing.includes(c)))}
+    ${planGist({ ...app, by }, rules.filter(active), { income: i, expense: e, base, facts })}
+    ${noticeBlock(app, f, { calc: true })}${missingNote([...new Set([...noRate, ...noRate2, ...now.missing])].filter((c) => !f.missing.includes(c)))}
     ${findBar(app, rules.length + goals.length, found)}${byBar(by, 'Записи', D.persons(state).length > 0)}${by ? '' : arrangeBtn(state, 'rule')}
     ${by === 'people' ? planPeople() : by ? planDates(app, fits, none) : tabs('plan', 'Раздел плана', [
     part('income', 'Доходы', group('income', 'Зарплаты, контракты, проценты: всё, что приходит на счета.')),
