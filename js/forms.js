@@ -108,6 +108,7 @@ export const ruleForm = (app, { rule, kind = 'expense', preset, fact, kinds, fol
   const cats = [...new Set([...D.categories(state), ...(r.category ? [r.category] : [])])];
   const cat = r.kind === 'expense' ? categoryField(cats, r.category ?? (cats.includes('Другое') ? 'Другое' : cats[0]), { list: true }) : null;
   const groups = r.kind === 'transfer' ? null : groupField(state, D.groupName(state, r.groupId) || r.group);
+  let inParts = false; // поверх формы открыт состав группы
   let more = false; // после сохранения открыть следующую часть
   let sumWas = ''; // сумма до заполнения из документа
   let curTouched = !!r.currency;
@@ -128,10 +129,20 @@ export const ruleForm = (app, { rule, kind = 'expense', preset, fact, kinds, fol
   const toFact = (raw) => { const v = whole(raw); over(() => txForm(app, { ...factPreset(state, r.kind, v), folk: kit.fresh(), newCats: cat?.fresh(), done: () => s.close() })); };
   const toKind = (raw) => { const v = whole(raw); return ruleForm(app, { kind: v.as, fact, kinds, folk: kit.fresh(), preset: { name: v.name, ...(v.as !== 'transfer' && { group: v.group, people: v.people }), amount: D.parseNum(v.amount) || undefined, start: v.start, note: v.note, ...(v.accountId && { accountId: v.accountId }), ...(curTouched && { currency: v.currency }) } }); };
   const s = sheet({
-    back: () => { remind.draw(); if (fact) { s.form.querySelector('[name=when]').checked = true; showTop(s.form); } },
+    back: () => {
+      // Из «Состава» эту же запись могли изменить или удалить: форма со старой затёрла бы новое
+      if (inParts) {
+        inParts = false;
+        const now = D.get(app.state, rule.id);
+        if (!now) { s.close(); return; }
+        if (now.updatedAt !== rule.updatedAt) { ruleForm(app, { rule: now }); return; }
+      }
+      remind.draw(); if (fact) { s.form.querySelector('[name=when]').checked = true; showTop(s.form); }
+    },
     title: sub ? (rule ? 'Подписка' : 'Новая подписка') : rough ? 'Примерная трата' : rule ? names[r.kind] : `${names[r.kind]} в план`,
     focus: rule || r.name ? null : '[name=name]',
     body: `${fact ? `<div data-top>${seg('when', [['plan', 'В план'], ['fact', 'Уже случилось']], 'plan')}${kinds ? seg('as', Object.entries(names).filter(([k]) => k !== 'transfer' || accounts.length > 1), r.kind) : ''}</div>` : ''}
+      ${rule && D.get(state, rule.groupId) ? `<ul class="rows"><li><button type="button" class="row" data-parts-of="${esc(rule.groupId)}"><span class="main">Входит в группу<small>${esc(D.groupName(state, rule.groupId))}</small></span><span class="amt link">Состав</span></button></li></ul>` : ''}
       ${input('Название', 'name', r.name, `required maxlength="60" autocomplete="off" placeholder="${{ income: 'Зарплата, контракт', expense: sub ? 'Музыка, облако, связь' : rough ? 'Подарки, день рождения, отпуск' : 'Аренда, школа, еда', transfer: 'Пополнение счёта' }[r.kind]}"`)}
       ${helper?.html ?? ''}
       <div class="two">${input('<i data-sumname>Сумма</i>', 'amount', field(who.shown), `${NUM} placeholder="0"`)}${select('Валюта', 'currency', D.currencies(state).map((c) => [c, c]), currency)}</div>
@@ -211,6 +222,8 @@ export const ruleForm = (app, { rule, kind = 'expense', preset, fact, kinds, fol
   if (r.kind !== 'transfer') who.bind(s.form);
   cat?.bind(s.form);
   groups?.bind(s.form);
+  const up = s.form.querySelector('[data-parts-of]');
+  if (up) up.onclick = () => { inParts = true; app.group(rule.groupId); };
   const part = s.form.querySelector('[data-more-part]');
   if (part) part.onclick = () => { more = true; s.form.requestSubmit(); };
   helper?.bind(s.form);
@@ -226,11 +239,12 @@ export const dueSheet = (app, rule, date) => {
   const rest = !part && D.dueOf(app.state, rule, date);
   const names = (rest.people ?? []).map((p) => D.get(app.state, p.id)?.name).filter(Boolean).join(', ');
   const verb = part ? 'Записать трату' : { income: 'Пришло', expense: 'Оплачено', transfer: 'Переведено' }[rule.kind];
-  const s = sheet({ title: `${D.ruleTitle(app.state, rule)}, ${day(date)}`, body: `${part ? `<p class="note">${part.spent ? `Потрачено ${about(part.spent, rule.currency)}, осталось` : 'Запланировано'} ≈ ${about(part.amount, rule.currency)}. Трат может быть несколько.</p>` : rest.amount < D.amountAt(rule, date) ? `<p class="note">За остальных уже оплачено. Осталось ${about(rest.amount, rule.currency)}${names ? `: ${esc(names)}` : ''}.</p>` : ''}<div class="stack"><button type="button" class="btn" data-x="ok">${verb}</button><button type="button" class="btn ghost" data-x="skip">${part?.spent ? 'Больше трат не будет' : 'Пропустить этот раз'}</button><button type="button" class="btn ghost" data-x="edit">Изменить в плане</button>${webUrl(rule.url) ? `<a class="btn ghost" href="${esc(webUrl(rule.url))}" target="_blank" rel="noopener noreferrer">Открыть сайт сервиса</a>` : ''}</div>` });
+  const s = sheet({ title: `${D.ruleTitle(app.state, rule)}, ${day(date)}`, body: `${part ? `<p class="note">${part.spent ? `Потрачено ${about(part.spent, rule.currency)}, осталось` : 'Запланировано'} ≈ ${about(part.amount, rule.currency)}. Трат может быть несколько.</p>` : rest.amount < D.amountAt(rule, date) ? `<p class="note">За остальных уже оплачено. Осталось ${about(rest.amount, rule.currency)}${names ? `: ${esc(names)}` : ''}.</p>` : ''}<div class="stack"><button type="button" class="btn" data-x="ok">${verb}</button><button type="button" class="btn ghost" data-x="skip">${part?.spent ? 'Больше трат не будет' : 'Пропустить этот раз'}</button><button type="button" class="btn ghost" data-x="edit">Изменить в плане</button>${D.get(app.state, rule.groupId) ? `<button type="button" class="btn ghost" data-x="parts">Состав группы «${esc(D.get(app.state, rule.groupId).name)}»</button>` : ''}${webUrl(rule.url) ? `<a class="btn ghost" href="${esc(webUrl(rule.url))}" target="_blank" rel="noopener noreferrer">Открыть сайт сервиса</a>` : ''}</div>` });
   s.form.onclick = (e) => {
     const x = e.target.dataset?.x;
     if (x === 'ok') confirmDue(app, rule, date);
     if (x === 'edit') ruleForm(app, { rule });
+    if (x === 'parts') app.parts(rule.groupId);
     if (x === 'skip') { app.commit((st) => D.put(st, { ...rule, skips: [...(rule.skips ?? []), date] }), part?.spent ? 'Закрыто' : 'Пропущено'); s.close(); }
   };
 };

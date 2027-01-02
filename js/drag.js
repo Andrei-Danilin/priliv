@@ -1,5 +1,6 @@
 // Перетаскивание строк в списках [data-order]: мышкой сразу, пальцем после удержания, чтобы не мешать прокрутке.
 // О записях ничего не знает: отдаёт название списка и новый порядок его строк [data-key].
+// Внутри [data-across] строку можно унести и в другое место [data-into] с названием data-name. Место подсвечивается, сама строка до отпускания стоит в своём списке.
 const HOLD = 400; // мс до начала перетаскивания пальцем
 const SLIP = 8; // px: сдвинулся раньше — это прокрутка, а у мышки, наоборот, начало перетаскивания
 const EDGE = 100; // px у края экрана, где страница едет сама. Снизу его часть закрывают кнопки разделов
@@ -12,30 +13,48 @@ const keys = (list) => [...list.children].filter((n) => 'key' in n.dataset).map(
 /** Строки от a до b без b. */
 const between = (a, b) => { const out = []; for (let n = a; n && n !== b; n = n.nextElementSibling) out.push(n); return out; };
 
-/** Одно на страницу. done(список, [ключи по порядку]) — после перестановки. */
-export const watchDrag = (page, done) => {
+/** Что прокручивать: лист или страницу. hold держит прежнюю высоту, пока группы свёрнуты. */
+const paneOf = (li) => {
+  const body = li.closest('.body');
+  if (!body) return { hold: document.body, height: () => document.documentElement.scrollHeight, by: (y) => window.scrollBy(0, y), edges: () => ({ top: 0, bottom: innerHeight }) };
+  const hold = li.closest('[data-across]') ?? body.firstElementChild;
+  return { hold, height: () => hold.offsetHeight, by: (y) => body.scrollBy(0, y), edges: () => body.getBoundingClientRect() };
+};
+/** Самое глубокое место под пальцем: группа в группе важнее внешней. */
+const placeAt = (across, y) => [...across.querySelectorAll('[data-into]')].filter((n) => { const b = n.getBoundingClientRect(); return b.height && y >= b.top && y <= b.bottom; }).at(-1) ?? null;
+
+/** Одно на страницу или на лист. done(список, [ключи по порядку]) — после перестановки, moved(ключ, место) — строку унесли в другое [data-into]. */
+export const watchDrag = (page, done, moved) => {
   let press = null; // { li, x, y, id, timer } — нажали, но ещё не тащат
-  let held = null; // { li, list, y, from, id, grab, shift, before, far } — тащат. far — ушли от места нажатия, это уже не нажатие
+  let held = null; // { li, list, pane, across, own, into, y, from, id, grab, shift, before, far } — тащат. far — ушли от места нажатия, это уже не нажатие
   let quiet = false; // нажатие, которым закончилось перетаскивание, запись не открывает
 
   const drop = () => { clearTimeout(press?.timer); press = null; };
   /** Пока строку тащат, группы вокруг свёрнуты. Страница от этого короче, но строка остаётся под пальцем: не хватило прокрутки — добавляем отступ. */
-  const fold = (li, list, on) => {
+  const fold = (li, list, pane, on) => {
     const top = () => li.getBoundingClientRect().top;
     const was = top();
-    document.body.style.minHeight = on ? `${document.documentElement.scrollHeight}px` : '';
+    pane.hold.style.minHeight = on ? `${pane.height()}px` : '';
     list.style.marginTop = '';
     list.classList.toggle('sorting', on); li.classList.toggle('held', on);
-    window.scrollBy(0, top() - was);
+    pane.by(top() - was);
     if (on && top() < was) list.style.marginTop = `${was - top()}px`;
   };
+  const aim = (into) => {
+    if (into === held.into) return;
+    held.into?.classList.remove('into');
+    held.into = into;
+    delete held.li.dataset.to;
+    if (into && into !== held.own) { into.classList.add('into'); held.li.dataset.to = into.dataset.name; } // строка закрывает название места, поэтому оно видно над ней
+  };
   const place = () => {
-    const { li, list } = held;
+    const { li, list, across, own } = held;
+    if (across) aim(placeAt(across, held.y));
     const { top, height } = li.getBoundingClientRect();
     const want = held.y - held.grab;
     let at = top - held.shift; // где строка стояла бы без сдвига
     let way = 0; // за один раз — только вверх или только вниз, поэтому цикл всегда кончается
-    for (;;) {
+    while (!across || held.into === own) { // над чужой группой свои строки стоят на месте
       const prev = near(li, 'previousElementSibling'); const next = near(li, 'nextElementSibling');
       const [p, n] = [prev, next].map((x) => x?.getBoundingClientRect());
       // Саму строку не вынимаем: на iPhone касание привязано к ней
@@ -45,26 +64,30 @@ export const watchDrag = (page, done) => {
       at = li.getBoundingClientRect().top - held.shift;
     }
     const box = list.getBoundingClientRect();
-    held.shift = Math.min(Math.max(want, box.top), box.bottom - height) - at;
+    held.shift = (across ? want : Math.min(Math.max(want, box.top), box.bottom - height)) - at;
     li.style.transform = `translateY(${held.shift}px)`;
   };
   const finish = (keep) => {
-    const { li, list, before, far } = held;
+    const { li, list, pane, across, own, into, before, far } = held;
+    const away = !!across && into !== own;
+    into?.classList.remove('into'); delete li.dataset.to;
     held = null;
     li.style.transform = '';
-    if (!keep) list.append(...before);
-    fold(li, list, false);
+    if (!keep || away) list.append(...before);
+    fold(li, list, pane, false);
     quiet = far;
     setTimeout(() => { quiet = false; }, 300);
+    if (keep && away) { if (into && li.isConnected) moved(li.dataset.key, into.dataset.into); return; }
     const ids = keys(list);
     if (keep && li.isConnected && ids.join() !== keys({ children: before }).join()) done(list.dataset.order, ids);
   };
   const step = () => {
     if (!held) return;
-    if (!held.li.isConnected) { held = null; document.body.style.minHeight = ''; return; } // экран перерисовала синхронизация
-    const { top, bottom } = held.list.getBoundingClientRect();
-    const up = top < EDGE ? Math.max(0, EDGE - held.y) : 0; const down = bottom > innerHeight - EDGE ? Math.max(0, held.y - innerHeight + EDGE) : 0;
-    if (up || down) window.scrollBy(0, Math.max(-SPEED, Math.min(SPEED, ((down - up) / EDGE) * SPEED)));
+    if (!held.li.isConnected) { held.pane.hold.style.minHeight = ''; held = null; return; } // экран перерисовала синхронизация
+    const { top, bottom } = (held.across ?? held.list).getBoundingClientRect();
+    const { top: first, bottom: last } = held.pane.edges();
+    const up = top < first + EDGE ? Math.max(0, first + EDGE - held.y) : 0; const down = bottom > last - EDGE ? Math.max(0, held.y - last + EDGE) : 0;
+    if (up || down) held.pane.by(Math.max(-SPEED, Math.min(SPEED, ((down - up) / EDGE) * SPEED)));
     place();
     requestAnimationFrame(step);
   };
@@ -73,8 +96,11 @@ export const watchDrag = (page, done) => {
     const list = li.parentElement;
     if (!li.isConnected) return;
     const before = [...list.children];
-    fold(li, list, true);
-    held = { li, list, y, id, before, from: y, grab: y - li.getBoundingClientRect().top, shift: 0, far: false };
+    const pane = paneOf(li);
+    const across = 'into' in li.dataset ? null : li.closest('[data-across]'); // саму группу только переставляют
+    const own = across && li.closest('[data-into]');
+    fold(li, list, pane, true);
+    held = { li, list, pane, across, own, into: own, y, id, before, from: y, grab: y - li.getBoundingClientRect().top, shift: 0, far: false };
     requestAnimationFrame(step);
   };
 
