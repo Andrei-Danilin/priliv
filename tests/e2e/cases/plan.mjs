@@ -400,8 +400,8 @@ export default {
       const p = await fresh(o); await acc(p, 'Один', '1000'); const head = p.locator('main [data-act=gist]'); const how = p.locator('.how .strip');
       await p.click('nav [data-go=plan]'); await plus(p, 'expense'); await p.fill('#sheet [name=name]', 'Аренда'); await p.fill('#sheet [name=amount]', '300'); await p.fill('#sheet [name=start]', '2027-01-05'); await save(p);
       assert.match(await p.locator('.facts').innerText(), /Уходит в месяц\s+300\sUSD[\s\S]*Не хватает\s+300\sUSD/); assert.equal(await how.first().isVisible(), false); await shot(p, `100-gist-${k}`);
-      await p.click('.how summary'); assert.equal(await how.first().isVisible(), true); assert.equal(await how.count(), 3);
-      await p.click('main [data-act=by][data-k=month]'); assert.equal(await how.count(), 5); assert.equal(await how.first().isVisible(), true); await shot(p, `101-gist-how-${k}`, true);
+      await p.click('.how summary'); assert.equal(await how.first().isVisible(), true); assert.equal(await how.count(), 4);
+      await p.click('main [data-act=by][data-k=month]'); assert.equal(await how.count(), 6); assert.equal(await how.first().isVisible(), true); await shot(p, `101-gist-how-${k}`, true);
       await p.setViewportSize({ width: 320, height: 700 }); assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'сводка@320'); await shot(p, `102-gist-320-${k}`, true); await p.setViewportSize({ width: 390, height: 844 });
       // ушёл и вернулся: пояснения снова закрыты
       await p.click('nav [data-go=home]'); await p.click('nav [data-go=plan]'); assert.equal(await how.first().isVisible(), false);
