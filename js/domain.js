@@ -385,11 +385,11 @@ export const grouper = (state) => {
 };
 /** Проверка «входит ли запись в группу или вложенные в неё». */
 export const inGroup = (state, id) => { const [of, ids] = [grouper(state), groupIds(state, id)]; return (item) => ids.has(of(item)); };
-/** Записи плана по группам: { groups: [{ group, parts, inner: [{ group, parts }] }], loose }. Группы без таких записей не входят; empty — добавить те, в которых нет вообще ничего. Вместо записей могут быть любые строки, тогда item(строка) — её запись. */
-export const groupTree = (state, rules, { empty = false, item = (x) => x } = {}) => {
+/** Записи плана по группам: { groups: [{ group, parts, inner: [{ group, parts }] }], loose }. Группы без таких записей не входят; empty — добавить те, в которых нет ни одной записи из among, по умолчанию всего плана. Вместо записей могут быть любые строки, тогда item(строка) — её запись. */
+export const groupTree = (state, rules, { empty = false, among = list(state, 'rule'), item = (x) => x } = {}) => {
   const of = grouper(state);
   const parts = (g, rs) => rs.filter((r) => of(item(r)) === g.id);
-  const used = new Set(list(state, 'rule').map(of));
+  const used = new Set(among.map(of));
   const by = (a, b) => a.group.name.localeCompare(b.group.name);
   const groups = list(state, 'group').filter((g) => !parentGroup(state, g)).map((group) => ({
     group, parts: parts(group, rules), inner: innerGroups(state, group.id).map((g) => ({ group: g, parts: parts(g, rules) })).filter((x) => x.parts.length || (empty && !used.has(x.group.id))).sort(by),
@@ -547,6 +547,17 @@ export const saveGroup = (state, group, { parent = '', parentId, rules = [], tak
   }
   next = put(next, own, now);
   return [...rules, ...take.map((id) => get(state, id)).filter(Boolean)].reduce((s, r) => put(s, { ...r, groupId: own.id }, now), next);
+};
+/** Переносит запись плана в другую группу, '' — без группы. Её операции идут за ней. Бросает Error, если лимиту там не место. */
+export const moveRule = (state, id, groupId, now = Date.now()) => {
+  const rule = get(state, id);
+  if (!rule || (get(state, rule.groupId)?.id ?? '') === groupId || (groupId && !get(state, groupId))) return state;
+  const { groupId: _, ...rest } = rule;
+  const next = groupId ? { ...rest, groupId } : rest;
+  if (rule.byGroup && !groupId) throw new Error(`«${rule.name}» — лимит на группу, без группы он не работает`);
+  const [twin] = rule.byGroup ? budgetClash(list(state, 'rule'), next) : [];
+  if (twin) throw new Error(twinText(next, twin, groupName(state, groupId)));
+  return put(state, next, now);
 };
 /** Группа удалена — её содержимое переходит в верхнюю группу, а без неё остаётся без группы. Ни записи, ни операции не пропадают. */
 export const removeGroup = (state, id, now = Date.now()) => {

@@ -48,12 +48,56 @@ export default {
       await p.click('main [data-act=by][data-k=""]'); assert.deepEqual((await order()).filter((id) => /^g/.test(id)), ['g3', 'g1', 'g2']);
       const items = await savedItems(p); assert.equal(items.r3.updatedAt, 1); assert.equal(items['order-expense'].ids.at(-1), 'g2');
       // «Группы» в настройках стоят так же; новое название порядок не меняет, новая встаёт в конец, удаление остальные не сдвигает
-      const listed = async () => (await p.locator('#sheet [data-id] .main').allInnerTexts()).map((t) => t.split('\n')[0]); const list = (names) => p.waitForFunction((n) => [...document.querySelectorAll('#sheet [data-id] .main')].map((x) => x.firstChild.data).join() === n, names.join());
+      const B = '#sheet [data-panel=expense] details > summary .main'; const listed = async () => (await p.locator(B).allInnerTexts()).map((t) => t.split('\n')[0]); const parts = async (id) => { const g = p.locator(`#sheet [data-panel=expense] [data-into=${id}]`); await g.locator('summary').first().click(); await g.locator('[data-g]').first().click(); }; const list = (names) => p.waitForFunction((n) => [...document.querySelectorAll('#sheet [data-panel=expense] details > summary .main')].map((x) => x.firstChild.data).join() === n, names.join());
       await p.click('.gear'); await tab(p, 'lists'); await p.click('#sheet [data-x=groups]'); assert.deepEqual(await listed(), ['Лошади', 'Аренда', 'Жизнь']);
-      await p.click('#sheet [data-id=g2]'); await p.fill('#sheet [name=name]', 'Быт'); await p.click('#sheet [type=submit]'); await list(['Лошади', 'Аренда', 'Быт']);
+      await parts('g2'); await p.fill('#sheet [name=name]', 'Быт'); await p.click('#sheet [type=submit]'); await list(['Лошади', 'Аренда', 'Быт']);
       await p.click('#sheet [data-new]'); await p.fill('#sheet [name=name]', 'Авто'); await p.click('#sheet [type=submit]'); await list(['Лошади', 'Аренда', 'Быт', 'Авто']);
-      await p.click('#sheet [data-id=g1]'); await p.click('#sheet [data-del]'); await p.click('#sheet [data-del]'); await list(['Лошади', 'Быт', 'Авто']); await shutAll(p);
+      await parts('g1'); await p.click('#sheet [data-del]'); await p.click('#sheet [data-del]'); await list(['Лошади', 'Быт', 'Авто']); await shutAll(p);
       const kept = (await order()).filter((id) => id !== 'r1'); assert.equal(kept[0], 'g3'); assert.ok(kept.indexOf('g2') < kept.length - 1); assert.deepEqual(await order(inner), ['r3', 'r2']);
+    }
+  },
+  'группы: лист, перенос записи мышкой и пальцем, «Состав» на всех видах и в записи': async () => {
+    for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
+      const p = await fresh(o); const E = '#sheet [data-panel=expense]';
+      const group = (id, name, parentId) => ({ id, type: 'group', name, ...(parentId && { parentId }) }); const rule = (id, name, groupId, x = {}) => ({ id, type: 'rule', kind: 'expense', name, amount: 10, currency: 'USD', accountId: 'a', freq: 'month', interval: 1, start: '2027-01-05', category: 'Другое', ...(groupId && { groupId }), ...x });
+      await restore(p, [{ id: 'a', type: 'account', name: 'Счёт', currency: 'USD', opening: 900 }, group('g1', 'Дети'), group('g2', 'Скалодром', 'g1'), group('g3', 'Работа'), group('g4', 'Жизнь <b>'), group('g5', 'Пустая'), rule('r1', 'Школа', 'g1'), rule('r2', 'Занятия', 'g2'), rule('r3', 'Еда', 'g4'), rule('r4', 'Кружки'), rule('r5', 'Врач'), rule('l', 'Прочее', 'g4', { freq: 'budget', byGroup: true }), rule('i', 'Зарплата', 'g3', { kind: 'income' }), rule('z', 'Старое', 'g5', { freq: 'once', start: '2026-01-05', skips: ['2026-01-05'] }), ...Array.from({ length: 6 }, (_, n) => group(`x${n}`, `Я группа ${n}`))]);
+      await shutAll(p); await p.click('nav [data-go=plan]'); await p.click('main [data-act=groups]');
+      const tops = () => p.locator(`${E} ul:not(.inner) > [data-into]`).evaluateAll((xs) => xs.map((x) => x.dataset.into));
+      assert.deepEqual((await tops()).slice(0, 3), ['g1', 'g4', 'g5']); assert.ok(!(await tops()).includes('g3')); await narrow(p, `150-board-${k}`);
+      await p.click('#sheet [data-tab=income]'); assert.match(await p.locator('#sheet [data-panel=income]').innerText(), /Работа\s*1 запись/); await p.click('#sheet [data-tab=expense]');
+      const at = async (sel) => { const b = await p.locator(`${E} ${sel}`).first().boundingBox(); return [b.x + 30, b.y + Math.min(b.height / 2, 25)]; };
+      const row = (id) => `[data-key=${id}]:not([data-into])`; const inside = (id) => p.locator(`${E} ${row(id)}`).evaluate((n) => n.closest('[data-into]').dataset.into);
+      const mouse = async (from, to, mid) => { const [a, b] = [await at(from), await at(to)]; await p.mouse.move(...a); await p.mouse.down(); await p.mouse.move(a[0], a[1] - 12); await p.mouse.move(...b, { steps: 6 }); await p.waitForTimeout(80); await mid?.(); await p.mouse.up(); await p.waitForTimeout(60); };
+      await p.locator(`${E} [data-into=""]`).scrollIntoViewIfNeeded();
+      // мышкой в свёрнутую группу: место подсвечено, форма не открылась
+      await mouse(row('r4'), '[data-into=g4] summary', async () => { assert.equal(await p.locator('.into').getAttribute('data-into'), 'g4'); assert.equal(await p.locator('.held').getAttribute('data-to'), 'Жизнь <b>'); await shot(p, `151-board-drag-${k}`); });
+      await p.locator('#toast', { hasText: 'Перенесено в «Жизнь <b>»' }).waitFor(); assert.equal(await inside('r4'), 'g4'); assert.equal(await p.locator('#sheet h2').innerText(), 'Группы'); assert.equal(await p.locator('.held, .into, .sorting').count(), 0);
+      // пальцем во вложенную группу и обратно, без группы
+      await p.locator(`${E} [data-into=g1] summary`).first().click();
+      const cdp = await p.context().newCDPSession(p); const touch = (type, ...pt) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pt.length ? [{ x: pt[0], y: pt[1] }] : [] });
+      const finger = async (from, to, end = 'touchEnd') => { const [a, b] = [await at(from), await at(to)]; await touch('touchStart', ...a); await p.waitForTimeout(480); for (let i = 1; i <= 8; i++) { await touch('touchMove', a[0], a[1] + ((b[1] - a[1]) * i) / 8); await p.waitForTimeout(16); } await p.waitForTimeout(60); await touch(end); await p.waitForTimeout(100); };
+      await p.locator(`${E} [data-into=g1]`).scrollIntoViewIfNeeded();
+      await finger(row('r1'), '[data-into=g2] summary', 'touchCancel'); assert.equal(await inside('r1'), 'g1');
+      await finger(row('r1'), '[data-into=g2] summary'); assert.equal(await inside('r1'), 'g2');
+      // лист едет сам, когда строку подвели к краю
+      await p.locator(`${E} [data-into=g2] summary`).click(); await p.locator('#sheet .body').evaluate((n) => { n.scrollTop = 0; });
+      const a = await at(row('r1')); await touch('touchStart', ...a); await p.waitForTimeout(480); await touch('touchMove', a[0], a[1] + 20); await touch('touchMove', a[0], 830); await p.waitForFunction(() => { const n = document.querySelector('#sheet [data-panel=expense] section[data-into=""]'); return n.classList.contains('into'); }); await touch('touchEnd'); await p.waitForTimeout(100);
+      assert.equal(await inside('r1'), ''); assert.ok(await p.locator('#sheet .body').evaluate((n) => n.scrollTop > 0));
+      // лимиту без группы не место; группа переставляется, а не вкладывается
+      await p.locator(`${E} [data-into=g4] summary`).click(); await p.locator(`${E} [data-into=g1]`).evaluate((n) => n.scrollIntoView()); await p.locator('#sheet .body').evaluate((n) => n.scrollBy(0, -160)); await mouse(row('l'), '[data-into=g1] summary'); assert.equal(await inside('l'), 'g1');
+      await p.locator('#sheet .body').evaluate((n) => { n.scrollTop = 0; }); await mouse('[data-into=g4] summary', '[data-into=g1] summary'); assert.deepEqual((await tops()).slice(0, 2), ['g4', 'g1']);
+      // состав и запись открываются поверх, правка видна в списке
+      await p.locator(`${E} [data-into=g4] [data-g=g4]`).click(); await p.fill('#sheet [name=name]', 'Быт'); await p.click('#sheet [type=submit]'); await p.locator(`${E} summary`, { hasText: 'Быт' }).waitFor();
+      await shutAll(p); const items = await savedItems(p); assert.deepEqual(['r1', 'r4', 'l'].map((id) => items[id].groupId), [undefined, 'g4', 'g1']); assert.equal(items.r2.updatedAt, 1); await shutAll(p);
+      // «Состав» по месяцам и по людям, первой строкой группы
+      await p.click('main [data-act=by][data-k=month]'); const M = 'main .panel:not([hidden])'; await p.locator(`${M} details.tree summary`, { hasText: 'Быт' }).first().click(); await shot(p, `152-parts-month-${k}`);
+      await p.locator(`${M} [data-act=group][data-id=g4]:visible`).first().click(); assert.equal(await p.inputValue('#sheet [name=name]'), 'Быт'); await shutAll(p);
+      // из записи: введённое остаётся, а если запись изменили в составе, форма показывает новое
+      await p.locator(`${M} [data-act=rule][data-id=r4]:visible`).first().click(); await narrow(p, `153-parts-rule-${k}`); await p.fill('#sheet [name=note]', 'Черновик'); await p.click('#sheet [data-parts-of]'); await p.locator('#sheet [data-parts]').waitFor(); await p.click('#sheet [data-close]'); assert.equal(await p.inputValue('#sheet [name=note]'), 'Черновик');
+      await p.click('#sheet [data-parts-of]'); await p.click('#sheet [data-rule=r4]'); await p.fill('#sheet [name=amount]', '77'); await p.click('#sheet [type=submit]'); await p.locator('#sheet [data-parts]').waitFor(); await p.click('#sheet [data-close]'); assert.equal(await p.inputValue('#sheet [name=amount]'), '77');
+      await p.click('#sheet [data-parts-of]'); await p.click('#sheet [data-rule=r4]'); await p.click('#sheet [data-del]'); await p.click('#sheet [data-del]'); await p.locator('#sheet [data-parts]').waitFor(); await p.click('#sheet [data-close]'); await S(p).waitFor({ state: 'hidden' });
+      // с «Обзора»
+      await p.click('nav [data-go=home]'); await p.locator('main .due', { hasText: 'Занятия' }).first().locator('.row').click(); await p.click('#sheet [data-x=parts]'); assert.equal(await p.inputValue('#sheet [name=name]'), 'Скалодром'); await shutAll(p);
     }
   },
   'уведомления: срок, сворачивание и новое срочное': async () => {

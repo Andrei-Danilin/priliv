@@ -21,7 +21,7 @@ import { arrangeSheet, splitSheet } from './arrange.js';
 import { reminderForm, doneReminder } from './reminders.js';
 import { watchSheet, statusSheet, statusLabel, FORMS } from './visibility.js';
 import { drawChart } from './chart.js';
-import { sheet, over, shut, dismiss, watchFiles, uid, input, fileInput, select, check } from './sheet.js';
+import { sheet, over, shut, refresh, dismiss, watchFiles, uid, input, fileInput, select, check } from './sheet.js';
 import { txForm } from './txform.js';
 import { accountForm, ruleForm, confirmDue, dueSheet, aheadSheet } from './forms.js';
 import { bankForm } from './banks.js';
@@ -107,6 +107,9 @@ const app = {
   exportAll: (priv) => app.download(`priliv-agent-${app.today}.json`, 'application/json', app.exportText(priv)),
   agent: () => over(() => agentSheet(app)),
   open: (item) => over(() => OPEN[item.type](app, item)),
+  /** Состав группы: поверх открытого листа или вместо него. */
+  group: (id) => over(() => groupSheet(app, id)),
+  parts: (id) => groupSheet(app, id),
   /** Новая запись плана поверх открытого листа. */
   planPart: (o) => over(() => ruleForm(app, o)),
   /** Закрыть листы и показать операции группы: сумма над списком считается по ним. */
@@ -809,6 +812,7 @@ const ACTIONS = {
   compare: () => compareSheet(app),
   subscription: () => ruleForm(app, { fact: true, preset: { category: D.SUBSCRIPTIONS } }),
   group: (d) => (d.id ? groupSheet(app, d.id) : newGroup(app, { kind: d.kind })),
+  groups: () => groupsSheet(app),
   person: (d) => personSheet(app, d.id),
   arrange: () => { pick(`arrange:${app.tab === 'plan' ? 'rule' : 'tx'}`); arrangeSheet(app); },
   goal: (d) => goalForm(app, D.get(app.state, d.id)),
@@ -857,7 +861,12 @@ $('#sheet').addEventListener('mousedown', (e) => { if (e.target === e.currentTar
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.isComposing && $('#sheet').open) { e.preventDefault(); dismiss(); } });
 watchFiles(document);
 watchLists(document);
-watchDrag(main, (key, ids) => app.commit((s) => D.saveOrder(s, key, ids)));
+const reorder = (key, ids) => app.commit((s) => D.saveOrder(s, key, ids));
+watchDrag(main, reorder);
+watchDrag($('#sheet'), (key, ids) => { reorder(key, ids); refresh(); }, (id, groupId) => {
+  try { app.commit((s) => D.moveRule(s, id, groupId), groupId ? `Перенесено в «${D.groupName(app.state, groupId)}»` : 'Теперь без группы'); } catch (e) { app.toast(e.message, 5000); }
+  refresh();
+});
 document.addEventListener('click', (e) => { if (e.target.closest('main [data-tab]')) showPlus(); }); // после watchLists: вкладка уже переключена
 document.addEventListener('visibilitychange', () => {
   if (!app.vault || document.body.classList.contains('locked')) return;

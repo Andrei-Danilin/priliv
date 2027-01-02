@@ -1,11 +1,11 @@
 // Листы групп: новый составной расход или доход одним действием, сама группа с частями и итогами, выбор записей из плана.
 import * as D from './domain.js';
 import { TYPES, carry, fresh, filled } from './schema.js';
-import { esc, plural, about, freqText, loadRow, loadText } from './format.js';
-import { rows, tabs } from './lists.js';
+import { esc, plural, about, freqText, loadHead, loadRow, loadText } from './format.js';
+import { fold, movable, rows, tabs } from './lists.js';
 import { guessCategory } from './hints.js';
 import { sheet, over, input, select, check, uid, showIf } from './sheet.js';
-import { accOpts, listSheet, payInput, pickField, statRows } from './parts.js';
+import { accOpts, payInput, pickField, statRows } from './parts.js';
 import { whoKit } from './who.js';
 import { readRepeat, FREQ } from './repeat.js';
 
@@ -124,7 +124,7 @@ const takeSheet = (app, group) => {
     onSave: (v) => {
       const take = taken(v, list);
       if (!take.length) throw new Error('Отметь хотя бы одну запись');
-      app.commit((s) => take.reduce((x, id) => { const r = D.get(x, id); return r ? D.put(x, { ...r, groupId: group.id }) : x; }, s), 'Добавлено в группу');
+      app.commit((s) => take.reduce((x, id) => D.moveRule(x, id, group.id), s), 'Добавлено в группу');
     },
   });
 };
@@ -135,19 +135,42 @@ const single = (state, next) => {
   if (D.list(state, 'group').some((g) => g.id !== next.id && g.name.toLowerCase() === next.name.toLowerCase() && (D.parentGroup(state, g)?.id ?? '') === (next.parentId ?? ''))) throw new Error('Такая группа уже есть');
 };
 const parentSelect = (roots, value = '') => (roots.length ? select('Входит в', 'parentId', [['', NOWHERE], ...roots.map((g) => [g.id, g.name])], value) : '');
-/** Завести, переименовать, переложить или удалить группу, даже пустую. */
+/** Строка записи плана, нажатие открывает её форму. */
+const ruleRow = ({ state, today }, r, on) => `<li><button type="button" class="row ${on ? '' : 'off'}" data-rule="${esc(r.id)}"><span class="main">${esc(r.name)}<small>${ruleNote(state, r)}</small></span><span class="amt ${r.kind}">${amount(r, today)}</span></button></li>`;
+/** Все группы со своими записями плана: завести, открыть состав, перенести запись в другую группу. Законченных записей тут нет. */
+const board = (app, kind) => {
+  const { state, today } = app;
+  const active = D.activeRules(state, today);
+  const byName = (xs) => xs.sort((a, b) => a.name.localeCompare(b.name));
+  const among = byName(D.list(state, 'rule').filter((r) => r.kind !== 'transfer' && (active.has(r.id) || r.paused)));
+  const { groups, loose } = D.groupTree(state, among.filter((r) => r.kind === kind), { empty: true, among });
+  const line = (r) => ({ id: r.id, html: movable(r.id, ruleRow(app, r, active.has(r.id))) });
+  const place = (xs) => D.inOrder(state, kind, xs);
+  const list = (key, xs, o) => rows(key, xs.map((x) => x.html), { drag: kind, must: xs.map((x) => x.must), ...o }); // под «Показать ещё» уходят только записи
+  const box = ({ group: g, parts, inner = [] }) => {
+    const all = [...parts, ...inner.flatMap((x) => x.parts)];
+    const key = `board-${kind}-${g.id}`;
+    return { id: g.id, must: true, html: movable(g.id, `<li data-into="${esc(g.id)}" data-name="${esc(g.name)}">${fold(key, `<span class="main">${esc(g.name)}<small>${all.length ? `${all.length} ${plural(all.length, 'запись', 'записи', 'записей')}` : 'пока пусто'}</small></span><span class="amt">${loadHead(D.groupLoad(state, all.filter((r) => active.has(r.id)), today), kind)}</span>`,
+      list(key, [{ must: true, html: `<li><button type="button" class="row" data-g="${esc(g.id)}" aria-label="Состав и итоги: ${esc(g.name)}"><span class="main link">Состав и итоги</span></button></li>` }, ...place([...inner.map(box), ...parts.map(line)])], { cls: 'rows inner' }), false, 'tree')}</li>`) };
+  };
+  const tops = groups.map(box);
+  return `<div data-across>${tops.length ? list(`board-${kind}`, place(tops)) : '<p class="note">Группа собирает расходы и доходы на одно дело: «Ребёнок», «Машина», «Работа».</p>'}
+    ${tops.length || loose.length ? `<section data-into="" data-name="Без группы"><h3>Без группы</h3>${loose.length ? list(`board-loose-${kind}`, place(loose.map(line))) : '<p class="note">Все записи в группах. Чтобы убрать запись из группы, перетащи её сюда.</p>'}</section>` : ''}</div>`;
+};
 export const groupsSheet = (app) => {
-  const { state } = app;
-  const of = D.grouper(state); const own = {};
-  for (const i of [...D.list(state, 'rule'), ...D.list(state, 'tx')]) { const id = of(i); if (id) own[id] = (own[id] ?? 0) + 1; }
-  // Тот же порядок, что в «Плане»: главный — у расходов
-  const placed = (groups) => D.inGroupOrder(state, groups.sort((a, b) => a.name.localeCompare(b.name)));
-  const all = placed(D.list(state, 'group').filter((g) => !D.parentGroup(state, g))).flatMap((g) => [g, ...placed(D.innerGroups(state, g.id))]);
-  return listSheet(() => groupsSheet(app), 'Группы', all.map(({ id }) => ({ id, name: D.groupName(state, id) })), ({ id, name }) => {
-    const [n, inner] = [own[id] ?? 0, D.innerGroups(state, id).length];
-    const small = [n && `${n} ${plural(n, 'запись', 'записи', 'записей')}`, inner && `${inner} ${plural(inner, 'группа', 'группы', 'групп')} внутри`].filter(Boolean).join(', ');
-    return `<span class="main">${esc(name)}<small>${small || 'пусто'}</small></span>`;
-  }, 'Группа собирает расходы и доходы на одно дело: «Ребёнок», «Машина», «Работа».', 'Добавить группу', (id) => (id ? groupSheet(app, id) : groupForm(app)));
+  const draw = () => tabs('board', 'Что показать', [{ id: 'expense', name: 'Расходы', body: board(app, 'expense') }, { id: 'income', name: 'Доходы', body: board(app, 'income') }]);
+  const s = sheet({
+    title: 'Группы', add: 'Добавить группу', back: () => { s.form.querySelector('[data-board]').innerHTML = draw(); },
+    body: `<p class="note">Перетащи запись в другую группу: мышкой сразу, пальцем после короткого удержания.</p><div data-board>${draw()}</div>`,
+  });
+  s.form.querySelector('[data-close]').textContent = 'Закрыть';
+  s.form.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-g],[data-rule],[data-new]');
+    if (!b) return;
+    const { g, rule } = b.dataset;
+    if (rule) app.open(D.get(app.state, rule)); else over(() => (g ? groupSheet(app, g) : groupForm(app)));
+  });
+  return s;
 };
 /** Пустая группа без частей: записи в неё добавят потом. */
 const groupForm = (app) => sheet({
@@ -175,7 +198,7 @@ export const groupSheet = (app, id) => {
       const has = D.inGroup(state, g.id); const load = D.groupLoad(state, D.list(state, 'rule').filter((r) => active.has(r.id) && has(r)), today);
       return { id: g.id, html: `<li><button type="button" class="row" data-g="${esc(g.id)}"><span class="main">${esc(g.name)}</span><span class="amt">${['expense', 'income'].map((k) => loadRow(load, k)).join('')}</span></button></li>` };
     }), ...D.list(state, 'rule').filter((r) => of(r) === id).sort((a, b) => active.has(b.id) - active.has(a.id) || a.name.localeCompare(b.name))
-      .map((r) => ({ id: r.id, html: `<li><button type="button" class="row ${active.has(r.id) ? '' : 'off'}" data-rule="${esc(r.id)}"><span class="main">${esc(r.name)}<small>${ruleNote(state, r)}</small></span><span class="amt ${r.kind}">${amount(r, today)}</span></button></li>` }))];
+      .map((r) => ({ id: r.id, html: ruleRow(app, r, active.has(r.id)) }))];
     return `${list.length ? rows('group-parts', D.inOrder(state, kindOf(), list).map((x) => x.html)) : '<p class="note">Частей пока нет.</p>'}
       <button type="button" class="btn ghost" data-x="part">${WORDS[kindOf()].add}</button><button type="button" class="btn ghost" data-x="take">Взять из плана</button>
       ${kindOf() === 'expense' && !limits(state, today, id) ? '<button type="button" class="btn ghost" data-x="limit">Лимит на месяц для группы</button>' : ''}
