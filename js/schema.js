@@ -175,7 +175,7 @@ export const TYPES = {
     fields: {
       kind: pick('Вид', { income: 'Доход', expense: 'Расход', transfer: 'Перевод' }, { req: true }),
       date: date('Дата', { req: true, hint: 'Не позже сегодняшней. Будущее, даже разовое, — запись плана rule с freq once' }), accountId: ref('account', 'Счёт', { req: true }),
-      amount: num('Сумма', { req: true, above: 0, hint: 'В валюте счёта' }), note: text('Заметка'),
+      amount: num('Сумма', { req: true, above: 0, hint: 'В валюте счёта' }), note: text('Название'),
       category: text('Категория', { kinds: ['expense'], req: true }),
       toAccountId: ref('account', 'На счёт', { kinds: ['transfer'], req: true }),
       toAmount: num('Пришло', { kinds: ['transfer'], req: true, above: 0, hint: 'В валюте счёта получения' }),

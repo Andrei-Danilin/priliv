@@ -66,7 +66,7 @@ export const receiptFill = (plan, v, { currency, rates, touched, saved }) => {
     if (Object.entries(values).some(([k, x]) => !equal(k, v[k], x))) items.push({ key, label, text: say, values, free, ...(offer && { offer }) });
   };
   const name = text(plan?.name).slice(0, 60);
-  if (name && !v.note?.trim()) add('note', 'Заметка', name, { note: name }, true);
+  if (name && !v.note?.trim()) add('note', 'Название', name, { note: name }, true);
   const { amount, currency: cur } = plan ?? {};
   if (plan?.exchange === true) notes.push('Похоже на обмен или перевод между своими счетами. Если так, выбери вверху «Перевод» и прочитай снимок ещё раз.');
   else if (Number.isFinite(amount) && amount > 0) {
