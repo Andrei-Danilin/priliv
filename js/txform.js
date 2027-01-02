@@ -262,6 +262,7 @@ export const txForm = (app, { tx, kind = 'expense', preset, due, sample, done, f
     title, back: () => remind.draw(),
     focus: tx || t.amount ? null : '[name=amount]',
     body: `${seg('kind', kinds, t.kind)}
+      ${input('Название', 'note', t.note, 'maxlength="120" autocomplete="off" placeholder="Необязательно" list="notes"')}<datalist id="notes">${notes.map((n) => `<option value="${esc(n)}"></option>`).join('')}</datalist>
       ${amountBox('amount', field(t.kind === 'transfer' ? t.amount : who.shown), '', 'Сумма')}
       ${helper.html}
       ${usual.length ? `<fieldset class="f" data-usual><legend>Как раньше</legend><div class="chips">${usual.map((x, i) => `<button type="button" data-like="${i}" data-kind="${x.kind}">${esc(x.note)}</button>`).join('')}</div></fieldset>` : ''}
@@ -278,7 +279,6 @@ export const txForm = (app, { tx, kind = 'expense', preset, due, sample, done, f
       ${input('Дата', 'date', t.date, 'type="date" required')}<p class="note" data-ahead></p>
       ${planned.field}
       ${canRepeat ? `<div data-r>${select('Повторять', 'repeat', REPEAT, '')}<p class="note" data-next></p></div>` : ''}
-      ${input('Заметка', 'note', t.note, 'maxlength="120" autocomplete="off" list="notes"')}<datalist id="notes">${notes.map((n) => `<option value="${esc(n)}"></option>`).join('')}</datalist>
       ${remind.html}`,
     onInput: (v, form, target) => {
       helper.touch(target?.name);

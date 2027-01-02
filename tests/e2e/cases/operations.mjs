@@ -159,7 +159,7 @@ export default {
       assert.deepEqual((await sums())[0], [[200.5, 200], [100, 100]]); await shutAll(p); await p.click('nav [data-go=home]'); assert.match(await main(p), /^\s*900/m);
     }
   },
-  'подсказки при вводе: как раньше, категория по заметке, сумма и комиссия перевода': async () => {
+  'подсказки при вводе: как раньше, категория по названию, сумма и комиссия перевода': async () => {
     const items = [{ id: 'a', type: 'account', name: 'Один', currency: 'USD', opening: 5000 }, { id: 'b', type: 'account', name: 'Два', currency: 'USD', opening: 5000 }, { id: 'c', type: 'account', name: 'Три', currency: 'USD', opening: 0 },
       { id: 'm', type: 'term', kind: 'transfer', accountId: 'b', value: 2, unit: 'pct', min: 5, currency: 'USD', text: 'Исходящий', confirmed: true },
       ...[1, 2].map((n) => ({ id: `e${n}`, type: 'tx', kind: 'expense', date: `2026-12-2${n}`, accountId: 'b', amount: 3, category: 'Транспорт', note: 'Метро <b>' })),
@@ -168,7 +168,10 @@ export default {
     for (const k of ['light', 'dark']) {
       const p = await fresh({ colorScheme: k }); await restore(p, items);
       const type = (n, v) => p.fill(`#sheet [name=${n}]`, v); const val = (n) => p.inputValue(`#sheet [name=${n}]`); const on = (n) => p.locator(`#sheet [name=${n}]:checked + span`).innerText();
-      await p.click('[data-act=add]'); await type('amount', '7'); assert.equal(await p.locator('#sheet [data-like]').innerText(), 'Метро <b>'); await shot(p, `50-usual-${k}`);
+      await p.click('[data-act=add]');
+      // название стоит над суммой, но курсор сразу на сумме
+      assert.deepEqual(await p.evaluate(() => { const { note, amount } = document.querySelector('#sheet form').elements; return [note.closest('label').innerText.trim(), !!(note.compareDocumentPosition(amount) & Node.DOCUMENT_POSITION_FOLLOWING), document.activeElement === amount]; }), ['Название', true, true]);
+      await type('amount', '7'); assert.equal(await p.locator('#sheet [data-like]').innerText(), 'Метро <b>'); await shot(p, `50-usual-${k}`);
       await pick(p, 'accountId', 'Один'); await type('note', 'метро <b>'); assert.equal(await on('category'), 'Транспорт'); await type('note', 'другое'); assert.equal(await p.locator('#sheet [name=category]:checked').count(), 0);
       await pick(p, 'category', 'Еда'); await type('note', 'Метро <b>'); assert.equal(await on('category'), 'Еда'); // свой выбор не меняем
       await p.click('#sheet [data-like]'); assert.equal(await on('category'), 'Транспорт'); assert.equal(await on('accountId'), 'Два'); await save(p);
