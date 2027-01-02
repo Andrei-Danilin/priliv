@@ -4,7 +4,7 @@ import { TYPES, carry, fresh, filled } from './schema.js';
 import { esc, num, pct, about, dayYear, plural, countries, countryName, raw, tariffText } from './format.js';
 import { sheet, busy, input, select, check, showIf, uid } from './sheet.js';
 import { rows } from './lists.js';
-import { listSheet } from './parts.js';
+import { listSheet, pickField } from './parts.js';
 import { askAi, serviceOf } from './ai.js';
 import { pageUrl, tariffTask, tariffValues } from './tasks.js';
 
@@ -69,9 +69,10 @@ export const tariffForm = (app, route) => {
   const curs = [...new Set([...D.currencies(state), r.fromCurrency, r.toCurrency, r.feeCurrency].filter(Boolean))].map((c) => [c, c]);
   const services = [['', 'Любой'], ...D.list(state, 'service').sort(byName).map((x) => [x.id, x.name])];
   const box = (label, name, ph = '0', hint = '') => input(label, name, start[name], `${DEC} placeholder="${ph}"`, hint);
+  const way = pickField(D.routeNames(state), r.name, { name: 'name', label: 'Способ', none: 'Выбери', fresh: { label: 'Добавить способ', placeholder: 'SWIFT, USDT, обменник', near: 'способом' } });
   const { form, complain } = sheet({
     title: route ? 'Тариф перевода' : 'Новый тариф', focus: route ? null : '[name=name]',
-    body: `${input('Способ', 'name', r.name, 'list="ways" maxlength="40" autocomplete="off" placeholder="SWIFT, USDT, обменник"')}<datalist id="ways">${D.routeNames(state).map((n) => `<option value="${esc(n)}"></option>`).join('')}</datalist>
+    body: `${way.html}
       <div class="two even">${select('Отправляешь', 'fromCurrency', curs, r.fromCurrency ?? curs[0][0])}${select('Получаешь', 'toCurrency', curs, r.toCurrency ?? (curs[1] ?? curs[0])[0])}</div>
       ${services.length > 1 ? `<div class="two even">${select('Откуда', 'fromServiceId', services, r.fromServiceId ?? '')}${select('Куда', 'toServiceId', services, r.toServiceId ?? '')}</div>` : ''}
       <div class="two even">${box('Комиссия, %', 'feePct')}${box('Наценка в курсе, %', 'markupPct', 'неизвестна')}</div>
@@ -85,6 +86,7 @@ export const tariffForm = (app, route) => {
       ${app.ai ? `<button type="button" class="btn ghost" data-fill>Заполнить по ссылке</button><p class="note" data-hint role="status">${serviceOf(app.ai).name} откроет страницу из поля «Источник» и найдёт на ней тариф. Уйдут ссылка, способ, сеть и валюты.</p>` : ''}
       <div class="two even">${input('Проверено', 'checkedOn', route ? r.checkedOn ?? '' : app.today, 'type="date"')}${input('Проверить снова', 'checkAgain', r.checkAgain ?? '', 'type="date"')}</div>`,
     onSave: (v) => {
+      way.check(v);
       const read = (k) => {
         if (route && v[k] === start[k]) return r[k];
         if (!v[k].trim()) return undefined;
@@ -102,6 +104,7 @@ export const tariffForm = (app, route) => {
     onDelete: route && (() => app.commit((s) => D.remove(s, route.id), 'Тариф удалён')),
     sure: 'Точно удалить? Переводы останутся',
   });
+  way.bind(form);
   const fill = form.querySelector('[data-fill]');
   if (fill) fill.onclick = async () => {
     const hint = form.querySelector('[data-hint]');

@@ -379,7 +379,7 @@ const opRow = (state, t, rates, dated, of, who = whoNote(state, D.peopleOf(state
 export const OPS = 15;
 const adjustNote = (state, today) => {
   const sums = D.adjusted(state, D.monthOf(today)).flatMap((x) => [x.spent && `−${money(x.spent, x.currency)}`, x.got && `+${money(x.got, x.currency)}`]).filter(Boolean);
-  return `<p class="note">${sums.length ? `В этом месяце без записи прошло: ${sums.join(', ')}. ` : ''}Вспомнил, что это было? Нажми на строку и впиши категорию или заметку.</p>`;
+  return `<p class="note">${sums.length ? `В этом месяце без записи прошло: ${sums.join(', ')}. ` : ''}Вспомнил, что это было? Нажми на строку и впиши название или категорию.</p>`;
 };
 export const operations = (app) => {
   const { state, today, filter = '', limit = OPS, find } = app;

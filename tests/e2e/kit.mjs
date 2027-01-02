@@ -171,6 +171,12 @@ export const acc = async (p, n, b) => { await p.locator(NEW_ACC).click(); await 
 export const openOrg = async (p, name) => { const org = p.locator('main .bank', { hasText: name }).first(); if (await org.getAttribute('open') === null) await org.locator('summary').click(); return org; };
 export const main = (p) => p.locator('main').innerText();
 export const delAcc = async (p, n) => { await p.locator('main [data-act=account]', { hasText: n }).click(); await p.click('#sheet [data-del]'); const sure = await p.locator('#sheet [data-del]').innerText(); await p.click('#sheet [data-del]'); await S(p).waitFor({ state: 'hidden' }); return sure; };
+/** Поле с «+»: есть в списке — выбрать, нет — добавить. */
+export const choose = async (p, value, name = 'group') => {
+  const el = p.locator(`#sheet [name=${name}]`);
+  if (await el.evaluate((x, v) => [...x.options].some((o) => o.value === v), value)) { await el.selectOption(value); return; }
+  await p.click(`#sheet [data-more-${name}]`); await p.fill(`#sheet [name=new${name}]`, value); await p.click(`#sheet [data-add-${name}]`);
+};
 export const pick = (p, name, text) => p.locator(`#sheet [name=${name}] + span`, { hasText: text }).click();
 /** Записи в приложение и обратно: через резервную копию, как это делает владелец. */
 export const restore = async (p, items) => {

@@ -62,7 +62,7 @@ test('лимит на группу: один на группу, проверка
   assert.deepEqual(D.budgetTwins(s, today), []);
   const v = { name: 'Прочее', amount: '100', currency: 'USD', accountId: 'u', freq: 'budget', start: '2026-12-01', category: 'Другое', note: '', byGroup: true };
   const read = (o) => readRule({ state: s, kind: 'expense', v: { ...v, ...o }, id: 'n', today });
-  assert.throws(() => read({}), /Впиши группу/); assert.throws(() => read({ groupId: 'life' }), /На группу «Жизнь» уже есть лимит «limit»/);
+  assert.throws(() => read({}), /Выбери группу/); assert.throws(() => read({ groupId: 'life' }), /На группу «Жизнь» уже есть лимит «limit»/);
   assert.equal(read({ groupId: 'home' }).byGroup, true); assert.equal(read({ groupId: 'home', freq: 'month' }).byGroup, undefined);
   const { id: _, type, ...set } = rule('x', { groupId: 'life', byGroup: true });
   const file = (set) => ({ changes: [{ type, id: 'new-1', set }] });

@@ -138,9 +138,9 @@ export const seg = (name, opts, value) => `<div class="seg" role="radiogroup">${
 export const NUM = 'inputmode="decimal" autocomplete="off" data-num';
 export const amountBox = (name, value, cur, label) => `<label class="big"><span>${label}</span><span class="line"><input name="${name}" value="${esc(value)}" ${NUM} placeholder="0"><b data-cur>${esc(cur)}</b></span></label>`;
 /** «+» у выбора: открывает строку, где вписывают новый вариант. key — приставка пометок, field — имя поля, near — «рядом с …» в ошибке. */
-export const adder = (key, field, { label, placeholder, near }) => ({
+export const adder = (key, field, { label, placeholder, near, max = 40 }) => ({
   plus: (text = '+', cls = '') => `<button type="button" class="${cls}" data-more-${key} aria-label="${label}">${text}</button>`,
-  line: `<div class="line" data-new-${key} hidden><input name="${field}" maxlength="40" autocomplete="off" placeholder="${placeholder}" aria-label="${placeholder}"><button type="button" class="btn ghost" data-add-${key}>Добавить</button></div>`,
+  line: `<div class="line" data-new-${key} hidden><input name="${field}" maxlength="${max}" autocomplete="off" placeholder="${placeholder}" aria-label="${placeholder}"><button type="button" class="btn ghost" data-add-${key}>Добавить</button></div>`,
   /** add(название) — когда вписали и нажали «Добавить» или Enter. */
   bind: (box, add) => {
     const line = box.querySelector(`[data-new-${key}]`); const input = line.querySelector('input');
