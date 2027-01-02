@@ -1,6 +1,6 @@
 // Люди и доли: одна сумма на нескольких, оплата не за всех, вид «Люди», разложить и разделить уже внесённое.
 import assert from 'node:assert/strict';
-import { choose, S, acc, fresh, narrow, pick, plus, save, savedItems, shot, shutAll, tab } from '../kit.mjs';
+import { choose, S, acc, fresh, narrow, openGroups, pick, plus, save, savedItems, shot, shutAll, tab } from '../kit.mjs';
 
 const live = async (p) => Object.values(await savedItems(p)).filter((i) => !i.deleted);
 const chip = (p, name, n = '') => p.locator(`#sheet [data-who="${n}"] .chips label`, { hasText: name }).click();
@@ -27,13 +27,13 @@ export default {
       await p.click('#sheet [data-more-part]'); await p.locator('#sheet .err', { hasText: 'Выбери группу' }).waitFor(); await choose(p, 'Дети / Скалодром'); await p.click('#sheet [data-more-part]');
       await p.waitForFunction(() => document.querySelector('#sheet [name=name]').value === ''); assert.equal(await p.inputValue('#sheet [name=group]'), 'Дети / Скалодром');
       await p.fill('#sheet [name=name]', 'Такси'); await p.fill('#sheet [name=amount]', '16'); assert.match(await p.locator('#sheet [data-share]').innerText(), /общая/); await save(p);
-      assert.match(await text(p), /Дети[\s\S]*Скалодром[\s\S]*Занятия[\s\S]*Аня <b> и Боря по 56 USD[\s\S]*−112/); await fits(p, `122-people-plan-${k}`);
+      await openGroups(p); assert.match(await text(p), /Дети[\s\S]*Скалодром[\s\S]*Занятия[\s\S]*Аня <b> и Боря по 56 USD[\s\S]*−112/); await fits(p, `122-people-plan-${k}`);
       const plan = await live(p); const rule = plan.find((i) => i.name === 'Занятия'); assert.equal(rule.amount, 112); assert.deepEqual(rule.people.map((x) => x.amount), [56, 56]);
       assert.equal(plan.filter((i) => i.type === 'person').length, 2); assert.equal(plan.filter((i) => i.type === 'group').length, 2); assert.ok(!plan.find((i) => i.name === 'Такси').people[0].amount);
       // правка без изменений ничего не портит
       await p.locator('main [data-act=rule]', { hasText: 'Занятия' }).click(); assert.equal(await p.inputValue('#sheet [name=amount]'), '56'); await save(p);
       assert.deepEqual((await live(p)).find((i) => i.name === 'Занятия').people, rule.people);
-      await p.click('main [data-act=by][data-k=people]');
+      await p.click('main [data-act=by][data-k=people]'); assert.ok(await p.locator('main [data-act=rule]', { hasText: 'Занятия' }).first().isHidden()); await openGroups(p);
       assert.match(await text(p), /Аня <b>[\s\S]*Занятия[\s\S]*из 112 USD[\s\S]*−56[\s\S]*Боря[\s\S]*Аня <b> и Боря вместе[\s\S]*Такси/); await fits(p, `123-people-view-${k}`);
       // оплата: за одного, доля второго ждёт
       await p.click('nav [data-go=home]'); await p.locator('main .due', { hasText: 'Занятия' }).first().locator('.tick-btn').click(); assert.equal(await p.inputValue('#sheet [name=amount]'), '56');
@@ -72,11 +72,11 @@ export default {
       await p.click('nav [data-go=plan]'); await plus(p, 'expense'); await p.fill('#sheet [name=name]', 'Врач'); await p.fill('#sheet [name=amount]', '20'); await pick(p, 'accountId', 'Карта'); await typed('Ветеринар'); await p.click('#sheet [data-add-category]'); await pick(p, 'accountId', 'Счёт'); assert.equal(await p.inputValue('#sheet [name=category]'), 'Ветеринар'); await choose(p, 'Дом / Кот'); await person(p, 'Аня'); await save(p);
       assert.equal((await cats()).at(-1), 'Ветеринар'); const vet = (await live(p)).find((i) => i.name === 'Врач'); assert.equal(vet.category, 'Ветеринар'); assert.equal(vet.accountIds.length, 2);
       // группы: завести, тёзка, переименовать, удалить — записи остаются
-      await open(); await narrow(p, `142-lists-${k}`); await p.click('#sheet [data-x=groups]'); assert.match(await S(p).innerText(), /Дом[\s\S]*1 группа внутри[\s\S]*Дом \/ Кот[\s\S]*1 запись/);
+      await open(); await narrow(p, `142-lists-${k}`); await p.click('#sheet [data-x=groups]'); const into = async (...names) => { for (const n of names) await p.locator('#sheet [data-panel=expense] summary', { hasText: n }).click(); await p.locator(`#sheet [data-panel=expense] [data-g][aria-label="Состав и итоги: ${names.at(-1)}"]`).click(); }; assert.match(await S(p).innerText(), /Дом\s*1 запись/);
       await p.click('#sheet [data-new]'); await p.fill('#sheet [name=name]', 'дом'); await p.click('#sheet [type=submit]'); await p.locator('#sheet .err', { hasText: 'уже есть' }).waitFor();
-      await narrow(p, `143-group-new-${k}`); await p.fill('#sheet [name=name]', 'Машина'); await submit('Группы'); await narrow(p, `144-groups-${k}`); assert.match(await S(p).innerText(), /Машина\s*пусто/);
-      await p.locator('#sheet [data-id]', { hasText: 'Дом / Кот' }).click(); await p.fill('#sheet [name=name]', 'Кошка'); await submit('Группы'); assert.match(await S(p).innerText(), /Дом \/ Кошка/);
-      await p.locator('#sheet [data-id]', { hasText: 'Дом / Кошка' }).click(); await p.click('#sheet [data-del]'); await p.click('#sheet [data-del]'); await p.locator('#sheet h2', { hasText: 'Группы' }).waitFor(); assert.match(await S(p).innerText(), /Дом\s*1 запись/);
+      await narrow(p, `143-group-new-${k}`); await p.fill('#sheet [name=name]', 'Машина'); await submit('Группы'); await narrow(p, `144-groups-${k}`); assert.match(await S(p).innerText(), /Машина\s*пока пусто/);
+      await into('Дом', 'Кот'); await p.fill('#sheet [name=name]', 'Кошка'); await submit('Группы'); assert.match(await S(p).innerText(), /Кошка/);
+      await p.click('#sheet [data-panel=expense] [data-g][aria-label="Состав и итоги: Кошка"]'); await p.click('#sheet [data-del]'); await p.click('#sheet [data-del]'); await p.locator('#sheet h2', { hasText: 'Группы' }).waitFor(); assert.match(await S(p).innerText(), /Дом[\s\S]*Врач/); assert.doesNotMatch(await S(p).innerText(), /Кошка/);
       await p.click('#sheet [data-close]'); assert.equal(await p.locator('#sheet [data-x=groups]').innerText(), 'Группы: 2');
       // люди: то же самое
       await p.click('#sheet [data-x=people]'); assert.match(await S(p).innerText(), /Аня\s*1 запись/); await p.click('#sheet [data-new]'); await p.fill('#sheet [name=name]', 'аня'); await p.click('#sheet [type=submit]'); await p.locator('#sheet .err', { hasText: 'уже есть' }).waitFor();
@@ -120,7 +120,7 @@ export default {
     for (const [k, o] of [['light', {}], ['dark', { colorScheme: 'dark' }]]) {
       const p = await fresh(o); await acc(p, 'Счёт', '5000');
       await p.click('nav [data-go=plan]'); await plus(p, 'expense');
-      await p.fill('#sheet [name=name]', 'Еда на вынос'); await p.fill('#sheet [name=amount]', '30'); await p.fill('#sheet [name=start]', '2026-12-27'); await p.selectOption('#sheet [name=freq]', 'week1'); await choose(p, 'Жизнь'); await save(p);
+      await p.fill('#sheet [name=name]', 'Еда на вынос'); await p.fill('#sheet [name=amount]', '30'); await p.fill('#sheet [name=start]', '2026-12-27'); await p.selectOption('#sheet [name=freq]', 'week1'); await choose(p, 'Жизнь'); await save(p); await openGroups(p);
       await p.locator('main [data-act=group]', { hasText: 'Состав и итоги' }).click(); await narrow(p, `130-limit-group-${k}`); await p.click('#sheet [data-x=limit]');
       await p.waitForFunction(() => document.querySelector('#sheet [name=byGroup]')?.checked); assert.equal(await p.inputValue('#sheet [name=group]'), 'Жизнь');
       assert.equal(await p.locator('#sheet [name=category]').isVisible(), false); assert.match(await p.locator('#sheet [data-counts]').innerText(), /каждая трата/);
@@ -131,7 +131,7 @@ export default {
       await p.click('nav [data-go=ops]'); await p.click('[data-act=add]'); await p.fill('#sheet [name=amount]', '40'); await p.fill('#sheet [name=note]', 'Полка'); await choose(p, 'Жизнь'); await save(p);
       await p.click('[data-act=add]'); await p.fill('#sheet [name=amount]', '25'); await p.fill('#sheet [name=note]', 'Лампа'); await choose(p, 'Жизнь'); await p.fill('#sheet [name=date]', '2026-12-29');
       assert.match(await p.locator('#sheet [data-ahead]').innerText(), /войдёт в «Прочие траты»/); await save(p);
-      await p.click('nav [data-go=plan]'); assert.match(await text(p), /Прочие траты\s*лимит на всю группу[\s\S]*потрачено 40 из 310 USD/); await fits(p, `132-limit-plan-${k}`);
+      await p.click('nav [data-go=plan]'); await openGroups(p); assert.match(await text(p), /Прочие траты\s*лимит на всю группу[\s\S]*потрачено 40 из 310 USD/); await fits(p, `132-limit-plan-${k}`);
       await p.locator('main [data-act=rule]', { hasText: 'Лампа' }).click(); assert.equal(await p.locator('#sheet [name=inBudget]').isChecked(), true); assert.match(await p.locator('#sheet [data-inbudget]').innerText(), /Входит в «Прочие траты»/); await save(p);
       const items = await live(p); assert.equal(items.find((i) => i.byGroup).groupId, items.find((i) => i.type === 'group').id);
     }

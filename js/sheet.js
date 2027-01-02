@@ -16,6 +16,8 @@ let above = false;
 export const over = (open) => { above = true; try { return open(); } finally { above = false; } };
 /** Закрыть верхний лист. */
 export const shut = () => { const top = levels.at(-1); if (top) top.close(); else if (dlg().open) dlg().close(); };
+/** Данные изменились не из формы, например перетаскиванием: верхний лист показывает их заново. */
+export const refresh = () => levels.at(-1)?.back?.();
 /** Escape и нажатие мимо листа. Лист с кнопкой сохранения закрывают только его кнопки: случайное нажатие не должно стирать введённое. */
 export const dismiss = () => { if (!levels.at(-1)?.hold) shut(); };
 
@@ -72,7 +74,8 @@ export const sheet = ({ title, body, save = 'Сохранить', onSave, onDele
     if (!prev) { if (d.open) d.close(); return; }
     d.append(prev.form);
     prev.back?.();
-    pane(levels.at(-1).form).scrollTop = prev.scroll;
+    const now = levels.at(-1); // back() мог закрыть и этот лист: его записи больше нет
+    if (now) pane(now.form).scrollTop = prev.scroll;
   };
   const top = levels.at(-1);
   const complain = (e) => { err.textContent = e.message; err.hidden = false; err.scrollIntoView({ block: 'nearest' }); };

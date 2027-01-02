@@ -29,7 +29,7 @@ test('новое встаёт в конец, удалённое из поряд�
   let s = D.saveOrder(base(), 'expense', ['r4', 'чужая', 'g2', 'g1']);
   s = D.put(s, group('g0', 'Авто')); s = D.put(s, rule('r5', 'Бензин', { groupId: 'g0' }));
   assert.deepEqual(shown(s).filter((x) => !/r[1235]/.test(x)), ['r4', 'g2', 'g1', 'g0']);
-  assert.deepEqual(ids(D.saveOrder(D.remove(s, 'r4'), 'expense', ['g1', 'g2'])), ['чужая', 'g1', 'g2']);
+  assert.deepEqual(ids(D.saveOrder(D.remove(s, 'r4'), 'expense', ['g1', 'g2'])), ['чужая', 'g1', 'g2', 'g0']);
 });
 test('перестановка не трогает записи: правка суммы на другом устройстве не теряется', () => {
   const s = base();
@@ -42,9 +42,26 @@ test('агент порядка не видит, отменить его пра�
   const log = { id: 'l', type: 'log', title: 'x', date: today, changes: [{ id: 'new', before: null, after: s.items.new, stamp: 5 }] };
   assert.equal(undoChanges(D.put(s, log), 'l').done, 1);
 });
-test('под фильтром и по неделям строки не перетаскиваются', () => {
+test('под фильтром строки не перетаскиваются, по неделям и месяцам — только группы', () => {
   assert.deepEqual(shown(base(), { find: { q: 'еда' } }), []);
-  assert.doesNotMatch(plan({ state: base(), today, by: 'week', months: 2 }), /data-(order|key)=/);
+  for (const by of ['week', 'month']) {
+    assert.doesNotMatch(plan({ state: base(), today, by, months: 2, find: { q: 'еда' } }), /data-(order|key)=/);
+    const html = plan({ state: base(), today, by, months: 2 });
+    assert.match(html, /data-order="groups"/); assert.deepEqual([...new Set([...html.matchAll(/data-key="([^"]+)"/g)].map((m) => m[1]))], ['g1', 'g2']);
+  }
+});
+test('группы в месяце: порядок один во всех видах, группы из других месяцев и записи стоят где стояли', () => {
+  const s = base(group('g3', 'Отпуск'), rule('r6', 'Билеты', { groupId: 'g3', freq: 'once', start: '2027-02-10' }), rule('i1', 'Премия', { kind: 'income', groupId: 'g1' }), rule('i2', 'Аванс', { kind: 'income', groupId: 'g3' }));
+  const top = (x, o) => shown(x, o).filter((id) => /^g|r4/.test(id));
+  let n = D.saveOrder(s, 'groups', ['g3', 'g1']); // g2 в этом месяце не видна
+  assert.deepEqual(top(n), ['g3', 'g2', 'g1', 'r4']);
+  const income = (x) => [...plan({ state: x, today }).split('data-panel="income"')[1].split('data-panel="expense"')[0].matchAll(/data-key="(g[^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(income(n), ['g3', 'g1']);
+  const month = (x) => [...plan({ state: x, today, by: 'month', months: 2 }).split('data-panel="all"')[1].split('data-panel="expense"')[0].matchAll(/data-key="([^"]+)"/g)].map((m) => m[1]).slice(0, 3);
+  assert.deepEqual(month(n), ['g3', 'g2', 'g1']);
+  // запись между группами остаётся на месте, переставленное в доходах видно в расходах
+  n = D.saveOrder(s, 'expense', ['g2', 'r4', 'g1', 'g3']); assert.deepEqual(top(n), ['g2', 'r4', 'g1', 'g3']);
+  n = D.saveOrder(n, 'income', ['g3', 'g1']); assert.deepEqual(top(n), ['g2', 'r4', 'g3', 'g1']); assert.deepEqual(month(n), ['g2', 'g3', 'g1']);
 });
 test('счета: организации и счета внутри них в порядке владельца, на экране и в выборе', () => {
   const acc = (id, name, serviceId) => ({ id, type: 'account', name, currency: 'USD', opening: 1, ...(serviceId && { serviceId }) });

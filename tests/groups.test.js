@@ -104,8 +104,27 @@ test('фильтр, чат, выгрузки и экраны знают о гр�
   assert.equal(answer(s, today, 'plan').events[0].group, 'Ребёнок / Скалодром');
   for (const id of ['analysis', 'ops-csv']) { const m = MODULES.find((x) => x.id === id); assert.match(m.run(snapshot(s, { today, reads: m.reads })).files[0].content, /Ребёнок \/ Скалодром/, id); }
   assert.match(home({ state: s, today, months: 2, offers: () => [] }), /Такси<\/span>[\s\S]*?Ребёнок \/ Скалодром, /); assert.match(operations({ state: s, today }), /Ребёнок \/ Скалодром, /);
-  // по месяцам: внутри месяца та же иерархия с суммами, раскрытая сразу
-  for (const page of [operations, plan]) assert.match(page({ state: s, today, by: 'month', months: 2 }), /<details class="group tree"[^>]* open><summary[^>]*><span class="main">Ребёнок[\s\S]*?<details class="group tree"[^>]* open><summary[^>]*><span class="main">Скалодром[\s\S]*?Такси/);
+  // по месяцам: внутри месяца та же иерархия с суммами. В «Операциях» и под фильтром раскрыта, в «Плане» свёрнута
+  const opened = /<details class="group tree"[^>]* open><summary[^>]*><span class="main">Ребёнок[\s\S]*?<details class="group tree"[^>]* open><summary[^>]*><span class="main">Скалодром[\s\S]*?Такси/;
+  for (const [page, find] of [[operations], [plan, { q: 'такси' }]]) assert.match(page({ state: s, today, by: 'month', months: 2, find }), opened);
+  for (const by of ['', 'week', 'month']) assert.doesNotMatch(plan({ state: s, today, by, months: 2 }), /<details class="group tree"[^>]* open>/);
   const html = plan({ state: s, today });
   assert.match(html, /Ребёнок[\s\S]*155.000[\s\S]*в мес\.[\s\S]*Скалодром[\s\S]*Занятия/);
+});
+
+test('перенос записи плана в другую группу: операции идут за ней, остальное в записи прежнее', () => {
+  const rule = (id, o = {}) => ({ id, type: 'rule', kind: 'expense', name: id, amount: 10, currency: 'USD', accountId: 'a', freq: 'month', interval: 1, start: '2027-01-05', category: 'Другое', ...o });
+  const limit = { freq: 'budget', byGroup: true };
+  const s = [{ id: 'a', type: 'account', name: 'Банк', currency: 'USD', opening: 0 }, { id: 'g1', type: 'group', name: 'Дом' }, { id: 'g2', type: 'group', name: 'Дети' }, rule('r', { groupId: 'g1', note: 'x' }), rule('l1', { ...limit, groupId: 'g1' }), rule('l2', { ...limit, groupId: 'g2' }), { id: 't', type: 'tx', kind: 'expense', date: '2026-12-05', accountId: 'a', amount: 10, ruleId: 'r', ruleDate: '2026-12-05' }].reduce((x, i) => D.put(x, i, 1), D.emptyState());
+  const moved = D.moveRule(s, 'r', 'g2', 5);
+  assert.deepEqual(D.get(moved, 'r'), { ...D.get(s, 'r'), groupId: 'g2', updatedAt: 5 });
+  assert.equal(D.grouper(moved)(D.get(moved, 't')), 'g2');
+  assert.ok(!('groupId' in D.get(D.moveRule(s, 'r', ''), 'r')));
+  for (const [id, to] of [['r', 'g1'], ['r', 'нет такой'], ['нет', 'g1']]) assert.equal(D.moveRule(s, id, to), s); // лишней правки нет
+  assert.throws(() => D.moveRule(s, 'l1', ''), /без группы/); assert.throws(() => D.moveRule(s, 'l1', 'g2'), /уже есть лимит «l2»/);
+  assert.equal(D.get(D.moveRule(D.remove(s, 'l2'), 'l1', 'g2'), 'l1').groupId, 'g2');
+});
+test('группа, где остались только законченные записи, видна, если смотреть на действующие', () => {
+  const s = [{ id: 'g', type: 'group', name: 'Ремонт' }, { id: 'r', type: 'rule', kind: 'expense', name: 'Плитка', amount: 1, currency: 'USD', freq: 'once', start: '2026-01-01', groupId: 'g' }].reduce((x, i) => D.put(x, i, 1), D.emptyState());
+  assert.equal(D.groupTree(s, [], { empty: true }).groups.length, 0); assert.equal(D.groupTree(s, [], { empty: true, among: [] }).groups.length, 1);
 });
