@@ -59,6 +59,18 @@ test('план: оплаченная раньше срока запись ухо
   assert.match(past, /Подарок[\s\S]*оплачено 25 дек[\s\S]*Пропуск[\s\S]*пропущено/); assert.ok(!list.includes('Подарок'));
 });
 
+test('обзор: остаток основной валюты крупно, общая сумма под ним', () => {
+  const acc = (id, currency, opening) => ({ id, type: 'account', name: id, currency, opening, serviceId: 's' });
+  const amt = (values, ars = 5000) => {
+    const s = build({ id: 's', type: 'service', name: 'Банк', kind: 'bank', country: 'AR', mainCurrency: 'ARS' }, { id: 'settings', type: 'settings', base: 'USD' }, { id: 'rates', type: 'rates', values, date: today }, acc('a', 'USD', 100), acc('b', 'ARS', ars), acc('c', 'ARS', 1000));
+    const html = V.home({ state: s, today, months: 2, offers: () => [] }).match(/data-fold="org-s"[\s\S]*?<span class="(amt[^"]*)">([\s\S]*?)<\/summary>/);
+    return [html[1].trim(), html[2].replace(/<small>/, ' | ').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim()];
+  };
+  assert.deepEqual(amt({ ARS: { v: 1000 } }), ['amt', '6 000 ARS | всего 106 USD']);
+  assert.deepEqual(amt({}), ['amt', '6 000 ARS | всего: нет курса']);
+  assert.equal(amt({ ARS: { v: 1000 } }, -2000)[0], 'amt neg');
+});
+
 test('обзор: счета сразу после суммы и уведомлений, организация свёрнута с общей суммой', () => {
   const acc = (id, name, currency, opening, o = {}) => ({ id, type: 'account', name, currency, opening, ...o });
   const org = { serviceId: 's' };

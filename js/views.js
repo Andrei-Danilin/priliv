@@ -121,16 +121,19 @@ const alarms = (accounts, free) => {
   const minus = accounts.filter((a) => free(a) < 0).map((a) => esc(a.currency));
   return `${minus.length ? `<em>минус: ${[...new Set(minus)].join(', ')}</em>` : ''}${[...new Set(accounts.map((a) => ACCESS[a.access] ?? ''))].join('')}`;
 };
-/** Организация с несколькими счетами — строка с общей суммой, счета внутри скрыты, пока её не нажмут. Единственный счёт — сразу строкой. */
+/** Организация с несколькими счетами — строка с остатком основной валюты и общей суммой под ним, без основной — с общей суммой, счета внутри скрыты, пока её не нажмут. Единственный счёт — сразу строкой. */
 const orgRow = (state, { service, accounts }, bal, kept, base) => {
   const id = D.orgId({ service, accounts });
   if (accounts.length < 2) return movable(id, `<li>${accountRow(accounts[0], bal, kept, accounts[0].name, cashNote(service, accounts[0].name))}</li>`);
   const rates = D.ratesOf(state);
   const free = (a) => bal[a.id] - (kept[a.id] ?? 0);
   const sums = accounts.map((a) => D.convert(free(a), a.currency, base, rates));
-  const total = sums.includes(null) ? '<small>нет курса</small>' : about(sums.reduce((x, y) => x + y, 0), base);
+  const total = sums.includes(null) ? '' : about(sums.reduce((x, y) => x + y, 0), base);
+  const main = D.mainCurrency({ service, accounts });
+  const own = accounts.filter((a) => a.currency === main).reduce((x, a) => x + free(a), 0);
+  const amt = main ? `${money(own, main)}<small>${total ? `всего ${total}` : 'всего: нет курса'}</small>` : total || '<small>нет курса</small>';
   const inner = [...accounts.map((a) => movable(a.id, `<li>${accountRow(a, bal, kept, inBank(service, a))}</li>`)), `<li><button class="row" data-act="bank" data-id="${esc(service.id)}" aria-label="Изменить остатки и валюты: ${esc(service.name)}"><span class="main link">Изменить остатки и валюты</span></button></li>`];
-  return movable(id, `<li>${fold(`org-${service.id}`, `<span class="main">${esc(service.name)}${cashNote(service, service.name)}<small>${[...new Set(accounts.map((a) => esc(a.currency)))].join(', ')}</small>${alarms(accounts, free)}</span><span class="amt">${total}</span>`,
+  return movable(id, `<li>${fold(`org-${service.id}`, `<span class="main">${esc(service.name)}${cashNote(service, service.name)}<small>${[...new Set(accounts.map((a) => esc(a.currency)))].join(', ')}</small>${alarms(accounts, free)}</span><span class="amt ${main && own < 0 ? 'neg' : ''}">${amt}</span>`,
     rows(`org-${id}`, inner, { cls: 'rows inner', must: inner.map(() => true), drag: 'accounts' }), false, 'bank')}</li>`);
 };
 export const home = (app) => {

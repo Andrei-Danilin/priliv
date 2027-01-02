@@ -34,6 +34,7 @@ export const bankForm = (app, { service: asked, account } = {}) => {
   const mine = service ? D.list(state, 'account').filter((a) => a.serviceId === service.id) : account ? [account] : [];
   const loose = isNew ? [] : D.list(state, 'account').filter((a) => !D.get(state, a.serviceId) && a.id !== account?.id);
   const alike = (a) => !service && bare(a) === bare(account);
+  const held = [...new Set(mine.map((a) => a.currency))];
   let count = isNew || account ? 1 : 0;
   const s = sheet({
     title: isNew ? 'Новый счёт' : service ? service.name : 'Вид и валюты',
@@ -42,6 +43,7 @@ export const bankForm = (app, { service: asked, account } = {}) => {
       ${isNew && services.length ? select('Добавить в', 'serviceId', [['', 'Новое место'], ...services.map((x) => [x.id, x.name])], '') : ''}
       ${mine.map((a, i) => input(esc([...new Set([service ? inBank(service, a) : currencyName(a.currency), a.currency])].join(', ')), `bal${i}`, field(bal[a.id]), BALANCE)).join('')}
       ${mine.length ? adjustBox : ''}
+      ${service && held.length > 1 ? select('Основная валюта', 'main', [['', 'Нет, общая сумма'], ...held.map((c) => [c, c])], D.mainCurrency({ service, accounts: mine })) : ''}
       <div data-rows>${count ? moneyRow(state, 0, isNew ? 'USD' : '') : ''}</div>
       <button type="button" class="btn ghost" data-more>Ещё валюта</button>
       ${service ? '' : `<div data-about>${select('Вид', 'kind', KINDS, 'bank')}${select('Страна, где открыт счёт', 'country', [['', 'Выбери'], ...countries()], '')}</div>`}
@@ -69,7 +71,8 @@ export const bankForm = (app, { service: asked, account } = {}) => {
         app.commit((x) => D.put(x, { ...add[0], type: 'account', name }), 'Счёт сохранён');
         return app.rates();
       }
-      const bank = known ? { ...known, name: isNew ? known.name : name }
+      const { mainCurrency, ...kept } = known ?? {};
+      const bank = known ? { ...kept, ...filled({ mainCurrency: v.main ?? mainCurrency }), name: isNew ? known.name : name }
         : fresh({ id: uid(), type: 'service', ...(place === 'bank' ? filled({ name, kind: v.kind, country: v.country }) : { name, kind: place }) });
       const join = [...(service ? [] : mine), ...loose.filter((_, i) => v[`join${i}`])].map((a) => a.id);
       const moves = mine.map((a, i) => [a.id, movedBalance(v[`bal${i}`], bal[a.id])]).filter(([, by]) => by);
