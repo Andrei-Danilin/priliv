@@ -1,7 +1,7 @@
 // План, цели, группы, напоминания.
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
-import { choose, plus, NEW_ACC, tab, mk, shot, S, shutAll, save, fresh, acc, main, pick, restore, savedItems, narrow, U } from '../kit.mjs';
+import { choose, plus, NEW_ACC, tab, mk, shot, S, shutAll, save, fresh, acc, main, pick, restore, savedItems, narrow, openGroups, U } from '../kit.mjs';
 
 export default {
   'порядок: перетаскивание мышкой и пальцем, прокрутка, сохранение': async () => {
@@ -15,6 +15,8 @@ export default {
       const at = async (key) => { const b = await p.locator(`${E} [data-key=${key}] .main`).first().boundingBox(); return [b.x + 30, b.y + b.height / 2]; };
       const first = await order(); assert.deepEqual(first.slice(0, 4), ['g1', 'g2', 'g3', 'r5']);
       await p.locator(`${E} [data-key=g1]`).evaluate((x) => window.scrollBy(0, x.getBoundingClientRect().top - 200));
+      // группы свёрнуты и видны все, раскрытая остаётся раскрытой
+      assert.equal(await p.locator(`${E} details.tree[open]`).count(), 0); await shot(p, `99-order-folded-${k}`); await openGroups(p);
       // мышкой внутри группы: запись меняется местами с соседней и не открывается
       let [x, y] = await at('r3'); await p.mouse.move(x, y); await p.mouse.down(); await p.mouse.move(x, y - 20); await p.mouse.move(x, y - 70, { steps: 4 }); await p.waitForTimeout(100); await p.mouse.up();
       assert.deepEqual(await order(inner), ['r3', 'r2']); assert.ok(await S(p).isHidden()); assert.deepEqual(await order(), first);
@@ -35,12 +37,21 @@ export default {
       assert.equal((await order()).at(-1), 'g2'); await shot(p, `99-order-after-${k}`, true);
       // порядок пережил перезапуск, записи не изменились
       await p.waitForTimeout(400); await p.reload(); await p.click('nav [data-go=plan]'); await tab(p, 'expense'); assert.equal((await order()).at(-1), 'g2'); assert.deepEqual(await order(inner), ['r3', 'r2']);
+      // по месяцам переставляются только группы, и тот же порядок в «Записях»
+      const M = '.panel:not([hidden]) details:not(.tree)[open] > .inner[data-order=groups]'; await p.click('main [data-act=by][data-k=month]'); assert.deepEqual(await order(M), ['g1', 'g3', 'g2']);
+      const head = async (key) => { const b = await p.locator(`${M} > [data-key=${key}] summary`).first().boundingBox(); return [b.x + 30, b.y + b.height / 2]; };
+      await p.locator(`${M} > [data-key=g1]`).first().evaluate((n) => window.scrollBy(0, n.getBoundingClientRect().top - 300)); await shot(p, `99-order-month-${k}`);
+      [x, y] = await head('g3'); await p.mouse.move(x, y); await p.mouse.down(); await p.mouse.move(x, y - 20); await p.mouse.move(x, y - 70, { steps: 4 }); await p.waitForTimeout(100); await p.mouse.up();
+      assert.deepEqual(await order(M), ['g3', 'g1', 'g2']); assert.equal(await p.locator(`${M} details[open]`).count(), 0);
+      // запись внутри группы стоит по дате: потянул её — ничего не сдвинулось
+      await p.locator(`${M} > [data-key=g2] summary`).first().click(); const b = await p.locator(`${M} > [data-key=g2] [data-act=rule]`).first().boundingBox(); await p.mouse.move(b.x + 30, b.y + 20); await p.mouse.down(); await p.mouse.move(b.x + 30, b.y - 150, { steps: 4 }); assert.equal(await p.locator('.held').count(), 0); await p.mouse.up(); assert.deepEqual(await order(M), ['g3', 'g1', 'g2']);
+      await p.click('main [data-act=by][data-k=""]'); assert.deepEqual((await order()).filter((id) => /^g/.test(id)), ['g3', 'g1', 'g2']);
       const items = await savedItems(p); assert.equal(items.r3.updatedAt, 1); assert.equal(items['order-expense'].ids.at(-1), 'g2');
       // «Группы» в настройках стоят так же; новое название порядок не меняет, новая встаёт в конец, удаление остальные не сдвигает
       const listed = async () => (await p.locator('#sheet [data-id] .main').allInnerTexts()).map((t) => t.split('\n')[0]); const list = (names) => p.waitForFunction((n) => [...document.querySelectorAll('#sheet [data-id] .main')].map((x) => x.firstChild.data).join() === n, names.join());
-      await p.click('.gear'); await tab(p, 'lists'); await p.click('#sheet [data-x=groups]'); assert.deepEqual(await listed(), ['Аренда', 'Лошади', 'Жизнь']);
-      await p.click('#sheet [data-id=g2]'); await p.fill('#sheet [name=name]', 'Быт'); await p.click('#sheet [type=submit]'); await list(['Аренда', 'Лошади', 'Быт']);
-      await p.click('#sheet [data-new]'); await p.fill('#sheet [name=name]', 'Авто'); await p.click('#sheet [type=submit]'); await list(['Аренда', 'Лошади', 'Быт', 'Авто']);
+      await p.click('.gear'); await tab(p, 'lists'); await p.click('#sheet [data-x=groups]'); assert.deepEqual(await listed(), ['Лошади', 'Аренда', 'Жизнь']);
+      await p.click('#sheet [data-id=g2]'); await p.fill('#sheet [name=name]', 'Быт'); await p.click('#sheet [type=submit]'); await list(['Лошади', 'Аренда', 'Быт']);
+      await p.click('#sheet [data-new]'); await p.fill('#sheet [name=name]', 'Авто'); await p.click('#sheet [type=submit]'); await list(['Лошади', 'Аренда', 'Быт', 'Авто']);
       await p.click('#sheet [data-id=g1]'); await p.click('#sheet [data-del]'); await p.click('#sheet [data-del]'); await list(['Лошади', 'Быт', 'Авто']); await shutAll(p);
       const kept = (await order()).filter((id) => id !== 'r1'); assert.equal(kept[0], 'g3'); assert.ok(kept.indexOf('g2') < kept.length - 1); assert.deepEqual(await order(inner), ['r3', 'r2']);
     }
@@ -101,7 +112,8 @@ export default {
       await p.fill('#sheet [name=name1]', 'Такси'); await p.click('#sheet [type=submit]'); await p.locator('#sheet .err', { hasText: 'Такси: введи сумму' }).waitFor();
       await p.fill('#sheet [name=amount1]', '12'); await p.locator('#sheet [data-part="1"] .check').click(); assert.match(await p.locator('#sheet [data-total]').innerText(), /≈ −112 USD в месяц/);
       await p.click('#sheet [data-morepart]'); assert.ok(await p.locator('#sheet [name=name2]').isVisible()); await narrow(p, `90-group-new-${k}`); await save(p);
-      // вся иерархия видна сразу, внизу сами записи
+      // группы свёрнуты, внутри группы и сами записи
+      assert.equal(await p.locator(`${E} details.tree[open]`).count(), 0); assert.ok(await p.locator(`${E} [data-act=rule]`, { hasText: 'Такси' }).isHidden()); await openGroups(p);
       assert.match(await text(), /Ребёнок[\s\S]*в мес\.[\s\S]*Скалодром <b>[\s\S]*Такси[\s\S]*Занятия/); assert.equal(await p.locator(`${E} details.tree[open]`).count(), 2); await fits(`91-group-plan-${k}`);
       // свернул — свёрнута и после правки внутри другой записи
       await p.locator(`${E} details.tree summary`).nth(1).click(); assert.ok(await p.locator(`${E} [data-act=rule]`, { hasText: 'Такси' }).isHidden()); await p.locator(`${E} details.tree summary`).nth(1).click();
@@ -111,11 +123,11 @@ export default {
       await p.click('[data-act=add]'); await p.fill('#sheet [name=amount]', '7'); await p.fill('#sheet [name=note]', 'Скальники'); await choose(p, 'Ребёнок'); await save(p);
       await go('ops'); await p.click('main [data-k=month]'); assert.match(await text(), /Ребёнок\s*−20 USD[\s\S]*Скалодром <b>\s*−13 USD[\s\S]*Такси[\s\S]*Скальники/); await fits(`92-group-ops-${k}`); await p.click('main [data-act=by][data-k=""]');
       // итоги и операции группы
-      await go('plan'); await openGroup('Ребёнок'); await tab(p, 'sums'); assert.match(await S(p).innerText(), /≈ −112 USD[\s\S]*Декабрь[\s\S]*−20 USD/); await narrow(p, `93-group-sums-${k}`);
+      await go('plan'); await openGroups(p); await openGroup('Ребёнок'); await tab(p, 'sums'); assert.match(await S(p).innerText(), /≈ −112 USD[\s\S]*Декабрь[\s\S]*−20 USD/); await narrow(p, `93-group-sums-${k}`);
       await p.click('#sheet [data-x=ops]'); await S(p).waitFor({ state: 'hidden' }); assert.match(await text(), /Найдено: 2/); await p.click('main [data-act=findClear]');
       // запись из плана переходит в группу, лист обновляется
       await go('plan'); await plus(p, 'expense'); await p.fill('#sheet [name=name]', 'Школа'); await p.fill('#sheet [name=amount]', '200'); await save(p);
-      await openGroup('Ребёнок'); await tab(p, 'parts'); await p.click('#sheet [data-x=take]'); assert.match(await S(p).innerText(), /Скалодром <b>/); assert.equal(await p.locator('#sheet .pick b').count(), 0); await p.locator('#sheet .pick', { hasText: 'Школа' }).click(); await p.click('#sheet [type=submit]'); await p.locator('#sheet [data-parts]', { hasText: 'Школа' }).waitFor(); await narrow(p, `94-group-parts-${k}`);
+      await openGroups(p); await openGroup('Ребёнок'); await tab(p, 'parts'); await p.click('#sheet [data-x=take]'); assert.match(await S(p).innerText(), /Скалодром <b>/); assert.equal(await p.locator('#sheet .pick b').count(), 0); await p.locator('#sheet .pick', { hasText: 'Школа' }).click(); await p.click('#sheet [type=submit]'); await p.locator('#sheet [data-parts]', { hasText: 'Школа' }).waitFor(); await narrow(p, `94-group-parts-${k}`);
       // внутренняя группа удалена: записи и операции остались уровнем выше
       await p.click('#sheet [data-g]'); assert.equal(await p.inputValue('#sheet [name=name]'), 'Скалодром <b>'); await p.click('#sheet [data-del]'); await p.click('#sheet [data-del]'); await p.locator('#sheet [data-parts]', { hasText: 'Занятия' }).waitFor(); await shutAll(p);
       const items = Object.values(await savedItems(p)).filter((i) => !i.deleted); const [g, ...rest] = items.filter((i) => i.type === 'group'); assert.deepEqual([g.name, rest.length], ['Ребёнок', 0]);
@@ -300,7 +312,7 @@ export default {
       // составной расход: счета общие для всех частей
       await p.click('nav [data-go=plan]'); await tab(p, 'expense'); await p.click('main [data-act=group][data-kind=expense]'); await p.fill('#sheet [name=name]', 'Бассейн'); await p.fill('#sheet [name=name0]', 'Уроки'); await p.fill('#sheet [name=amount0]', '4');
       assert.deepEqual(await on(), ['Банк <b>', 'Кошелёк']); await pick(p, 'accountId', 'Копилка'); assert.deepEqual(await on(), ['Копилка']); await pick(p, 'accountId', 'Кошелёк'); await narrow(p, `97-several-group-${k}`); await save(p);
-      assert.match(await rule('Уроки').innerText(), /Кошелёк или Копилка/);
+      await openGroups(p); assert.match(await rule('Уроки').innerText(), /Кошелёк или Копилка/);
     }
   },
   'подписки: период, адрес сервиса, заметка': async () => {
@@ -333,7 +345,7 @@ export default {
       await p.click('nav [data-go=plan]'); await plus(p, 'expense'); await p.fill('#sheet [name=name]', 'Аренда'); await p.fill('#sheet [name=amount]', '300'); await p.fill('#sheet [name=start]', '2027-01-05'); await save(p);
       assert.match(await p.locator('.facts').innerText(), /Уходит в месяц\s+300\sUSD[\s\S]*Не хватает\s+300\sUSD/); assert.equal(await how.first().isVisible(), false); await shot(p, `100-gist-${k}`);
       await p.click('.how summary'); assert.equal(await how.first().isVisible(), true); assert.equal(await how.count(), 3);
-      await p.click('main [data-act=by][data-k=month]'); assert.equal(await how.count(), 4); assert.equal(await how.first().isVisible(), true); await shot(p, `101-gist-how-${k}`, true);
+      await p.click('main [data-act=by][data-k=month]'); assert.equal(await how.count(), 5); assert.equal(await how.first().isVisible(), true); await shot(p, `101-gist-how-${k}`, true);
       await p.setViewportSize({ width: 320, height: 700 }); assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'сводка@320'); await shot(p, `102-gist-320-${k}`, true); await p.setViewportSize({ width: 390, height: 844 });
       // ушёл и вернулся: пояснения снова закрыты
       await p.click('nav [data-go=home]'); await p.click('nav [data-go=plan]'); assert.equal(await how.first().isVisible(), false);

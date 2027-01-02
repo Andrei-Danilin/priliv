@@ -169,6 +169,8 @@ export const addPaper = async (p, id) => { await tab(p, id); await p.click('#she
 export const acc = async (p, n, b) => { await p.locator(NEW_ACC).click(); await p.fill('#sheet [name=name]', n); await p.fill('#sheet [name=balance]', b); await save(p); };
 /** Раскрыть организацию на «Обзоре»: счета внутри неё сначала скрыты. */
 export const openOrg = async (p, name) => { const org = p.locator('main .bank', { hasText: name }).first(); if (await org.getAttribute('open') === null) await org.locator('summary').click(); return org; };
+/** Раскрыть все видимые группы «Плана»: сначала они свёрнуты. */
+export const openGroups = async (p) => { const shut = p.locator('main details.tree:not([open]) > summary:visible'); while (await shut.count()) await shut.first().click(); };
 export const main = (p) => p.locator('main').innerText();
 export const delAcc = async (p, n) => { await p.locator('main [data-act=account]', { hasText: n }).click(); await p.click('#sheet [data-del]'); const sure = await p.locator('#sheet [data-del]').innerText(); await p.click('#sheet [data-del]'); await S(p).waitFor({ state: 'hidden' }); return sure; };
 /** Поле с «+»: есть в списке — выбрать, нет — добавить. */

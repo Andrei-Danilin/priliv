@@ -82,8 +82,8 @@ export const watchDrag = (page, done) => {
     quiet = false;
     if (held) { finish(false); return; } // второй палец
     drop();
-    const li = e.target.closest('[data-key]');
-    if (!li?.parentElement.dataset.order || e.button || e.target.closest('a')) return;
+    const li = e.target.closest('li'); // запись без своего места, например в месяце, группу за собой не тащит
+    if (!li || !('key' in li.dataset) || !li.parentElement.dataset.order || e.button || e.target.closest('a')) return;
     press = { li, x: e.clientX, y: e.clientY, id: e.pointerId, timer: e.pointerType === 'mouse' ? 0 : setTimeout(start, HOLD) };
   });
   document.addEventListener('pointermove', (e) => {

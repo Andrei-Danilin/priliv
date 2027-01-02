@@ -73,7 +73,7 @@ h4 { font-size: 16px; font-weight: 650; margin: 16px 0 6px; } h4 small { display
 .group[open] > summary { font-weight: 650; } .group > .row + .row { border-top: 1px solid var(--line); margin-left: 14px; width: calc(100% - 14px); }
 .group summary small { font-weight: 400; } .group .inner { border-radius: 0; border-top: 1px solid var(--line); padding-left: 14px; } .group .inner .row { padding-left: 0; }
 .group .inner .group > summary { padding-left: 0; }
-.tree > summary { min-height: 44px; gap: 8px; padding-block: 8px; font-size: 15px; color: var(--soft); } .tree[open] > summary { font-weight: 600; } .tree[open] > summary .main small { display: none; }
+.tree > summary { min-height: 44px; gap: 8px; padding-block: 8px; font-size: 15px; color: var(--soft); } .tree[open] > summary { font-weight: 600; } .tree[open] > summary .main :is(small, em) { display: none; }
 .tree > summary .amt { font-size: 14px; font-weight: 500; max-width: 62%; } .tree .inner { padding-left: 26px; } .inner .tree .inner { padding-left: 12px; } .row:has(> .main.link) { align-items: center; } .main.link { color: var(--main); min-height: 0; }
 .part { border: 1px solid var(--line); border-radius: 14px; margin: 18px 0 0; padding: 4px 12px 14px; min-width: 0; } .part legend { padding: 0 6px; font-weight: 600; } .part .two, .part .check { margin-top: 14px; } .part .two.short { grid-template-columns: .8fr 1.2fr; }
 .seg.by { margin: 14px 0; }
